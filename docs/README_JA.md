@@ -13,7 +13,7 @@
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL2-475569" height="20" alt="Platform" />
   </p>
   <!-- plugin-badges:end -->
-  <p><a href="../README.md">简体中文</a> | <a href="README_ZH_TW.md">繁體中文</a> | <a href="../README_EN.md">English</a> | <a href="README_FR.md">Français</a> | <strong>日本語</strong> | <a href="README_KO.md">한국어</a> | <a href="README_DE.md">Deutsch</a> | <a href="README_ES.md">Español</a> | <a href="README_RU.md">Русский</a> | <a href="README_VI.md">Tiếng Việt</a> | <a href="README_PT_BR.md">Português (BR)</a></p>
+  <p><a href="../README.md">简体中文</a> | <a href="README_ZH_TW.md">繁體中文</a> | <a href="../README_EN.md">English</a> | <a href="README_FR.md">Français</a> | <strong>日本語</strong> | <a href="README_KO.md">한국어</a> | <a href="README_DE.md">Deutsch</a> | <a href="README_ES.md">Español</a> | <a href="README_RU.md">Русский</a> | <a href="README_VI.md">Tiếng Việt</a> | <a href="README_PT_BR.md">Português (BR)</a> | <a href="README_TR.md">Türkçe</a></p>
   <p>
     <a href="#スクリーンショット">スクリーンショット</a> |
     <a href="#主な機能">主な機能</a> |
@@ -223,6 +223,21 @@ sh ./install.sh
 ---
 
 ## 変更履歴
+
+### v2.17.2
+- **意図予測の未処理 Promise 拒否によるサイドカークラッシュ修正および推論モデル互換性の向上（closes #152）**: [intent-predictor.mjs](../lib/intent-predictor.mjs) でキャンセルや HTTP エラー発生時に `.finally()` 由来の未処理拒否で Node 24 サイドカーがクラッシュする不具合を修正しました。`maxTokens` を `70` から `256` へ引き上げ、空の予測結果のキャッシュを禁止して `<think>`/`<thought>` ブロックを自動除去します。[ai-provider.mjs](../lib/ai-provider.mjs) では `temperature` の省略に対応し、`temperature` 起因の HTTP 400 時に引数なしで 1 回自動リトライします。さらに思考プロセス翻訳の手動モードでは、長い思考ブロックをスクロールせずに押せるよう翻訳ボタンを上部に固定表示します。
+- **右側「タスク進捗」パネルを刷新しネイティブ `update_steps` チェックリストをリアルタイム解析（closes #139）**: [progress.mjs](../lib/progress.mjs) で `PLANNER_RESPONSE` 内の `update_steps` を解析（JSON 文字列と配列の両対応、全 5 ステータスのマッピング、`task.md` との最新時刻ベース共存、未完了チェックリストのターン跨ぎ引き継ぎに対応）。[native-panels.js](../lib/native-panels.js) は外周リングのない純粋な 3D パーティクル球体を維持しつつ、20 ドットのピル型ドット進捗バーと Antigravity ネイティブ調の単色チェックリストアイコンを追加（非実行時の一時停止ステップは静止スピナーの代わりに 2 本線 `pause` へ自動切替）、ステップ一覧がある場合は直近のツール履歴を下部の `ツール N >` 開閉トグルへ集約します。
+- **`CHECKPOINT` コンテキスト圧縮リクエストの集計および料金計算に対応（PR #161 を統合および強化、`@csszyft` 氏に感謝）**: [database.mjs](../lib/database.mjs)、[analytics.mjs](../lib/analytics.mjs)、[dashboard.mjs](../lib/dashboard.mjs)、[session-parser.mjs](../lib/session-parser.mjs) にわたり実際のコンテキスト圧縮リクエスト（`kind: 'compaction'`）を使用量合計、推定費用、クォータ推定に組み込みました。実モデル列挙子の補完と直前生成からの決定論的フォールバック、圧縮プリフィルによる通常デコード速度 `avgTps` 低下の防止、ターン単位の費用とトークンの整合性維持、およびリクエスト一覧での `.pt-compaction-tag` バッジと 12 言語ホバー詳細表示を備えています。
+- **アトミック書き込み強化、セキュリティ強化、およびアップデーター/プロキシ/macOS の安定性修正**:
+  - **一意な一時ファイルによるアトミック書き込み（closes #144）**: 共通モジュール [atomic-fs.mjs](../lib/atomic-fs.mjs)（`${filePath}.${pid}.${uuid}.tmp`、`wx` 排他作成、Windows のリネーム再試行、`finally` クリーンアップ）を導入し、全 10 か所の設定およびキャッシュ書き込みを統一して複数サイドカー並列時の `ENOENT` 競合を根絶しました。
+  - **ローカルサイドカー補助 UI の fail-closed 認証（closes #146）**: [sidecar-ui.mjs](../lib/sidecar-ui.mjs) を強化し、`token` が未設定または空白の場合は `/api/*` に対して一律 `401` を返却するとともに、`crypto.timingSafeEqual` による定数時間検証へ移行しました。
+  - **共有プロキシのレート制限時における GitHub Web Releases フォールバック（closes #151、PR #153 を統合、`@BlankXP` 氏に感謝）**: GitHub API が HTTP 403/429 で制限された際に、オリジン、リダイレクト、および 4 KB の `.sha256` 上限を厳格検証する Web Releases 経路（プロキシ対応）へ自動フォールバックし、同一バージョンのキャッシュ済みリリースノートを保持するとともに、全画面で `RATE_LIMITED` エラーを多言語化しました。
+  - **プロキシ自動再起動サーキットブレーカーのデッドロックを修正（closes #141）**: デバッグポート準備完了時に `lastProxyAutoRelaunchAt` が誤消去されるデッドロックを修正し、30 分の自動解除 TTL、プロキシ設定変更または手動再起動時の自動リセット、および設定画面でのブレーカー警告表示を追加しました。
+  - **macOS Electron Helper バンドルの誤検出を修正（closes #157、PR #158 を統合および拡充、`@xiaozixiaobei` 氏に感謝）**: `resolveMacSourceApp` と `resolveAntigravityExecutable` の双方で `Antigravity Helper.app` と `Contents/Frameworks` 内包バンドルを統一的に除外しました。
+- **UI マイクロインタラクションの洗練と 12 言語ローカライズ拡張**:
+  - **トルコ語（`tr`）ローカライズを追加し、対応言語を 12 言語へ拡大（PR #142 を統合および補完、`@brhnshn` 氏に感謝）**: 全 9 個の外部言語パックで 100% パリティを達成し、トルコ語の翻訳判定を追加、`tr` 対応の [lib/calendar-vendor.js](../lib/calendar-vendor.js) を再ビルドし、[docs/README_TR.md](README_TR.md) の追加と全 12 件の README 言語切り替えバー更新を完了しました。
+  - **インライン手順およびコマンド要約の翻訳と i18n ホットリロード（PR #143 を統合、closes #145、PR #156 を統合、`@Hi-Jiajun` 氏、`@oxibys` 氏に感謝）**: 思考プロセス翻訳の下に既定オフの `betaActivityTranslate` サブトグルとバッチ翻訳チャネル（オフ時負荷ゼロ、原文属性保護、AI 同時実行数制限）を追加し、12 言語のサブエージェント/Swarm およびプランアップグレード案内の翻訳を補完、`custom-i18n.json` の変更を 4 秒ごとに自動ホットリロードする機能を追加し、分岐セッションの既定ラベルやルールに残っていたハードコード中国語を多言語化しました。
+  - **ポップオーバーのマイクロインタラクション改善と状態表示の修正**: `PR #149`（`@zhangr930103` 氏に感謝）から 2 つの改善を厳選統合し、セッション統計ポップオーバーに直近 14 リクエストのスループット折れ線グラフとホバークロスヘアを追加、コンテキスト詳細ポップオーバーに帯グラフと凡例の双方向ホバー連動および現在ステップの入力キャッシュ 2 色分割バーを追加しました。さらにアカウントクォータポップオーバーの進捗バーを明瞭な 6px 角丸ストレートバーへ刷新し、概要ページの非カスタム期間切り替えを既定期間として自動保存（closes #160）、メインターン終了後も実行中のサイド質問（Side Question）とアクティブなサブエージェントをサイドバーの実行中ボーダービームへ連動させました（closes #150）。
 
 ### v2.17.1
 - **入力欄クォータインジケーターで 5 時間上限と週間上限を同時表示する同心二重リングに対応（closes #136、PR #137 の構想を統合、`@CryingCamel` 氏に感謝）**: **設定 -> 統計とチャット -> クォータ期間** に `5時間 + 週間` を追加し、両上限を 1 つの統合ボタンと `17x17` の Apple 風同心二重リング SVG にまとめました（外周リング = 5 時間上限、内周リング = 週間上限。リングと `94% / 77%` の数値は個別にセマンティック着色され、クリックで単一の **アカウントクォータ** ポップオーバーを展開。単一プールモデルでは自動的に単一リングへフォールバックし、**落ち着いたグレー**、**アイコンのみ**、狭幅レスポンシブ表示にも対応）。

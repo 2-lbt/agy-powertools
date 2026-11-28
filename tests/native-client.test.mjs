@@ -158,6 +158,173 @@ test('forked conversations automatically receive an incremented (N) title annota
   assert.deepEqual(JSON.parse(JSON.stringify(annotationCalls[0])), [['forked-2'], { schema: 'ann-schema', title: '优化 README 文件指南 (2)' }, true]);
 });
 
+test('nextBranchTitle localizes fallback title when source conversation has no title', () => {
+  const source = readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8');
+  const ctxEn = vm.createContext({ document: { querySelector: () => null } });
+  vm.runInContext(source, ctxEn);
+  assert.equal(ctxEn.__agyNativeAdapter.nextBranchTitle('', []), 'Fork conversation (1)');
+
+  const ctxFr = vm.createContext({
+    document: { querySelector: () => null },
+    __agyLocalization: { language: 'fr' },
+    __agyI18n: { uiText: (_zh, en, lang) => (lang === 'fr' && en === 'Fork conversation' ? 'Créer une branche' : en) }
+  });
+  vm.runInContext(source, ctxFr);
+  assert.equal(ctxFr.__agyNativeAdapter.nextBranchTitle('', []), 'Créer une branche (1)');
+
+  const ctxZh = vm.createContext({
+    document: { querySelector: () => null },
+    __agyLocalization: { language: 'zh-CN' }
+  });
+  vm.runInContext(source, ctxZh);
+  assert.equal(ctxZh.__agyNativeAdapter.nextBranchTitle('', []), '分支会话 (1)');
+
+  const ctxTw = vm.createContext({
+    document: { querySelector: () => null },
+    __agyLocalization: { language: 'zh-TW' }
+  });
+  vm.runInContext(source, ctxTw);
+  assert.equal(ctxTw.__agyNativeAdapter.nextBranchTitle('', []), '分支會話 (1)');
+});
+
+test('runningConversations rolls up Side Question trajectories, mounted side-question composers, and running children even when main conversation has terminal reason (Issue #150)', () => {
+  const source = readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8');
+  const summaries = {
+    'main-sq': {
+      summary: 'Main with running Side Question',
+      status: 1,
+      terminationReason: 2,
+      notFullyIdle: false,
+      lastModifiedTime: { seconds: 100 }
+    },
+    'sq-base-id': {
+      trajectoryType: 22,
+      baseTrajectoryIdentifier: { identifier: { case: 'cascadeId', value: 'main-sq' } },
+      status: 2,
+      lastModifiedTime: { seconds: 250 }
+    },
+    'main-sq-parent': {
+      summary: 'Main with parentCascadeId Side Question',
+      status: 1,
+      latestExecutorTerminationReason: 2,
+      lastModifiedTime: { seconds: 120 }
+    },
+    'sq-parent-id': {
+      parentCascadeId: 'main-sq-parent',
+      status: 2,
+      lastModifiedTime: { seconds: 260 }
+    },
+    'main-sub-term': {
+      summary: 'Main stopped with running subagent',
+      status: 1,
+      terminationReason: 2,
+      lastModifiedTime: { seconds: 130 }
+    },
+    'sub-running': {
+      parentConversationId: 'main-sub-term',
+      nestingDepth: 1,
+      status: 2,
+      lastModifiedTime: { seconds: 270 }
+    },
+    'main-idle-term': {
+      summary: 'Main stopped with stale notFullyIdle only',
+      status: 1,
+      terminationReason: 2,
+      notFullyIdle: true,
+      lastModifiedTime: { seconds: 140 }
+    },
+    'main-dom-sq': {
+      summary: 'Main stopped with live DOM Side Question',
+      status: 1,
+      terminationReason: 2,
+      lastModifiedTime: { seconds: 150 }
+    },
+    'main-done-sq': {
+      summary: 'Main and Side Question both stopped',
+      status: 1,
+      terminationReason: 2,
+      lastModifiedTime: { seconds: 160 }
+    },
+    'sq-done': {
+      trajectoryType: 22,
+      baseTrajectoryIdentifier: { identifier: { case: 'cascadeId', value: 'main-done-sq' } },
+      status: 1,
+      terminationReason: 2,
+      lastModifiedTime: { seconds: 170 }
+    }
+  };
+  const reduxStore = { getState: () => ({ trajectorySummaries: { summaries } }), dispatch() {} };
+  const mainRootEl = {
+    '__reactFiber$root': {
+      tag: 10, type: {}, memoizedProps: { value: { store: reduxStore } }, return: null
+    }
+  };
+  const liveSqState = { conversationId: 'sq-live-dom', status: 2, turns: [{ startStepIndex: 0 }] };
+  const sideQuestionInput = {
+    '__reactFiber$sq': {
+      tag: 0,
+      memoizedProps: { isSideQuestion: true, parentCascadeId: 'main-dom-sq', conversationId: 'sq-live-dom' },
+      return: {
+        tag: 10,
+        type: {},
+        memoizedProps: { value: { cascadeContext: { state: { agentStateProvider: { getState: () => liveSqState } } } } },
+        return: {
+          tag: 10, type: {}, memoizedProps: { value: { store: reduxStore } }, return: null
+        }
+      }
+    }
+  };
+  // Idle side-question composer whose ancestor holds an active parent provider must NOT falsely mark main-done-sq running
+  const idleSqComposerWithParentProvider = {
+    '__reactFiber$idleSq': {
+      tag: 0,
+      memoizedProps: { isSideQuestion: true, parentCascadeId: 'main-done-sq', conversationId: 'sq-done' },
+      return: {
+        tag: 10,
+        type: {},
+        memoizedProps: { value: { cascadeContext: { state: { agentStateProvider: { getState: () => ({ conversationId: 'main-done-sq', status: 2 }) } } } } },
+        return: null
+      }
+    }
+  };
+
+  const context = vm.createContext({
+    location: { pathname: '/c/main-sub-term' },
+    document: {
+      querySelector: () => mainRootEl,
+      querySelectorAll: sel => (sel.includes('Message input') ? [sideQuestionInput, idleSqComposerWithParentProvider] : [])
+    }
+  });
+  vm.runInContext(source, context);
+  const running = JSON.parse(JSON.stringify(context.__agyNativeAdapter.runningConversations()));
+  const byId = new Map(running.map(item => [item.id, item]));
+
+  assert.ok(byId.has('main-sq'), 'Side Question via trajectoryType=22 + baseTrajectoryIdentifier must roll up to main');
+  assert.equal(byId.get('main-sq').status, 'running');
+  assert.equal(byId.get('main-sq').activeSubagents, 1);
+  assert.equal(byId.has('sq-base-id'), false, 'Side Question trajectory must not appear as a separate top-level item');
+
+  assert.ok(byId.has('main-sq-parent'), 'Side Question via parentCascadeId must roll up to main');
+  assert.equal(byId.get('main-sq-parent').activeSubagents, 1);
+  assert.equal(byId.has('sq-parent-id'), false);
+
+  assert.ok(byId.has('main-sub-term'), 'Running child subagent must stay active even when main has terminal reason');
+  assert.equal(byId.get('main-sub-term').activeSubagents, 1);
+
+  assert.ok(byId.has('main-dom-sq'), 'Mounted active side-question composer must roll up to parent main conversation');
+  assert.equal(byId.get('main-dom-sq').status, 'running');
+  assert.equal(byId.get('main-dom-sq').activeSubagents, 1);
+
+  assert.equal(byId.has('main-idle-term'), false, 'Stale notFullyIdle alone must remain guarded by terminal terminationReason');
+  assert.equal(byId.has('main-done-sq'), false, 'Stopped Side Question must not keep main conversation lit');
+
+  // Verify stopping the Side Question removes main-sq from runningConversations
+  summaries['sq-base-id'].status = 1;
+  summaries['sq-base-id'].terminationReason = 2;
+  const afterStop = context.__agyNativeAdapter.runningConversations();
+  assert.equal(afterStop.some(item => item.id === 'main-sq'), false);
+});
+
 test('unreadCount tracks idle completed background chats and unfocused active chat while excluding subagents and archived chats', () => {
   const summaries = {
     'active-chat': { lastModifiedTime: { seconds: 200 }, annotations: { lastUserViewTime: { seconds: 150 } }, notFullyIdle: false },

@@ -13,7 +13,7 @@
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL2-475569" height="20" alt="Platform" />
   </p>
   <!-- plugin-badges:end -->
-  <p><a href="../README.md">简体中文</a> | <a href="README_ZH_TW.md">繁體中文</a> | <a href="../README_EN.md">English</a> | <a href="README_FR.md">Français</a> | <a href="README_JA.md">日本語</a> | <strong>한국어</strong> | <a href="README_DE.md">Deutsch</a> | <a href="README_ES.md">Español</a> | <a href="README_RU.md">Русский</a> | <a href="README_VI.md">Tiếng Việt</a> | <a href="README_PT_BR.md">Português (BR)</a></p>
+  <p><a href="../README.md">简体中文</a> | <a href="README_ZH_TW.md">繁體中文</a> | <a href="../README_EN.md">English</a> | <a href="README_FR.md">Français</a> | <a href="README_JA.md">日本語</a> | <strong>한국어</strong> | <a href="README_DE.md">Deutsch</a> | <a href="README_ES.md">Español</a> | <a href="README_RU.md">Русский</a> | <a href="README_VI.md">Tiếng Việt</a> | <a href="README_PT_BR.md">Português (BR)</a> | <a href="README_TR.md">Türkçe</a></p>
   <p>
     <a href="#스크린샷">스크린샷</a> |
     <a href="#주요-기능">주요 기능</a> |
@@ -223,6 +223,21 @@ sh ./install.sh
 ---
 
 ## 변경 이력
+
+### v2.17.2
+- **의도 예측의 미처리 예외로 인한 사이드카 충돌 수정 및 추론 모델 호환성 개선 (closes #152)**: [intent-predictor.mjs](../lib/intent-predictor.mjs)에서 요청 취소나 HTTP 실패 시 `.finally()` 파생 거부로 Node 24 사이드카가 충돌하던 문제를 수정했습니다. `maxTokens`를 `70`에서 `256`으로 상향하고 빈 예측 결과 캐싱을 금지하며 `<think>`/`<thought>` 블록을 자동 제거합니다. [ai-provider.mjs](../lib/ai-provider.mjs)는 `temperature` 생략을 지원하고 `temperature`로 인해 HTTP 400이 반환되면 해당 매개변수 없이 1회 자동 재시도하며, 사고 과정 번역 수동 모드에서는 긴 사고 블록을 스크롤하지 않아도 되도록 번역 버튼을 상단에 고정 배치합니다.
+- **우측「작업 진행 상황」패널 전면 개편 및 네이티브 `update_steps` 체크리스트 실시간 파싱 (closes #139)**: [progress.mjs](../lib/progress.mjs)에서 `PLANNER_RESPONSE`의 `update_steps`를 파싱합니다 (JSON 문자열과 배열 모두 지원, 5가지 상태 매핑, `task.md`와 최신 시각 기준 공존, 미완료 목록의 턴 간 연속 유지). [native-panels.js](../lib/native-panels.js)는 외곽 링이 없는 깔끔한 3D 파티클 구체를 유지하면서 20도트 알약형 진행률 바와 Antigravity 네이티브 단색 체크리스트 아이콘을 추가했고 (비실행 중 일시 정지된 단계는 멈춘 스피너 대신 이중 세로선 `pause`로 전환), 단계 목록이 있을 때 최근 도구 이력을 하단 `도구 N >` 접기 토글로 모아 클릭 시 제자리에서 펼치도록 개선했습니다.
+- **`CHECKPOINT` 컨텍스트 압축 요청 집계 및 비용 산정 지원 (PR #161 통합 및 보강, `@csszyft` 감사)**: [database.mjs](../lib/database.mjs), [analytics.mjs](../lib/analytics.mjs), [dashboard.mjs](../lib/dashboard.mjs), [session-parser.mjs](../lib/session-parser.mjs) 전반에서 실제 컨텍스트 압축 요청(`kind: 'compaction'`)을 사용량 합계, 예상 비용 및 할당량 추정에 포함했습니다. 실제 모델 열거값 보강 및 직전 생성 기반 결정적 폴백, 압축 프리필로 인한 일반 디코딩 속도 `avgTps` 저하 방지, 턴별 비용과 토큰 정합성 유지, 요청 목록의 `.pt-compaction-tag` 배지 및 12개 언어 호버 상세 툴팁을 제공합니다.
+- **원자적 파일 쓰기 강화, 보안 강화 및 업데이터/프록시/macOS 안정성 수정**:
+  - **고유 임시 파일 기반 원자적 쓰기 (closes #144)**: 공용 [atomic-fs.mjs](../lib/atomic-fs.mjs)(`${filePath}.${pid}.${uuid}.tmp`, 배타적 `wx` 생성, Windows 이름 바꾸기 재시도 및 `finally` 정리)를 도입해 저장소 전체 10곳의 설정 및 캐시 쓰기를 일괄 전환하여 다중 사이드카 병렬 `ENOENT` 경합을 근본 해결했습니다.
+  - **로컬 사이드카 보조 UI 인증 fail-closed 강화 (closes #146)**: [sidecar-ui.mjs](../lib/sidecar-ui.mjs)에서 `token`이 누락되거나 공백일 때 `/api/*` 요청을 일괄 `401`로 차단하고 `crypto.timingSafeEqual` 상수 시간 비교로 전환했습니다.
+  - **공유 프록시 속도 제한 시 GitHub Web Releases 폴백 (closes #151, PR #153 통합, `@BlankXP` 감사)**: GitHub API가 HTTP 403/429 제한에 걸리면 출처, 리디렉션 및 4 KB `.sha256` 한도를 엄격히 검증하는 Web Releases 경로(프록시 지원)로 자동 폴백하며, 동일 버전의 캐시된 릴리스 노트를 보존하고 모든 화면에서 `RATE_LIMITED` 오류 메시지를 다국어화했습니다.
+  - **프록시 자동 재시작 서킷 브레이커 교착 상태 수정 (closes #141)**: 디버그 포트 준비 시 `lastProxyAutoRelaunchAt`가 잘못 지워지던 교착 상태를 수정하고 30분 자동 해제 TTL, 프록시 변경 또는 수동 재시작 시 자동 초기화 및 설정 화면의 차단 상태 경고를 추가했습니다.
+  - **macOS Electron Helper 번들 오탐 수정 (closes #157, PR #158 통합 및 확장, `@xiaozixiaobei` 감사)**: `resolveMacSourceApp`과 `resolveAntigravityExecutable` 양쪽 모두에서 `Antigravity Helper.app`과 `Contents/Frameworks` 내장 번들을 일괄 제외했습니다.
+- **UI 인터랙션 다듬기 및 12개 언어 현지화 확장**:
+  - **터키어(`tr`) 현지화 추가로 12개 인터페이스 언어 지원 (PR #142 통합 및 완성, `@brhnshn` 감사)**: 9개 외부 언어 팩 전체 100% 항목 일치를 달성하고 터키어 번역 감지를 추가했으며, `tr`이 포함된 [lib/calendar-vendor.js](../lib/calendar-vendor.js) 재빌드, [docs/README_TR.md](README_TR.md) 추가 및 전체 12개 README 상단 언어 전환 바 업데이트를 완료했습니다.
+  - **인라인 단계 및 명령 요약 번역과 i18n 핫 리로드 (PR #143 통합, closes #145, PR #156 통합, `@Hi-Jiajun`, `@oxibys` 감사)**: 사고 과정 번역 하위에 기본 꺼짐 상태의 `betaActivityTranslate` 세부 토글과 배치 번역 채널(비활성 시 오버헤드 0, 원문 속성 보호, AI 동시성 제한)을 추가하고, 12개 언어 서브에이전트/Swarm 및 요금제 업그레이드 안내 번역을 보완했으며, `custom-i18n.json` 변경 시 4초마다 자동 핫 리로드를 지원하고 분기 세션 기본 제목과 규칙에 하드코딩된 중국어를 현지화했습니다.
+  - **팝오버 미세 인터랙션 개선 및 상태 표시 수정**: `PR #149`(`@zhangr930103` 감사)에서 두 가지 인터랙션을 선별 통합해 세션 통계 팝오버에 최근 14회 요청 처리량 스파크라인과 호버 십자선을 추가하고 컨텍스트 상세 팝오버에 구간/범례 양방향 호버 연동과 현재 단계 입력 캐시 2색 분할 막대를 추가했습니다. 또한 **계정 할당량** 팝오버 진행률 바를 선명한 6px 둥근 직선 바로 정비하고, 개요 페이지의 비사용자 지정 기간 선택을 기본 기간으로 자동 저장하며 (closes #160), 메인 턴이 끝난 뒤에도 실행 중인 사이드 질문(Side Question)과 활성 서브에이전트를 사이드바 실행 중 테두리 빔에 연동했습니다 (closes #150).
 
 ### v2.17.1
 - **입력창 할당량 표시기에 5시간 한도와 주간 한도를 동시에 보여주는 동심 이중 링 지원 (closes #136, PR #137 아이디어 반영, `@CryingCamel` 감사)**: **설정 -> 통계 및 채팅 -> 할당량 기간**에 `5시간 + 주간` 옵션을 추가해 두 한도를 단일 통합 버튼과 `17x17` Apple 스타일 동심 이중 링 SVG로 통합했습니다 (바깥 링 = 5시간 한도, 안쪽 링 = 주간 한도. 각 링과 `94% / 77%` 수치가 독립적인 시맨틱 색상으로 표시되며 클릭 시 단일 **계정 할당량** 팝오버를 엽니다. 단일 풀 모델에서는 자동으로 단일 링으로 전환되며 **차분한 회색**, **아이콘만 표시** 및 좁은 창 반응형 모드를 모두 지원합니다).

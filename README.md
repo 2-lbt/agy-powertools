@@ -13,7 +13,7 @@
     <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20WSL2-475569" height="20" alt="Platform" />
   </p>
   <!-- plugin-badges:end -->
-  <p><strong>简体中文</strong> | <a href="docs/README_ZH_TW.md">繁體中文</a> | <a href="README_EN.md">English</a> | <a href="docs/README_FR.md">Français</a> | <a href="docs/README_JA.md">日本語</a> | <a href="docs/README_KO.md">한국어</a> | <a href="docs/README_DE.md">Deutsch</a> | <a href="docs/README_ES.md">Español</a> | <a href="docs/README_RU.md">Русский</a> | <a href="docs/README_VI.md">Tiếng Việt</a> | <a href="docs/README_PT_BR.md">Português (BR)</a></p>
+  <p><strong>简体中文</strong> | <a href="docs/README_ZH_TW.md">繁體中文</a> | <a href="README_EN.md">English</a> | <a href="docs/README_FR.md">Français</a> | <a href="docs/README_JA.md">日本語</a> | <a href="docs/README_KO.md">한국어</a> | <a href="docs/README_DE.md">Deutsch</a> | <a href="docs/README_ES.md">Español</a> | <a href="docs/README_RU.md">Русский</a> | <a href="docs/README_VI.md">Tiếng Việt</a> | <a href="docs/README_PT_BR.md">Português (BR)</a> | <a href="docs/README_TR.md">Türkçe</a></p>
   <p>
     <a href="#界面预览">界面预览</a> |
     <a href="#主要功能">主要功能</a> |
@@ -223,6 +223,21 @@ sh ./install.sh
 ---
 
 ## 更新日志
+
+### v2.17.2
+- **修复意图预测未捕获异常导致伴生进程崩溃及推理模型兼容性（closes #152）**：修复 [intent-predictor.mjs](lib/intent-predictor.mjs) 取消或请求失败时 `.finally()` 派生拒绝引发的 Node 24 伴生进程崩溃；`maxTokens` 由 `70` 提升至 `256`、禁止缓存空结果并自动剥离 `<think>`/`<thought>` 块；[ai-provider.mjs](lib/ai-provider.mjs) 支持省略 `temperature` 并在接口因 `temperature` 返回 HTTP 400 时自动无参重试一次；思维翻译手动模式下按钮自动置顶显示，无需滚动长思考块。
+- **右侧「任务进度」重构并实时解析原生 `update_steps` 清单（closes #139）**：[progress.mjs](lib/progress.mjs) 解析 `PLANNER_RESPONSE` 中的 `update_steps`（兼容 JSON 字符串与数组、映射全部 5 种状态并与 `task.md` 按最新时间共存、未完成清单跨轮续接）；[native-panels.js](lib/native-panels.js) 保留无外环纯 3D 粒子球，新增 20 点微距点阵胶囊进度条、对齐 Antigravity 原生单色清单图标（非运行态暂停步骤自动切为双竖线 `pause` 替代静止缺口圆），有步骤清单时默认将工具轨迹收纳至底部 `工具调用 N >` 点击就地展开。
+- **统计并计价 `CHECKPOINT` 上下文压缩请求（吸收并精修 PR #161，感谢 `@csszyft`）**：[database.mjs](lib/database.mjs)、[analytics.mjs](lib/analytics.mjs)、[dashboard.mjs](lib/dashboard.mjs) 与 [session-parser.mjs](lib/session-parser.mjs) 将真实上下文压缩请求（`kind: 'compaction'`）纳入用量、估算费用与额度估算，补齐真实模型枚举并按前序生成确定性回退、排除压缩预填充对正常解码速度 `avgTps` 的拉低、保持单轮费用与 Token 一致，并在请求表展示 `.pt-compaction-tag` 标识与 12 语种悬停明细。
+- **全仓原子写入加固、安全加固与代理/更新/macOS 稳定性修复**：
+  - **唯一临时文件原子写（closes #144）**：新增共用 [atomic-fs.mjs](lib/atomic-fs.mjs)（`${filePath}.${pid}.${uuid}.tmp` + `wx` 独占创建 + Windows 重命名重试 + `finally` 清理），全仓 10 处配置与缓存写入统一迁移，根治多 sidecar 并发 `ENOENT`。
+  - **本地辅助页鉴权 fail-closed（closes #146）**：[sidecar-ui.mjs](lib/sidecar-ui.mjs) 在 `token` 缺失或为空白时对 `/api/*` 一律返回 `401` 并改用 `crypto.timingSafeEqual` 常量时间校验。
+  - **共享代理检查更新 Web Releases 回退（closes #151，吸收 PR #153，感谢 `@BlankXP`）**：GitHub API 触发 403/429 限流时自动回退至严格校验域名、跳转与 4KB `.sha256` 上限的 Web Releases 通道，保留同版本已缓存更新日志并全链路多语言化 `RATE_LIMITED` 提示。
+  - **代理自动重启熔断死锁修复（closes #141）**：修复调试端口就绪误抹 `lastProxyAutoRelaunchAt` 导致的死锁，引入 30 分钟熔断自动衰减 TTL、修改代理或手动重启自动清零并在设置页透出熔断状态提示。
+  - **macOS Helper 误判修复（closes #157，吸收并补齐 PR #158，感谢 `@xiaozixiaobei`）**：在 `resolveMacSourceApp` 与 `resolveAntigravityExecutable` 两处统一过滤 `Antigravity Helper.app` 与 `Contents/Frameworks` 内嵌包。
+- **交互体验打磨与多语言扩展**：
+  - **新增土耳其语（`tr`）支持，扩展至 12 种界面语言（吸收并补齐 PR #142，感谢 `@brhnshn`）**：补齐全部 9 个外部语言包 100% 词条对齐、土语翻译检测、含 `tr` 的日历组件、新增 [docs/README_TR.md](docs/README_TR.md) 并更新全部 12 份 README 语言切换栏。
+  - **行内步骤与命令摘要翻译（吸收并加固 PR #143，感谢 `@Hi-Jiajun`）**：在思维翻译下新增默认关闭的「同步翻译步骤与命令摘要」子开关与批量翻译通道（关闭零开销、保护原文属性、AI 并发限流），同步补齐遗漏的子智能体与 Swarm 12 语种静态汉化；补齐套餐升级提示 12 语种翻译并支持 `custom-i18n.json` 改动 4 秒自动热重载（closes #145）；修复分支会话默认标题及规则中硬编码中文（吸收 PR #156，感谢 `@oxibys`）。
+  - **浮窗微交互与状态修复**：精选吸收 `PR #149`（感谢 `@zhangr930103`）两项微交互——速度统计浮窗新增最近 14 次请求吞吐折线图与悬停准星、上下文浮窗新增堆叠条与图例双向悬停高亮及本步缓存双色拆分条；账号额度浮窗进度条优化为更利落清晰的 6px 圆角直线进度条；概览页切换非自定义周期自动持久化为默认周期（closes #160）；侧栏流光同步感知运行中的侧栏对话（Side Question）与子智能体（closes #150）。
 
 ### v2.17.1
 - **输入框额度指示器支持同心双环同时显示 5 小时与周限额（closes #136，吸收 PR #137 思路，感谢 `@CryingCamel`）**：在「统计与增强 -> 额度周期」新增 `5 小时 + 周限额` 选项；采用单个统一按钮与 `17x17` Apple 风格同心双环 SVG（外环为 5 小时限额、内环为周限额，双环与 `94% / 77%` 双数各自独立语义着色，点击打开唯一「账号额度」浮窗，单池模型自动退化为单环，兼容静谧灰、仅图标与窄栏响应式）。

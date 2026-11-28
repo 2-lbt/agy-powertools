@@ -31,7 +31,9 @@ import {
   shouldSkipTranslation,
   translateGoogleGtx,
   translateGoogleHtml,
+  translateGoogleHtmlBatch,
   translateMicrosoftEdge,
+  translateMicrosoftEdgeBatch,
   unmaskTechnicalMarkdown
 } from '../lib/translator.mjs';
 
@@ -835,12 +837,13 @@ test('parseModelRef, formatModelRef, and createAiProvidersStore manage CRUD, val
 // 3. lib/translator.mjs tests
 // ============================================================================
 
-test('mapTargetLang maps all 11 Powertools languages accurately for Google and Edge', () => {
+test('mapTargetLang maps all 12 Powertools languages accurately for Google and Edge', () => {
   assert.deepEqual(TRANSLATE_ENGINES, ['free', 'ai']);
   assert.deepEqual(mapTargetLang('zh-CN'), { lang: 'zh-CN', google: 'zh-CN', edge: 'zh-Hans', label: 'Simplified Chinese' });
   assert.deepEqual(mapTargetLang('zh-TW'), { lang: 'zh-TW', google: 'zh-TW', edge: 'zh-Hant', label: 'Traditional Chinese' });
   assert.deepEqual(mapTargetLang('pt-BR'), { lang: 'pt-BR', google: 'pt', edge: 'pt', label: 'Brazilian Portuguese' });
-  for (const code of ['en', 'fr', 'ja', 'ko', 'de', 'es', 'ru', 'vi']) {
+  assert.deepEqual(mapTargetLang('tr'), { lang: 'tr', google: 'tr', edge: 'tr', label: 'Turkish' });
+  for (const code of ['en', 'fr', 'ja', 'ko', 'de', 'es', 'ru', 'vi', 'tr']) {
     const mapped = mapTargetLang(code);
     assert.equal(mapped.lang, code);
     assert.equal(mapped.google, code);
@@ -851,6 +854,8 @@ test('mapTargetLang maps all 11 Powertools languages accurately for Google and E
   assert.equal(mapTargetLang('ja-JP').edge, 'ja');
   assert.equal(mapTargetLang('pt').google, 'pt');
   assert.equal(mapTargetLang('pt_BR.UTF-8').edge, 'pt');
+  assert.equal(mapTargetLang('tr-TR').google, 'tr');
+  assert.equal(mapTargetLang('tr_TR.UTF-8').edge, 'tr');
 });
 
 test('maskTechnicalMarkdown and unmaskTechnicalMarkdown are collision-free, preserve $& safely, and audit dropped tokens', () => {
@@ -913,6 +918,16 @@ test('shouldSkipTranslation skips empty, code-only, symbol-only, and same-langua
   assert.equal(shouldSkipTranslation('Let us inspect the proxy settings carefully.', 'pt-BR'), false);
   assert.equal(shouldSkipTranslation('Vamos verificar a configuração do proxy com cuidado.', 'en'), false);
   assert.equal(shouldSkipTranslation('Vamos verificar a configuracao para fazer tudo agora.', 'en'), false);
+
+  // Turkish detection: skips Turkish, never false-skips German/Portuguese for tr, never false-skips Turkish for en
+  assert.equal(shouldSkipTranslation('Yapılandırma kontrolü başarıyla tamamlandı.', 'tr'), true);
+  assert.equal(shouldSkipTranslation('Bu dosya ve komut kontrol edildi.', 'tr'), true);
+  assert.equal(shouldSkipTranslation('Let us inspect the proxy settings carefully.', 'tr'), false);
+  assert.equal(shouldSkipTranslation('Überprüfung erfolgreich', 'tr'), false);
+  assert.equal(shouldSkipTranslation('Configuração padrão', 'tr'), false);
+  assert.equal(shouldSkipTranslation('Yapılandırma kontrolü başarıyla tamamlandı.', 'en'), false);
+  assert.equal(shouldSkipTranslation('Bu dosya ve komut kontrol edildi.', 'en'), false);
+  assert.equal(shouldSkipTranslation("I've checked the proxy config carefully.", 'en'), true);
 });
 
 test('translateGoogleHtml, translateGoogleGtx, and translateMicrosoftEdge format requests properly and unescape HTML once', async () => {
@@ -1103,6 +1118,254 @@ test('createThinkingTranslator chunks oversized >3500-char paragraphs safely wit
   assert.ok(res.text.includes('lib/ai-provider.mjs'));
 });
 
+test('translate() supports stream: false opt-out and translateGoogleHtmlBatch / translateMicrosoftEdgeBatch validate payloads', async () => {
+  // 1. Direct Google HTML batch & Edge batch helpers
+  assert.deepEqual(await translateGoogleHtmlBatch([], 'zh-CN'), []);
+  assert.deepEqual(await translateMicrosoftEdgeBatch([], 'zh-CN'), []);
+
+  let gBatchReq;
+  const gBatchOut = await translateGoogleHtmlBatch(['Line 1\nLine 2 & <x>', 'Second "item"'], 'tr', {
+    fetcher: async (url, init) => {
+      gBatchReq = { url, init };
+      return makeJsonResponse([['Satır 1<br>Satır 2 &amp; &lt;x&gt;', 'İkinci &quot;öğe&quot;']]);
+    }
+  });
+  assert.equal(gBatchReq.url, 'https://translate-pa.googleapis.com/v1/translateHtml');
+  assert.deepEqual(JSON.parse(gBatchReq.init.body), [
+    [['Line 1<br>Line 2 &amp; &lt;x&gt;', 'Second &quot;item&quot;'], 'auto', 'tr'],
+    'wt_lib'
+  ]);
+  assert.deepEqual(gBatchOut, ['Satır 1\nSatır 2 & <x>', 'İkinci "öğe"']);
+
+  await assert.rejects(
+    () => translateGoogleHtmlBatch(['a', 'b'], 'zh-CN', {
+      fetcher: async () => makeJsonResponse([['only-one']])
+    }),
+    /unexpected payload/i
+  );
+
+  let eBatchReq;
+  const eBatchOut = await translateMicrosoftEdgeBatch(['Alpha & Beta', 'Gamma <Delta>'], 'pt-BR', {
+    fetcher: async (url, init) => {
+      eBatchReq = { url, init };
+      return makeJsonResponse(['Alfa &amp; Beta', { translations: [{ text: 'Gama &lt;Delta&gt;' }] }]);
+    }
+  });
+  assert.equal(eBatchReq.url, 'https://edge.microsoft.com/translate/translatetext?from=&to=pt&isEnterpriseClient=false');
+  assert.deepEqual(eBatchOut, ['Alfa & Beta', 'Gama <Delta>']);
+
+  await assert.rejects(
+    () => translateMicrosoftEdgeBatch(['a', 'b'], 'zh-CN', {
+      fetcher: async () => makeJsonResponse(['ok', 123])
+    }),
+    /unexpected item/i
+  );
+
+  // 2. stream: false opt-out on translator.translate() (AI + free)
+  let capturedBody;
+  const deltas = [];
+  const translator = createThinkingTranslator({ dataDir: null });
+  const aiRes = await translator.translate({
+    text: 'Verify non-streaming mode.',
+    targetLang: 'zh-CN',
+    engine: 'ai',
+    stream: false,
+    onDelta: d => deltas.push(d),
+    aiConfig: {
+      provider: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4o-mini',
+      apiKey: 'sk-nonstream',
+      fetcher: async (_url, init) => {
+        capturedBody = JSON.parse(init.body);
+        return makeJsonResponse({ choices: [{ message: { content: '验证非流式模式。' } }] });
+      }
+    }
+  });
+  assert.equal(aiRes.ok, true);
+  assert.equal(aiRes.text, '验证非流式模式。');
+  assert.equal(capturedBody.stream, false);
+  assert.deepEqual(deltas, []);
+});
+
+test('translateBatch handles dedup, Google HTML / Edge batch fallback, token fallback, chunking, AI concurrency <= 2, and finally cache persistence', async () => {
+  // 1. Dedup, cache reuse, Google HTML batch length mismatch -> Edge batch fallback, and token-drop single fallback
+  const calls = [];
+  const dir = mkdtempSync(join(tmpdir(), 'agy-tr-batch-'));
+  try {
+    const translator = createThinkingTranslator({
+      dataDir: dir,
+      fetcher: async (url, init) => {
+        calls.push({ url, body: init.body });
+        if (url.includes('translate-pa.googleapis.com')) {
+          const parsed = JSON.parse(init.body);
+          const list = parsed[0][0];
+          // Simulate batch length mismatch on multi-item Google HTML batch so it falls back to Edge batch
+          if (list.length > 1) {
+            return makeJsonResponse([['too-short']]);
+          }
+          return makeJsonResponse([[`[GHTML] ${list[0]}`]]);
+        }
+        if (url.includes('edge.microsoft.com')) {
+          const list = JSON.parse(init.body);
+          if (list.length > 1) {
+            // Drop placeholder {{0}} on the item containing it to exercise per-item fallback
+            return makeJsonResponse(list.map(item => (
+              item.includes('{{0}}') ? '已丢弃占位符' : `[EDGE] ${item}`
+            )));
+          }
+          return makeJsonResponse([`[EDGE-SINGLE] ${list[0]}`]);
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      }
+    });
+
+    const batchRes = await translator.translateBatch({
+      items: [
+        'Inspecting parser state',
+        'Inspecting parser state',
+        '已经是中文内容',
+        'Updating `config.json` safely'
+      ],
+      targetLang: 'zh-CN',
+      engine: 'free'
+    });
+
+    assert.equal(batchRes.ok, true);
+    assert.equal(batchRes.results.length, 4);
+    assert.deepEqual(batchRes.results[0], { text: '[EDGE] Inspecting parser state', cached: false, skipped: false });
+    assert.deepEqual(batchRes.results[1], { text: '[EDGE] Inspecting parser state', cached: false, skipped: false });
+    assert.deepEqual(batchRes.results[2], { text: '已经是中文内容', cached: false, skipped: true });
+    // Token-dropped item fell back to translateFreeSegment and preserved `config.json`
+    assert.equal(batchRes.results[3].text.includes('`config.json`'), true);
+
+    // Second call hits cache with 0 network requests
+    const prevCalls = calls.length;
+    const cachedRes = await translator.translateBatch({
+      items: ['Inspecting parser state', 'Updating `config.json` safely'],
+      targetLang: 'zh-CN',
+      engine: 'free'
+    });
+    assert.equal(calls.length, prevCalls);
+    assert.equal(cachedRes.results[0].cached, true);
+    assert.equal(cachedRes.results[1].cached, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // 2. Free partial-failure persistence via finally: chunk 1 (16 items) persists even when chunk 2 fails
+  const freePersistDir = mkdtempSync(join(tmpdir(), 'agy-tr-batch-free-finally-'));
+  try {
+    let chunkCalls = 0;
+    const tFree = createThinkingTranslator({
+      dataDir: freePersistDir,
+      fetcher: async (url, init) => {
+        if (url.includes('translate-pa.googleapis.com')) {
+          chunkCalls += 1;
+          const list = JSON.parse(init.body)[0][0];
+          if (chunkCalls === 1) {
+            return makeJsonResponse([list.map(s => `[C1] ${s}`)]);
+          }
+          throw new Error('chunk 2 google-html down');
+        }
+        throw new Error('chunk 2 all transports down');
+      }
+    });
+    const eighteenItems = Array.from({ length: 18 }, (_, i) => `Checking step number ${i + 1} carefully`);
+    await assert.rejects(
+      () => tFree.translateBatch({ items: eighteenItems, targetLang: 'zh-CN', engine: 'free' }),
+      /down/
+    );
+    // Reload fresh translator from disk: chunk 1's 16 items MUST be cached on disk!
+    const reloadedFree = createThinkingTranslator({
+      dataDir: freePersistDir,
+      fetcher: async () => { throw new Error('should not fetch cached chunk 1 items'); }
+    });
+    const check16 = await reloadedFree.translateBatch({
+      items: eighteenItems.slice(0, 16),
+      targetLang: 'zh-CN',
+      engine: 'free'
+    });
+    assert.equal(check16.results.every(r => r.cached === true && r.text.startsWith('[C1] ')), true);
+  } finally {
+    rmSync(freePersistDir, { recursive: true, force: true });
+  }
+
+  // 3. AI concurrency strictly capped at <= 2 AND partial-failure cache persistence via finally
+  const aiPersistDir = mkdtempSync(join(tmpdir(), 'agy-tr-batch-ai-'));
+  try {
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const tAi = createThinkingTranslator({ dataDir: aiPersistDir });
+    const aiBatch = await tAi.translateBatch({
+      items: ['Step one checking', 'Step two checking', 'Step three checking', 'Step four checking', 'Step five checking'],
+      targetLang: 'zh-CN',
+      engine: 'ai',
+      maxConcurrency: 10,
+      aiConfig: {
+        provider: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4o-mini',
+        apiKey: 'sk-batch-ai',
+        fetcher: async (_url, init) => {
+          inFlight += 1;
+          if (inFlight > peakInFlight) peakInFlight = inFlight;
+          await new Promise(resolve => setTimeout(resolve, 15));
+          inFlight -= 1;
+          const prompt = JSON.parse(init.body).messages.find(m => m.role === 'user').content;
+          return makeJsonResponse({ choices: [{ message: { content: `[AI] ${prompt}` } }] });
+        }
+      }
+    });
+    assert.equal(aiBatch.ok, true);
+    assert.equal(peakInFlight <= 2, true, `Expected AI batch concurrency <= 2, got ${peakInFlight}`);
+    assert.equal(peakInFlight, 2);
+
+    // Partial failure with maxConcurrency: 1 -> first completed item still persists via finally!
+    let aiPartialCount = 0;
+    await assert.rejects(
+      () => tAi.translateBatch({
+        items: ['Alpha task to persist', 'Beta task will fail'],
+        targetLang: 'zh-CN',
+        engine: 'ai',
+        maxConcurrency: 1,
+        aiConfig: {
+          provider: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          model: 'gpt-4o-mini',
+          apiKey: 'sk-batch-ai',
+          fetcher: async () => {
+            aiPartialCount += 1;
+            if (aiPartialCount === 1) {
+              return makeJsonResponse({ choices: [{ message: { content: '持久化的任务 Alpha' } }] });
+            }
+            throw new Error('Simulated mid-batch AI failure');
+          }
+        }
+      }),
+      /Simulated mid-batch AI failure/
+    );
+
+    const reloadedAi = createThinkingTranslator({ dataDir: aiPersistDir });
+    const persistedHit = await reloadedAi.translateBatch({
+      items: ['Alpha task to persist'],
+      targetLang: 'zh-CN',
+      engine: 'ai',
+      aiConfig: {
+        provider: 'openai',
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4o-mini',
+        apiKey: 'sk-batch-ai',
+        fetcher: async () => { throw new Error('should hit disk cache'); }
+      }
+    });
+    assert.equal(persistedHit.results[0].cached, true);
+    assert.equal(persistedHit.results[0].text, '持久化的任务 Alpha');
+  } finally {
+    rmSync(aiPersistDir, { recursive: true, force: true });
+  }
+});
+
 // ============================================================================
 // 4. lib/intent-predictor.mjs tests
 // ============================================================================
@@ -1183,7 +1446,7 @@ test('createIntentPredictor is strictly memory-only, caches by full key, dedupli
     const fetcher = async (_url, init) => {
       fetchCalls += 1;
       const body = JSON.parse(init.body);
-      assert.equal(body.max_output_tokens, 70);
+      assert.equal(body.max_output_tokens, 256);
       assert.equal(body.temperature, 0.25);
       if (fetchCalls === 1) await firstGate;
       return makeJsonResponse({
@@ -1284,6 +1547,293 @@ test('createIntentPredictor handles independent abort on shared in-flight reques
   const res2 = await p2;
   assert.equal(res2.ok, true);
   assert.equal(res2.suggestion, 'Run tests');
+});
+
+test('Issue #152: parsePredictedIntent strips <think> and <thought> blocks including unclosed leading tags', () => {
+  assert.equal(
+    parsePredictedIntent('<think>Let me analyze the context.\nThe user finished coding.</think>\nRun the unit tests'),
+    'Run the unit tests'
+  );
+  assert.equal(
+    parsePredictedIntent('<thought>Considering next step...</thought>\n- Suggested prompt: "Check the error logs"'),
+    'Check the error logs'
+  );
+  assert.equal(
+    parsePredictedIntent('<THINK>first</THINK><thought>second</thought>Deploy the hotfix'),
+    'Deploy the hotfix'
+  );
+  assert.equal(parsePredictedIntent('<think>Truncated reasoning that never closed'), '');
+  assert.equal(parsePredictedIntent('  <thought>Still reasoning without closing tag\nline 2'), '');
+  assert.equal(parsePredictedIntent('<think>ok</think>\n<think>unclosed second block'), '');
+});
+
+test('Issue #152: createIntentPredictor emits zero unhandledRejection on abort or HTTP failure, uses maxTokens >= 256, and skips caching empty suggestions', async () => {
+  const unhandled = [];
+  const onUnhandled = err => { unhandled.push(err); };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const predictor = createIntentPredictor();
+    const aiConfig = {
+      provider: 'openai',
+      baseUrl: 'https://api.openai.com/v1',
+      model: 'deepseek-r1',
+      apiKey: 'sk-1'
+    };
+    const baseReq = {
+      conversationId: 'conv-152',
+      turnId: 'turn-abort',
+      language: 'en',
+      turns: [{ user: 'Refactor auth', assistant: 'Refactored auth module.' }],
+      aiConfig
+    };
+
+    // 1. Single caller aborts while fetch is pending (rejects with AbortError) -> ZERO unhandledRejection
+    let underlyingAborted = false;
+    const acSingle = new AbortController();
+    const pAbort = predictor.predict({
+      ...baseReq,
+      signal: acSingle.signal,
+      fetcher: (_url, init) => new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => {
+          underlyingAborted = true;
+          const err = new Error('aborted');
+          err.name = 'AbortError';
+          reject(err);
+        }, { once: true });
+      })
+    });
+    acSingle.abort();
+    const abortRes = await pAbort;
+    assert.equal(abortRes.ok, false);
+    assert.equal(abortRes.aborted, true);
+    assert.equal(underlyingAborted, true);
+
+    // 2. All shared callers abort -> ZERO unhandledRejection
+    const acA = new AbortController();
+    const acB = new AbortController();
+    const sharedFetcher = (_url, init) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener('abort', () => {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      }, { once: true });
+    });
+    const pA = predictor.predict({ ...baseReq, turnId: 'turn-shared', signal: acA.signal, fetcher: sharedFetcher });
+    const pB = predictor.predict({ ...baseReq, turnId: 'turn-shared', signal: acB.signal, fetcher: sharedFetcher });
+    acA.abort();
+    acB.abort();
+    const [resA, resB] = await Promise.all([pA, pB]);
+    assert.equal(resA.aborted, true);
+    assert.equal(resB.aborted, true);
+
+    // 3. HTTP failure rejects cleanly with ZERO unhandledRejection and cleans up inFlight so retries work
+    let failAttempts = 0;
+    const failFetcher = async (_url, init) => {
+      failAttempts += 1;
+      const body = JSON.parse(init.body);
+      assert.ok(body.max_tokens >= 256, `expected max_tokens >= 256, got ${body.max_tokens}`);
+      if (failAttempts === 1) {
+        return makeJsonResponse({ error: { message: 'upstream unavailable' } }, { status: 500 });
+      }
+      return makeJsonResponse({ choices: [{ message: { content: 'Verify the fix' } }] });
+    };
+    const failRes = await predictor.predict({ ...baseReq, turnId: 'turn-fail', fetcher: failFetcher });
+    assert.equal(failRes.ok, false);
+    assert.equal(failRes.code, 'http-error');
+    const retryRes = await predictor.predict({ ...baseReq, turnId: 'turn-fail', fetcher: failFetcher });
+    assert.equal(retryRes.ok, true);
+    assert.equal(retryRes.suggestion, 'Verify the fix');
+    assert.equal(failAttempts, 2);
+
+    // 4. Empty / unclosed-think suggestion is NOT cached so next call re-fetches
+    let emptyAttempts = 0;
+    const emptyThenValidFetcher = async () => {
+      emptyAttempts += 1;
+      if (emptyAttempts === 1) {
+        return makeJsonResponse({ choices: [{ message: { content: '<think>still reasoning...' } }] });
+      }
+      return makeJsonResponse({ choices: [{ message: { content: '<think>done</think>\nRun integration tests' } }] });
+    };
+    const beforeCacheSize = predictor.cacheSize();
+    const emptyRes = await predictor.predict({ ...baseReq, turnId: 'turn-empty', fetcher: emptyThenValidFetcher });
+    assert.equal(emptyRes.ok, true);
+    assert.equal(emptyRes.suggestion, '');
+    assert.equal(emptyRes.cached, false);
+    assert.equal(predictor.cacheSize(), beforeCacheSize);
+
+    const recoveredRes = await predictor.predict({ ...baseReq, turnId: 'turn-empty', fetcher: emptyThenValidFetcher });
+    assert.equal(recoveredRes.ok, true);
+    assert.equal(recoveredRes.suggestion, 'Run integration tests');
+    assert.equal(recoveredRes.cached, false);
+    assert.equal(emptyAttempts, 2);
+    assert.equal(predictor.cacheSize(), beforeCacheSize + 1);
+
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
+
+test('Issue #152: completeText/streamText make temperature optional across all 4 protocols, retry once on HTTP 400 temperature errors, and testConnection omits temperature', async () => {
+  // 1. All 4 protocols omit temperature when omitted or non-finite, and include 0 when explicitly passed
+  const protoCases = [
+    { protocol: 'openai', okBody: { choices: [{ message: { content: 'OK' } }] }, hasTemp: p => Object.hasOwn(p, 'temperature'), getTemp: p => p.temperature },
+    { protocol: 'openai-responses', okBody: { output_text: 'OK' }, hasTemp: p => Object.hasOwn(p, 'temperature'), getTemp: p => p.temperature },
+    { protocol: 'anthropic', okBody: { content: [{ type: 'text', text: 'OK' }] }, hasTemp: p => Object.hasOwn(p, 'temperature'), getTemp: p => p.temperature },
+    { protocol: 'gemini', okBody: { candidates: [{ content: { parts: [{ text: 'OK' }] } }] }, hasTemp: p => Object.hasOwn(p.generationConfig, 'temperature'), getTemp: p => p.generationConfig.temperature }
+  ];
+  for (const tc of protoCases) {
+    for (const omittedVal of [undefined, null, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await completeText({
+        protocol: tc.protocol,
+        model: 'test-model',
+        prompt: 'Hi',
+        temperature: omittedVal,
+        apiKey: 'sk-test',
+        fetcher: async (_url, init) => {
+          const payload = JSON.parse(init.body);
+          assert.equal(tc.hasTemp(payload), false, `${tc.protocol} should omit temperature for ${String(omittedVal)}`);
+          return makeJsonResponse(tc.okBody);
+        }
+      });
+    }
+    await completeText({
+      protocol: tc.protocol,
+      model: 'test-model',
+      prompt: 'Hi',
+      temperature: 0,
+      apiKey: 'sk-test',
+      fetcher: async (_url, init) => {
+        const payload = JSON.parse(init.body);
+        assert.equal(tc.hasTemp(payload), true, `${tc.protocol} should include temperature=0`);
+        assert.equal(tc.getTemp(payload), 0);
+        return makeJsonResponse(tc.okBody);
+      }
+    });
+  }
+
+  // 2. completeText retries ONCE without temperature when HTTP 400 mentions temperature (in message or param)
+  const seenPayloads = [];
+  const retriedOpenAi = await completeText({
+    protocol: 'openai',
+    model: 'o3-mini',
+    prompt: 'Predict next step',
+    temperature: 0.25,
+    apiKey: 'sk-strict',
+    fetcher: async (_url, init) => {
+      const payload = JSON.parse(init.body);
+      seenPayloads.push(payload);
+      if (Object.hasOwn(payload, 'temperature')) {
+        return makeJsonResponse(
+          { error: { message: 'Unsupported value: does not support 0.25', param: 'temperature' } },
+          { status: 400 }
+        );
+      }
+      return makeJsonResponse({ choices: [{ message: { content: 'Run tests' } }] });
+    }
+  });
+  assert.equal(retriedOpenAi, 'Run tests');
+  assert.equal(seenPayloads.length, 2);
+  assert.equal(seenPayloads[0].temperature, 0.25);
+  assert.equal(Object.hasOwn(seenPayloads[1], 'temperature'), false);
+
+  // 3. Does NOT retry on HTTP 400 unrelated to temperature, and retries at most ONCE if retry also returns 400
+  let nonTempCalls = 0;
+  await assert.rejects(
+    () => completeText({
+      protocol: 'openai',
+      model: 'bad-model',
+      prompt: 'Hi',
+      temperature: 0.2,
+      apiKey: 'sk-strict',
+      fetcher: async () => {
+        nonTempCalls += 1;
+        return makeJsonResponse({ error: { message: 'Invalid model name' } }, { status: 400 });
+      }
+    }),
+    err => err.code === 'http-error' && err.status === 400
+  );
+  assert.equal(nonTempCalls, 1);
+
+  let alwaysFailCalls = 0;
+  await assert.rejects(
+    () => completeText({
+      protocol: 'anthropic',
+      model: 'claude-thinking',
+      prompt: 'Hi',
+      temperature: 0.2,
+      apiKey: 'sk-strict',
+      fetcher: async () => {
+        alwaysFailCalls += 1;
+        return makeJsonResponse({ error: { message: 'temperature must be omitted' } }, { status: 400 });
+      }
+    }),
+    err => err.code === 'http-error' && err.status === 400
+  );
+  assert.equal(alwaysFailCalls, 2);
+
+  // 4. Respects AbortSignal before issuing retry
+  const ac = new AbortController();
+  let abortRetryCalls = 0;
+  await assert.rejects(
+    () => completeText({
+      protocol: 'openai',
+      model: 'o3-mini',
+      prompt: 'Hi',
+      temperature: 0.2,
+      apiKey: 'sk-strict',
+      signal: ac.signal,
+      fetcher: async () => {
+        abortRetryCalls += 1;
+        ac.abort();
+        return makeJsonResponse({ error: { message: 'Unsupported parameter: temperature' } }, { status: 400 });
+      }
+    }),
+    err => err.name === 'AbortError'
+  );
+  assert.equal(abortRetryCalls, 1);
+
+  // 5. streamText also retries once without temperature on HTTP 400 temperature error
+  const streamPayloads = [];
+  const streamed = await streamText({
+    protocol: 'openai',
+    model: 'o3-mini',
+    prompt: 'Translate',
+    temperature: 0.15,
+    apiKey: 'sk-strict',
+    fetcher: async (_url, init) => {
+      const payload = JSON.parse(init.body);
+      streamPayloads.push(payload);
+      if (Object.hasOwn(payload, 'temperature')) {
+        return makeJsonResponse({ error: { message: 'temperature is not supported' } }, { status: 400 });
+      }
+      return makeWebStreamResponse(['data: {"choices":[{"delta":{"content":"已翻译"}}]}\n\ndata: [DONE]\n\n']);
+    }
+  });
+  assert.equal(streamed, '已翻译');
+  assert.equal(streamPayloads.length, 2);
+  assert.equal(Object.hasOwn(streamPayloads[1], 'temperature'), false);
+
+  // 6. testConnection omits temperature so strict-temperature reasoning models succeed in a single request
+  let testConnCalls = 0;
+  const connRes = await testConnection({
+    protocol: 'openai',
+    model: 'gpt-5',
+    apiKey: 'sk-strict',
+    fetcher: async (_url, init) => {
+      testConnCalls += 1;
+      const payload = JSON.parse(init.body);
+      assert.equal(Object.hasOwn(payload, 'temperature'), false);
+      if (Object.hasOwn(payload, 'temperature')) {
+        return makeJsonResponse({ error: { message: 'temperature is not supported' } }, { status: 400 });
+      }
+      return makeJsonResponse({ choices: [{ message: { content: 'OK' } }] });
+    }
+  });
+  assert.equal(connRes.ok, true);
+  assert.equal(connRes.model, 'gpt-5');
+  assert.equal(testConnCalls, 1);
 });
 
 // ============================================================================

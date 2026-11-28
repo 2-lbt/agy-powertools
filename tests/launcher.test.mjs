@@ -15,6 +15,7 @@ import {
   configureLaunchers,
   restoreLaunchers,
   resolveAntigravityExecutable,
+  resolveMacSourceApp,
   manualLaunchCommand,
   shouldPromptPostUpdate,
   shouldAutoRelaunchMac,
@@ -2172,5 +2173,267 @@ test('scheduleRelaunchWithDebugPort keeps native Windows jobs free of wslMode/--
     assert.deepEqual(validateRelaunchJob(wslJob, { exists: () => true }), { valid: true });
   } finally {
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Issue #146: startSidecarWebUi fails closed with 401 when token is empty or whitespace while keeping /preload.js readable', async () => {
+  for (const emptyToken of ['', '   ']) {
+    const freePort = await new Promise((resolve, reject) => {
+      const s = createServer();
+      s.once('error', reject);
+      s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
+    });
+    let sideEffects = 0;
+    const close = await startSidecarWebUi({
+      port: freePort,
+      token: emptyToken,
+      version: '2.17.2',
+      getStatus: async () => ({ healthy: true, enabled: true, language: 'en' }),
+      onSetSettings: async () => { sideEffects++; return { macAutoRelaunch: false }; },
+      onRelaunch: async () => { sideEffects++; return { scheduled: true }; },
+      onInstallUpdate: async () => { sideEffects++; return { status: 'preparing' }; },
+      onUpdateStatus: async () => ({ status: 'idle' })
+    });
+    try {
+      assert.equal((await fetch(`http://127.0.0.1:${freePort}/preload.js`)).status, 200);
+      assert.equal((await fetch(`http://127.0.0.1:${freePort}/api/status`)).status, 401);
+      assert.equal((await fetch(`http://127.0.0.1:${freePort}/api/status?token=`)).status, 401);
+      assert.equal((await fetch(`http://127.0.0.1:${freePort}/api/update/status`)).status, 401);
+      assert.equal((await fetch(`http://127.0.0.1:${freePort}/api/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-sidecar-token': '' },
+        body: JSON.stringify({ macAutoRelaunch: false })
+      })).status, 401);
+      assert.equal((await fetch(`http://127.0.0.1:${freePort}/api/relaunch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}'
+      })).status, 401);
+      assert.equal((await fetch(`http://127.0.0.1:${freePort}/api/update/install`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: '2.18.0' })
+      })).status, 401);
+      assert.equal(sideEffects, 0);
+    } finally {
+      await close();
+    }
+  }
+});
+
+test('Issue #141: proxy auto-relaunch circuit breaker self-heals from legacy deadlocked state, preserves timestamps in recordDebugPortReady, decays after 30min TTL, and resets via resetProxyAutoRelaunchCircuit', async () => {
+  const {
+    PROXY_CIRCUIT_TTL_MS,
+    inspectProxyAutoRelaunchState,
+    maybeAutoRelaunchProxy,
+    recordDebugPortReady,
+    resetProxyAutoRelaunchCircuit,
+    shouldAutoRelaunchProxy
+  } = await import('../lib/launcher.mjs');
+  const root = mkdtempSync(join(tmpdir(), 'agy-proxy-circuit-141-'));
+  try {
+    const dataDir = join(root, 'data');
+    mkdirSync(dataDir, { recursive: true });
+    const fakeExe = join(root, 'AppData', 'Local', 'Programs', 'antigravity', 'Antigravity.exe');
+    mkdirSync(join(root, 'AppData', 'Local', 'Programs', 'antigravity'), { recursive: true });
+    writeFileSync(fakeExe, '');
+    const stateFile = join(dataDir, 'relaunch-state.json');
+    const baseEnv = { LOCALAPPDATA: join(root, 'AppData', 'Local') };
+
+    // 1. Legacy deadlocked state (consecutiveProxyAutoRelaunches: 2, lastProxyAutoRelaunchAt: 0, no proxyCircuitOpenedAt)
+    writeFileSync(stateFile, JSON.stringify({
+      consecutiveProxyAutoRelaunches: 2,
+      lastProxyAutoRelaunchAt: 0,
+      lastProxyAutoRelaunchLsAddress: '127.0.0.1:61000'
+    }));
+    const legacyInspect = inspectProxyAutoRelaunchState(dataDir, 10_000_000);
+    assert.equal(legacyInspect.circuitOpen, false);
+    assert.equal(legacyInspect.retryAfterMs, 0);
+    assert.equal(shouldAutoRelaunchProxy({
+      dataDir, platform: 'win32', env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:61001' },
+      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
+      runtimeProxyReason: 'not-applied', now: 10_000_000
+    }).relaunch, true);
+
+    let relaunches = 0;
+    const fakeRelaunch = () => { relaunches++; return { scheduled: true }; };
+    const rRecover = await maybeAutoRelaunchProxy({
+      dataDir, home: root, platform: 'win32',
+      env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:61001' },
+      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
+      runtimeProxyReason: 'not-applied', now: 10_000_000,
+      checkPort: async () => ({ ok: true }), relaunch: fakeRelaunch
+    });
+    assert.equal(rRecover.relaunched, true);
+    assert.equal(relaunches, 1);
+    let persisted = JSON.parse(readFileSync(stateFile, 'utf8'));
+    assert.equal(persisted.consecutiveProxyAutoRelaunches, 1);
+    assert.equal(persisted.proxyCircuitOpenedAt, 0);
+
+    // 2. Second failure opens circuit and sets proxyCircuitOpenedAt; recordDebugPortReady() preserves BOTH timestamps!
+    const t2 = 10_200_000;
+    const rTrip = await maybeAutoRelaunchProxy({
+      dataDir, home: root, platform: 'win32',
+      env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:61002' },
+      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
+      runtimeProxyReason: 'not-applied', now: t2,
+      checkPort: async () => ({ ok: true }), relaunch: fakeRelaunch
+    });
+    assert.equal(rTrip.relaunched, true);
+    assert.equal(relaunches, 2);
+
+    recordDebugPortReady({ dataDir, preserveBlocked: true });
+    persisted = JSON.parse(readFileSync(stateFile, 'utf8'));
+    assert.equal(persisted.consecutiveProxyAutoRelaunches, 2);
+    assert.equal(persisted.lastProxyAutoRelaunchAt, t2, 'recordDebugPortReady must not zero lastProxyAutoRelaunchAt while consecutiveProxyAutoRelaunches > 0');
+    assert.equal(persisted.proxyCircuitOpenedAt, t2, 'recordDebugPortReady must preserve proxyCircuitOpenedAt');
+
+    // 3. Before 30-min TTL: circuit stays open and inspectProxyAutoRelaunchState reports remaining retryAfterMs
+    const beforeTtl = t2 + PROXY_CIRCUIT_TTL_MS - 1000;
+    const openState = inspectProxyAutoRelaunchState(dataDir, beforeTtl);
+    assert.equal(openState.circuitOpen, true);
+    assert.equal(openState.consecutiveFailures, 2);
+    assert.equal(openState.retryAfterMs, 1000);
+    assert.deepEqual(shouldAutoRelaunchProxy({
+      dataDir, platform: 'win32', env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:61003' },
+      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
+      runtimeProxyReason: 'not-applied', now: beforeTtl
+    }), { relaunch: false, reason: 'circuit-open' });
+
+    // 4. At/after 30-min TTL: circuit decays automatically and next attempt resets consecutive count to 1
+    const afterTtl = t2 + PROXY_CIRCUIT_TTL_MS;
+    const decayedInspect = inspectProxyAutoRelaunchState(dataDir, afterTtl);
+    assert.equal(decayedInspect.circuitOpen, false);
+    assert.equal(decayedInspect.retryAfterMs, 0);
+    const rAfterTtl = await maybeAutoRelaunchProxy({
+      dataDir, home: root, platform: 'win32',
+      env: { ...baseEnv, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:61004' },
+      enabled: true, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897',
+      runtimeProxyReason: 'not-applied', now: afterTtl,
+      checkPort: async () => ({ ok: true }), relaunch: fakeRelaunch
+    });
+    assert.equal(rAfterTtl.relaunched, true);
+    assert.equal(relaunches, 3);
+    persisted = JSON.parse(readFileSync(stateFile, 'utf8'));
+    assert.equal(persisted.consecutiveProxyAutoRelaunches, 1);
+    assert.equal(persisted.proxyCircuitOpenedAt, 0);
+
+    // 5. Explicit resetProxyAutoRelaunchCircuit clears open circuit and blocked timestamp immediately
+    writeFileSync(stateFile, JSON.stringify({
+      consecutiveProxyAutoRelaunches: 2,
+      lastProxyAutoRelaunchAt: afterTtl,
+      proxyCircuitOpenedAt: afterTtl,
+      lastRelaunchBlockedAt: afterTtl,
+      lastRelaunchBlockedReason: 'relaunch-blocked'
+    }));
+    assert.equal(inspectProxyAutoRelaunchState(dataDir, afterTtl + 1000).circuitOpen, true);
+    assert.equal(inspectProxyAutoRelaunchState(dataDir, afterTtl + 1000).blocked, true);
+
+    resetProxyAutoRelaunchCircuit(dataDir);
+    const afterReset = JSON.parse(readFileSync(stateFile, 'utf8'));
+    assert.equal(afterReset.consecutiveProxyAutoRelaunches, 0);
+    assert.equal(afterReset.lastProxyAutoRelaunchAt, 0);
+    assert.equal(afterReset.proxyCircuitOpenedAt, 0);
+    assert.equal(afterReset.lastRelaunchBlockedAt, 0);
+    assert.deepEqual(inspectProxyAutoRelaunchState(dataDir, afterTtl + 1000), {
+      circuitOpen: false,
+      blocked: false,
+      consecutiveFailures: 0,
+      retryAfterMs: 0
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Issue #157 & PR #158: resolveMacSourceApp and resolveAntigravityExecutable skip real on-disk Electron Helper and Frameworks bundles', () => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-mac-helper-disk-'));
+  try {
+    const sourceApp = join(home, 'Applications', 'Antigravity.app');
+    const helperApp = join(sourceApp, 'Contents', 'Frameworks', 'Antigravity Helper.app');
+    const helperBin = join(helperApp, 'Contents', 'MacOS', 'Antigravity Helper');
+    const rendererApp = join(sourceApp, 'Contents', 'Frameworks', 'Antigravity Helper (Renderer).app');
+    const rendererBin = join(rendererApp, 'Contents', 'MacOS', 'Antigravity Helper (Renderer)');
+    const nestedApp = join(sourceApp, 'Contents', 'Frameworks', 'Antigravity Plugin.app');
+    const nestedBin = join(nestedApp, 'Contents', 'MacOS', 'Antigravity Plugin');
+
+    mkdirSync(join(helperApp, 'Contents', 'MacOS'), { recursive: true });
+    mkdirSync(join(rendererApp, 'Contents', 'MacOS'), { recursive: true });
+    mkdirSync(join(nestedApp, 'Contents', 'MacOS'), { recursive: true });
+    writeFileSync(helperBin, '');
+    writeFileSync(rendererBin, '');
+    writeFileSync(nestedBin, '');
+
+    assert.equal(existsSync(helperApp), true);
+    assert.equal(existsSync(rendererApp), true);
+    assert.equal(existsSync(nestedApp), true);
+
+    for (const bin of [helperBin, rendererBin, nestedBin]) {
+      assert.equal(
+        resolveMacSourceApp({ home, sandbox: true, env: {}, execPath: bin }),
+        sourceApp
+      );
+      assert.equal(
+        resolveMacSourceApp({ home, sandbox: true, env: { ANTIGRAVITY_AGENTAPI_EXE: bin }, execPath: '' }),
+        sourceApp
+      );
+      assert.equal(
+        resolveAntigravityExecutable({ platform: 'darwin', home, env: {}, execPath: bin }),
+        sourceApp
+      );
+      assert.equal(
+        resolveAntigravityExecutable({ platform: 'darwin', home, env: { ANTIGRAVITY_AGENTAPI_EXE: bin }, execPath: '' }),
+        sourceApp
+      );
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('Issue #151: startSidecarWebUi maps RATE_LIMITED to HTTP 429 and renderAuxPaneHtml uses localized rateLimited copy', async () => {
+  const freePort = await new Promise((resolve, reject) => {
+    const s = createServer();
+    s.once('error', reject);
+    s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
+  });
+  const token = 'rate-limit-test-token';
+  const makeRateErr = () => Object.assign(new Error('检查次数过多，请稍后重试'), { code: 'RATE_LIMITED' });
+  const close = await startSidecarWebUi({
+    port: freePort,
+    token,
+    version: '2.17.2',
+    getStatus: async () => ({ healthy: false, enabled: true, language: 'en' }),
+    onCheckUpdate: async () => { throw makeRateErr(); },
+    onInstallUpdate: async () => { throw makeRateErr(); },
+    onUpdateStatus: async () => ({ status: 'idle' })
+  });
+  try {
+    const installRes = await fetch(`http://127.0.0.1:${freePort}/api/update/install`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-sidecar-token': token },
+      body: JSON.stringify({ version: '2.18.0' })
+    });
+    assert.equal(installRes.status, 429);
+    const installBody = await installRes.json();
+    assert.equal(installBody.code, 'RATE_LIMITED');
+    assert.equal(installBody.status, 'rate-limited');
+
+    const checkRes = await fetch(`http://127.0.0.1:${freePort}/api/update/check`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-sidecar-token': token },
+      body: '{}'
+    });
+    assert.equal(checkRes.status, 429);
+    const checkBody = await checkRes.json();
+    assert.equal(checkBody.code, 'RATE_LIMITED');
+    assert.equal(checkBody.status, 'rate-limited');
+
+    const html = renderAuxPaneHtml({ version: '2.17.2', language: 'en' });
+    assert.ok(html.includes("rateLimited: 'Too many checks. Try again later.'"));
+    assert.ok(html.includes("data?.code === 'RATE_LIMITED' || data?.status === 'rate-limited' || res.status === 429"));
+    assert.ok(html.includes('updateFeedback.textContent = t.rateLimited;'));
+  } finally {
+    await close();
   }
 });

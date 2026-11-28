@@ -276,6 +276,7 @@ function createPanelHarness(accountsData, opts = {}, hooks = {}) {
     Intl,
     URL,
     __agyToZhTw: toZhTw,
+    ...(hooks.i18n ? { __agyI18n: hooks.i18n } : {}),
     window: { addEventListener() {}, removeEventListener() {} },
     location: { pathname: '/' },
     ...(hooks.localStorage ? { localStorage: hooks.localStorage } : {}),
@@ -288,7 +289,7 @@ function createPanelHarness(accountsData, opts = {}, hooks = {}) {
     Uy: 'button',
     XP: 'switch',
     k0: 'disclosure',
-    dq: ({ name }) => ({ type: 'icon', props: { name }, children: [] }),
+    dq: props => ({ type: 'icon', props, children: [] }),
     Sy: 'tooltip',
     navigator: hooks.navigator ?? { clipboard: { writeText: async text => { hooks.onClipboardWrite?.(text); } } },
     HC: hooks.Popover || 'popover',
@@ -309,7 +310,7 @@ function createPanelHarness(accountsData, opts = {}, hooks = {}) {
     options: () => currentOpts,
     fxRate: () => (typeof hooks.fxRate === 'function' ? hooks.fxRate() : hooks.fxRate),
     settingsError: () => '',
-    state: () => ({ contextWindow: { maxTokens: 200000 } }),
+    state: () => (typeof hooks.state === 'function' ? hooks.state() : (hooks.state ?? { contextWindow: { maxTokens: 200000 } })),
     accounts: () => accountsData,
     account: () => hooks.account ?? null,
     accountFetchedAt: () => hooks.accountFetchedAt ?? null,
@@ -319,7 +320,7 @@ function createPanelHarness(accountsData, opts = {}, hooks = {}) {
     estimates: () => hooks.estimates ?? [],
     subscribe: () => () => {},
     revision: () => 0,
-    request: () => Promise.resolve({ status: 'idle' }),
+    request: (m, p) => (hooks.request ? hooks.request(m, p) : Promise.resolve({ status: 'idle' })),
     change: patch => { Object.assign(currentOpts, patch); hooks.onChange?.(patch); return Promise.resolve(); },
     loadDashboard: force => { hooks.onLoadDashboard?.(force); return Promise.resolve(typeof hooks.dashboard === 'function' ? hooks.dashboard() : hooks.dashboard); },
     loadAccounts: () => { hooks.onLoadAccounts?.(); return Promise.resolve(accountsData); },
@@ -408,6 +409,7 @@ function createPanelHarness(accountsData, opts = {}, hooks = {}) {
     renderPricing: dashboard => { activeComponent = 'pricing'; hookIdx = 0; return panels.Pricing({ dashboard }); },
     renderSettings: () => { activeComponent = 'settings'; hookIdx = 0; return panels.Settings(); },
     renderSidebar: () => { activeComponent = 'sidebar'; hookIdx = 0; return panels.Sidebar(); },
+    renderProgress: () => { activeComponent = 'progress'; hookIdx = 0; return panels.Progress(); },
     renderAbout: () => { activeComponent = 'about'; hookIdx = 0; return panels.About(); },
     unmountComponent: name => { for (const k of [...componentStates.keys()]) if (k === name || k.startsWith(`${name}>`)) componentStates.delete(k); },
     collectText,
@@ -2897,4 +2899,321 @@ test('Advanced tab, inline (Beta) tags, uniform Select dropdowns, Custom Provide
   assert.equal(freshUi.find(freshQp, 'agy-quick-tab-settings').props['aria-current'], 'page');
   assert.equal(freshUi.find(freshQp, 'agy-settings-cat-beta').props['aria-selected'], true);
   assert.equal(freshUi.find(freshUi.renderPage(), 'agy-tab-pricing').props['aria-current'], 'page');
+});
+
+test('v2.17.2 UI: Progress supports failed/skipped & stops spinning when idle, NetworkProxySection surfaces autoRelaunchState warnings, and betaActivityTranslate hides in manual mode', () => {
+  // 1. Progress(): renders complete, running (spinning only when live), failed, skipped, pending
+  const allTasks = [
+    { status: 'complete', title: 'Done step' },
+    { status: 'running', title: 'Active step' },
+    { status: 'failed', title: 'Broken step' },
+    { status: 'skipped', title: 'Skipped step' },
+    { status: 'pending', title: 'Queued step' }
+  ];
+  const liveProgressUi = createPanelHarness(null, { enabled: true, progress: true, language: 'zh-CN' }, {
+    state: {
+      conversationId: 'conv-prog-live',
+      progress: { status: 'running', phase: 'tool', phaseDetail: 'run_command', tasks: allTasks }
+    }
+  });
+  const liveTree = liveProgressUi.renderProgress();
+  const liveTaskRows = liveProgressUi.findAll(liveTree, n => n.props?.className === 'pt-task');
+  assert.equal(liveTaskRows.length, 5);
+  const iconOf = (ui, row) => ui.findAll(row, n => n.type === 'icon')[0];
+  const liveIcons = liveTaskRows.map(row => iconOf(liveProgressUi, row));
+  assert.equal(liveIcons[0].props.name, 'check_circle');
+  assert.equal(liveIcons[0].props.style?.color, 'var(--muted-foreground)');
+  assert.equal(liveIcons[1].props.name, 'progress_activity');
+  assert.equal(liveIcons[1].props.className, 'animate-spin');
+  assert.equal(liveIcons[1].props.style?.color, 'var(--foreground)');
+  assert.equal(liveIcons[2].props.name, 'error');
+  assert.equal(liveIcons[2].props.style?.color, 'var(--error)');
+  assert.equal(liveIcons[3].props.name, 'block');
+  assert.equal(liveIcons[3].props.style?.color, 'var(--muted-foreground)');
+  assert.equal(liveIcons[3].props.style?.opacity, 0.65);
+  assert.equal(liveIcons[4].props.name, 'circle');
+  assert.equal(liveIcons[4].props.style?.color, 'var(--muted-foreground)');
+  assert.equal(liveIcons[4].props.style?.opacity, 0.72);
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(liveProgressUi.collectText(liveTree)), false);
+
+  // Non-live turn (complete, stopped, or error) MUST switch unfinished running task icon to monochrome pause (no frozen spinner)
+  for (const endedStatus of ['complete', 'stopped', 'error']) {
+    const idleProgressUi = createPanelHarness(null, { enabled: true, progress: true, language: 'en' }, {
+      state: {
+        conversationId: `conv-prog-${endedStatus}`,
+        progress: { status: endedStatus, tasks: allTasks }
+      }
+    });
+    const idleTree = idleProgressUi.renderProgress();
+    const idleRows = idleProgressUi.findAll(idleTree, n => n.props?.className === 'pt-task');
+    assert.equal(idleRows[1].props['data-paused'], 'true', `status=${endedStatus} should mark unfinished running task paused`);
+    const runningIcon = iconOf(idleProgressUi, idleRows[1]);
+    assert.equal(runningIcon.props.name, 'pause', `status=${endedStatus} must render pause icon instead of frozen spinner`);
+    assert.equal(runningIcon.props.className, undefined, `status=${endedStatus} must not spin running task icon`);
+    assert.equal(runningIcon.props.style?.color, 'var(--muted-foreground)');
+  }
+
+  // Verify CSS rules for failed & skipped task statuses in lib/native-panels.js
+  const panelsSrc = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  assert.match(panelsSrc, /\.pt-task\[data-status=failed\]\{color:var\(--pt-error-text,var\(--error\)\)\}/);
+  assert.match(panelsSrc, /\.pt-task\[data-status=skipped\]\{color:var\(--muted-foreground\);opacity:\.72;text-decoration:line-through\}/);
+
+  // 2. NetworkProxySection: shows agy-proxy-circuit-warning for circuitOpen and blocked when proxyEnabled
+  const circuitCases = [
+    {
+      lang: 'zh-CN',
+      state: { circuitOpen: true },
+      expected: '自动代理重启已暂停（连续失败已触发熔断），请检查代理后点击下方重启按钮恢复。'
+    },
+    {
+      lang: 'en',
+      state: { circuitOpen: true },
+      expected: 'Auto-relaunch paused after repeated failures (circuit open). Check your proxy and click Relaunch below to recover.'
+    },
+    {
+      lang: 'zh-CN',
+      state: { blocked: true },
+      expected: '重启触发被系统或安全软件拦截，请手动重启 Antigravity 以应用代理设置。'
+    },
+    {
+      lang: 'en',
+      state: { blocked: true },
+      expected: 'Automatic relaunch was blocked. Please restart Antigravity manually to apply proxy settings.'
+    }
+  ];
+  for (const c of circuitCases) {
+    const proxyUi = createPanelHarness(null, { enabled: true, language: c.lang, proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897' }, {
+      proxyStatus: { configured: true, mismatch: true, reason: 'not-applied', configuredDisplayUrl: 'http://127.0.0.1:7897', autoRelaunchState: c.state }
+    });
+    let st = proxyUi.renderSettings();
+    proxyUi.find(st, 'agy-settings-cat-accounts').props.onClick();
+    st = proxyUi.renderSettings();
+    const warn = proxyUi.find(st, 'agy-proxy-circuit-warning');
+    assert.ok(warn, `Expected agy-proxy-circuit-warning for ${c.lang} ${JSON.stringify(c.state)}`);
+    assert.equal(warn.props['data-tone'], 'warning');
+    assert.equal(warn.props.className, 'pt-proxy-feedback');
+    const warnText = proxyUi.collectText(warn);
+    assert.equal(warnText.trim(), c.expected);
+    assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(warnText), false);
+  }
+
+  // Hidden when proxyEnabled is false or when autoRelaunchState is healthy
+  for (const [proxyEnabled, autoRelaunchState] of [[false, { circuitOpen: true }], [true, { circuitOpen: false, blocked: false }], [true, null]]) {
+    const cleanProxyUi = createPanelHarness(null, { enabled: true, language: 'zh-CN', proxyEnabled, proxyUrl: 'http://127.0.0.1:7897' }, {
+      proxyStatus: { configured: proxyEnabled, mismatch: false, reason: proxyEnabled ? 'active' : 'disabled', autoRelaunchState }
+    });
+    let st = cleanProxyUi.renderSettings();
+    cleanProxyUi.find(st, 'agy-settings-cat-accounts').props.onClick();
+    st = cleanProxyUi.renderSettings();
+    assert.equal(cleanProxyUi.find(st, 'agy-proxy-circuit-warning'), null);
+  }
+
+  // 3. betaActivityTranslate toggle: visible in auto mode, hidden in manual mode, exact bilingual strings & search keywords
+  const changes = [];
+  const autoUi = createPanelHarness(null, {
+    enabled: true,
+    language: 'zh-CN',
+    betaThinkingTranslate: true,
+    betaThinkingTrigger: 'auto',
+    betaActivityTranslate: false
+  }, { onChange: p => changes.push(p) });
+  let betaTree = autoUi.renderSettings();
+  autoUi.find(betaTree, 'agy-settings-cat-beta').props.onClick();
+  betaTree = autoUi.renderSettings();
+  const actRow = autoUi.find(betaTree, 'agy-setting-row-betaActivityTranslate');
+  const actSwitch = autoUi.find(betaTree, 'agy-setting-betaActivityTranslate');
+  assert.ok(actRow && actSwitch, 'betaActivityTranslate must be visible when betaThinkingTrigger is auto');
+  const actTextZh = autoUi.collectText(actRow);
+  assert.ok(actTextZh.includes('同步翻译步骤与命令摘要'));
+  assert.ok(actTextZh.includes('默认关闭。在自动翻译模式下同步翻译任务步骤、阶段状态与命令摘要，悬停可对照原文。'));
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(actTextZh), false);
+  actSwitch.props.onCheckedChange(true);
+  assert.deepEqual({ ...changes.at(-1) }, { betaActivityTranslate: true });
+
+  // Switching trigger mode to manual hides betaActivityTranslate cleanly
+  autoUi.find(betaTree, 'agy-beta-trigger-select-manual').props.onClick();
+  betaTree = autoUi.renderSettings();
+  assert.equal(autoUi.find(betaTree, 'agy-setting-row-betaActivityTranslate'), null);
+  assert.equal(autoUi.find(betaTree, 'agy-setting-betaActivityTranslate'), null);
+
+  // Verify English strings in auto mode and hidden in manual mode
+  const enAutoUi = createPanelHarness(null, {
+    enabled: true,
+    language: 'en',
+    betaThinkingTranslate: true,
+    betaThinkingTrigger: 'auto',
+    betaActivityTranslate: false
+  });
+  let enTree = enAutoUi.renderSettings();
+  enAutoUi.find(enTree, 'agy-settings-cat-beta').props.onClick();
+  enTree = enAutoUi.renderSettings();
+  const actTextEn = enAutoUi.collectText(enAutoUi.find(enTree, 'agy-setting-row-betaActivityTranslate'));
+  assert.ok(actTextEn.includes('Translate steps & command summaries'));
+  assert.ok(actTextEn.includes('Disabled by default. In auto mode, also translates step lists, live focus labels, and command summaries with original text on hover.'));
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(actTextEn), false);
+
+  // Search keywords find betaThinkingTranslate section from General tab
+  enAutoUi.find(enTree, 'agy-settings-cat-general').props.onClick();
+  enTree = enAutoUi.renderSettings();
+  for (const kw of ['活动', '步骤', '命令摘要', 'activity', 'steps', 'command']) {
+    enAutoUi.find(enTree, 'agy-settings-search').props.onChange({ target: { value: kw } });
+    enTree = enAutoUi.renderSettings();
+    assert.ok(enAutoUi.find(enTree, 'agy-setting-row-betaActivityTranslate'), `Search "${kw}" must match betaActivityTranslate`);
+  }
+});
+
+test('Issue #160: Overview range picker auto-persists non-custom presets and skips persisting custom', () => {
+  const now = Date.now();
+  const sampleDash = {
+    requests: [
+      { id: 'r1', model: 'Gemini 3.1 Pro', timestampMs: now - 30_000, durationMs: 1000, inputTokens: 1000, cacheReadTokens: 4000, outputTokens: 200, costUsd: 0.01, status: 'success' }
+    ]
+  };
+  const changes = [];
+  const ui = createPanelHarness(
+    null,
+    { enabled: true, language: 'zh-CN', overviewRange: 'weeklyQuota', multiAccount: false },
+    { onChange: p => changes.push({ ...p }) }
+  );
+
+  // Settings remains slim without a duplicate overviewRange row
+  const settingsTree = ui.renderSettings();
+  assert.equal(ui.find(settingsTree, 'agy-setting-row-overviewRange'), null);
+
+  // Selecting non-custom preset '24h' updates selection and persists { overviewRange: '24h' }
+  let ovTree = ui.renderOverview(sampleDash);
+  ui.find(ovTree, 'agy-range-24h').props.onClick();
+  assert.deepEqual(changes, [{ overviewRange: '24h' }]);
+
+  // Re-selecting the already-persisted preset does NOT trigger a redundant write
+  ovTree = ui.renderOverview(sampleDash);
+  ui.find(ovTree, 'agy-range-24h').props.onClick();
+  assert.deepEqual(changes, [{ overviewRange: '24h' }]);
+
+  // Selecting 'custom' switches locally to custom range without persisting overviewRange
+  ovTree = ui.renderOverview(sampleDash);
+  ui.find(ovTree, 'agy-range-custom').props.onClick();
+  assert.deepEqual(changes, [{ overviewRange: '24h' }]);
+
+  // Selecting another non-custom preset 'today' persists it cleanly
+  ovTree = ui.renderOverview(sampleDash);
+  ui.find(ovTree, 'agy-range-today').props.onClick();
+  assert.deepEqual(changes, [{ overviewRange: '24h' }, { overviewRange: 'today' }]);
+});
+
+test('Issues #151/#153 & #161: About localizes RATE_LIMITED errors for non-ZH UIs and EventTable styles compaction rows cleanly', async () => {
+  // 1. About panel: RATE_LIMITED from updateInstallState or rejected update.install never leaks Chinese in non-ZH UIs
+  const enAboutUi = createPanelHarness(
+    null,
+    { enabled: true, language: 'en' },
+    {
+      updateInstallState: { status: 'failed', code: 'RATE_LIMITED', error: '检查次数过多，请稍后重试' }
+    }
+  );
+  const enRow = enAboutUi.find(enAboutUi.renderAbout(), 'agy-setting-row-project');
+  const enDescText = enAboutUi.collectText(enRow.props.description);
+  assert.equal(enDescText.trim(), 'Too many checks. Try again later.');
+  assert.equal(/[\u4e00-\u9fff]/.test(enDescText), false, 'English UI must never display Chinese error text');
+
+  // Also test rejected update.install with err.code === 'RATE_LIMITED' in French via __agyI18n
+  const frAboutUi = createPanelHarness(
+    null,
+    { enabled: true, language: 'fr' },
+    {
+      i18n: {
+        uiText: (_zh, en, lang) => (lang === 'fr' && en === 'Too many checks. Try again later.' ? 'Trop de vérifications. Réessayez plus tard.' : en)
+      },
+      updateNotice: { status: 'available', version: '2.18.0', canInstall: true },
+      request: async method => {
+        if (method === 'update.install') {
+          const err = new Error('检查次数过多，请稍后重试');
+          err.code = 'RATE_LIMITED';
+          throw err;
+        }
+        return { status: 'idle' };
+      }
+    }
+  );
+  let frTree = frAboutUi.renderAbout();
+  frAboutUi.find(frTree, 'agy-install-update').props.onClick();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  frTree = frAboutUi.renderAbout();
+  const frDescText = frAboutUi.collectText(frAboutUi.find(frTree, 'agy-setting-row-project').props.description);
+  assert.equal(frDescText.trim(), 'Trop de vérifications. Réessayez plus tard.');
+  assert.equal(/[\u4e00-\u9fff]/.test(frDescText), false);
+
+  // 2. EventTable: compaction rows render .pt-compaction-tag, tooltip, duration fallback, and throughput/duration speedTip
+  const panelsSrc = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  assert.match(panelsSrc, /\.pt-compaction-tag\{[^}]*font-weight:var\(--agy-fw-medium,500\)/);
+  const now = Date.now();
+  const compactDash = {
+    requests: [
+      {
+        id: 'cmp-1',
+        kind: 'compaction',
+        role: 'compaction',
+        model: 'Claude Sonnet 4.6',
+        timestampMs: now - 10_000,
+        durationMs: 4200,
+        ttftMs: null,
+        tps: 38.4,
+        inputTokens: 12000,
+        cacheReadTokens: 180000,
+        cacheHitPercent: 93.8,
+        outputTokens: 640,
+        costUsd: 0.08,
+        status: 'success'
+      },
+      {
+        id: 'req-normal',
+        model: 'Gemini 3.1 Pro',
+        timestampMs: now - 5_000,
+        durationMs: 1800,
+        ttftMs: 400,
+        tps: 75,
+        inputTokens: 1000,
+        cacheReadTokens: 9000,
+        cacheHitPercent: 90,
+        outputTokens: 300,
+        costUsd: 0.01,
+        status: 'success'
+      }
+    ]
+  };
+
+  const zhUi = createPanelHarness(null, { enabled: true, language: 'zh-CN', multiAccount: false });
+  const zhTable = zhUi.renderEventTable(compactDash, false);
+  const zhBadge = zhUi.find(zhTable, 'agy-request-compaction-badge');
+  assert.ok(zhBadge);
+  assert.equal(zhBadge.props.className, 'pt-compaction-tag');
+  assert.equal(zhUi.collectText(zhBadge).trim(), '压缩');
+  assert.equal(zhBadge.props['data-pt-tip'], '上下文压缩');
+  const zhSpeedCell = zhUi.findAll(zhTable, n => n.type === 'td' && String(n.props?.['data-pt-tip'] || '').includes('压缩总耗时'))[0];
+  assert.ok(zhSpeedCell);
+  assert.ok(zhSpeedCell.props['data-pt-tip'].includes('压缩总吞吐（含预填充）：38.4 tok/s'));
+  assert.ok(zhSpeedCell.props['data-pt-tip'].includes('压缩总耗时：4.2s'));
+  assert.ok(zhUi.collectText(zhSpeedCell).includes('4.2s'));
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(zhUi.collectText(zhTable)), false);
+
+  const enUi = createPanelHarness(null, { enabled: true, language: 'en', multiAccount: false });
+  let enTable = enUi.renderEventTable(compactDash, false);
+  const enBadge = enUi.find(enTable, 'agy-request-compaction-badge');
+  assert.ok(enBadge);
+  assert.equal(enUi.collectText(enBadge).trim(), 'Compact');
+  assert.equal(enBadge.props['data-pt-tip'], 'Context compaction');
+  const enSpeedCell = enUi.findAll(enTable, n => n.type === 'td' && String(n.props?.['data-pt-tip'] || '').includes('Compaction duration'))[0];
+  assert.ok(enSpeedCell);
+  assert.ok(enSpeedCell.props['data-pt-tip'].includes('Compaction throughput (incl. prefill): 38.4 tok/s'));
+  assert.ok(enSpeedCell.props['data-pt-tip'].includes('Compaction duration: 4.2s'));
+
+  // Searching 'compact' filters table rows to compaction rows only
+  const searchInput = enUi.findAll(enTable, n => n.type === 'input' && n.props?.type === 'search')[0];
+  assert.ok(searchInput);
+  searchInput.props.onChange({ target: { value: 'compact' } });
+  enTable = enUi.renderEventTable(compactDash, false);
+  const filteredBody = enUi.findAll(enTable, n => n.type === 'tbody')[0];
+  assert.ok(filteredBody);
+  assert.ok(enUi.find(filteredBody, 'agy-request-compaction-badge'));
+  assert.equal(enUi.collectText(filteredBody).includes('Gemini 3.1 Pro'), false);
 });

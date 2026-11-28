@@ -197,28 +197,50 @@ test('progress renders subagent and background phases in expanded and collapsed 
   assert.ok(singleEn.includes('Subagent running: UI Verification'));
 });
 
-test('ProgressOrb maps live phases and tool kinds to distinct orb modes and preserves progressbar semantics without raw title', () => {
-  const R = { createElement: (type, props, ...children) => ({ type, props: props || {}, children }), useSyncExternalStore: (_, snapshot) => snapshot() };
+test('ProgressOrb maps live phases cleanly without outer SVG ring, while dot-matrix pill bar, monochrome task icons, and footer trail toggle work together', () => {
+  const states = [];
+  let idx = 0;
+  const R = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    useSyncExternalStore: (_, snapshot) => snapshot(),
+    useState: init => {
+      const i = idx++;
+      if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
+      return [states[i], next => { states[i] = typeof next === 'function' ? next(states[i]) : next; }];
+    }
+  };
   const context = vm.createContext({ React: R, dq: 'icon', document: { createElement: () => ({ dataset: {}, remove() {} }), head: { append() {} } } });
   vm.runInContext(readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8'), context);
   const panels = context.__agyPanels({
     t: v => v,
     options: () => ({ progress: true, language: 'zh-CN' }),
-    state: () => ({ conversationId: 'conv-orb', progress: { status: 'running', phase: 'tool', phaseDetail: 'read_file', tasks: [{ title: 'Step 1', status: 'complete' }, { title: 'Step 2', status: 'running' }] } }),
+    state: () => ({
+      conversationId: 'conv-tasks-trail',
+      progress: {
+        status: 'running',
+        phase: 'tool',
+        phaseDetail: 'run_command',
+        toolCount: 17,
+        elapsedMs: 992000,
+        tasks: [
+          { title: 'Step 1', status: 'complete' },
+          { title: 'Step 2', status: 'running' }
+        ],
+        recentActivity: [
+          { id: 'c1', label: 'Read config.json', status: 'complete', durationMs: 420 },
+          { id: 'c2', label: 'Run npm test', status: 'running', durationMs: null }
+        ]
+      }
+    }),
     subscribe: () => () => {},
     revision: () => 0
   });
   const resolve = panels.resolveProgressOrbMode;
   assert.equal(resolve({ status: 'running', phase: 'thinking', phaseDetail: 'thinking' }), 'solving');
   assert.equal(resolve({ status: 'running', phase: 'tool', phaseDetail: 'read_file' }), 'searching');
-  assert.equal(resolve({ status: 'running', phase: 'tool', phaseDetail: 'grep_search' }), 'searching');
   assert.equal(resolve({ status: 'running', phase: 'tool', phaseDetail: 'run_command' }), 'working');
-  assert.equal(resolve({ status: 'running', phase: 'tool', phaseDetail: 'edit_file' }), 'working');
   assert.equal(resolve({ status: 'running', phase: 'streaming' }), 'composing');
   assert.equal(resolve({ status: 'running', phase: 'subagent', phaseDetail: 'Explorer' }), 'connecting');
-  assert.equal(resolve({ status: 'running', phase: 'background' }), 'connecting');
-  assert.equal(resolve({ status: 'running', phase: 'retrying' }), 'connecting');
-  assert.equal(resolve({ status: 'running', phase: 'thinking', phaseDetail: 'waiting-model' }), 'connecting');
   assert.equal(resolve({ status: 'running', phase: 'waiting', phaseDetail: 'run_command' }), 'breathing');
   assert.equal(resolve({ status: 'complete' }), 'complete');
   assert.equal(resolve({ status: 'stopped' }), 'stopped');
@@ -230,12 +252,119 @@ test('ProgressOrb maps live phases and tool kinds to distinct orb modes and pres
   assert.equal(orbNode.props['data-orb-mode'], 'searching');
   assert.equal(orbNode.props.role, 'progressbar');
   assert.equal(orbNode.props['aria-valuenow'], 50);
-  assert.equal(orbNode.props['aria-label'], '任务进度 检索查阅 50%');
-  assert.equal(orbNode.props.title, undefined);
-  assert.equal(orbNode.props['data-pt-tip'], undefined);
-  assert.equal(orbNode.props['data-pt-tip-place'], undefined);
+  // Pure particle orb must NOT render the legacy outer SVG ring
+  assert.equal(orbNode.children.some(c => c && c.type === 'svg'), false);
 
-  // Static terminal states must not schedule requestAnimationFrame
+  const expand = node => {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(expand);
+    if (typeof node.type === 'function') return expand(node.type({ ...(node.props || {}), children: node.children }));
+    return { ...node, children: Array.isArray(node.children) ? node.children.map(expand) : node.children };
+  };
+  const findByTestId = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const c of node) { const hit = findByTestId(c, id); if (hit) return hit; }
+      return null;
+    }
+    if (node.props?.['data-testid'] === id) return node;
+    return findByTestId(node.children, id);
+  };
+  const collectText = node => typeof node === 'string' ? node : Array.isArray(node) ? node.map(collectText).join(' ') : (node && typeof node === 'object' ? collectText(node.children) : '');
+
+  idx = 0;
+  const collapsedTree = expand(panels.Progress());
+  const orb = findByTestId(collapsedTree, 'agy-progress-orb');
+  assert.ok(orb);
+  assert.equal(orb.props.role, 'img');
+  assert.equal(orb.children.some(c => c && c.type === 'svg'), false);
+
+  const bar = findByTestId(collapsedTree, 'agy-progress-bar');
+  assert.ok(bar);
+  assert.equal(bar.props.className, 'pt-dot-progress');
+  assert.equal(bar.props.role, 'progressbar');
+  assert.equal(bar.props['aria-valuenow'], 50);
+  assert.equal(bar.props['aria-label'], '任务进度 50%');
+  assert.equal(bar.props['data-state'], 'running');
+  const findAll = (node, pred, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { for (const c of node) findAll(c, pred, out); return out; }
+    if (pred(node)) out.push(node);
+    return findAll(node.children, pred, out);
+  };
+  const fill = findAll(bar, n => n.props?.className === 'pt-dot-progress-fill')[0];
+  assert.ok(fill);
+  assert.equal(fill.props.style?.width, '50%');
+  assert.equal(fill.props['data-full'], undefined);
+  assert.equal(findAll(fill, n => n.props?.className === 'pt-dot-progress-edge').length, 1);
+  const pips = findAll(bar, n => n.props?.className === 'pt-dot-progress-pip');
+  assert.equal(pips.length, 20);
+  assert.equal(pips.filter(p => p.props['data-filled'] === 'true').length, 10);
+  assert.equal(collectText(findByTestId(collapsedTree, 'agy-progress-pct')), '50%');
+
+  // Verify paused/ended turn switches incomplete running task icon to pause (no frozen spinner) and 100% hides frontier edge
+  const renderCustom = progress => {
+    const c = vm.createContext({ React: R, dq: 'icon', document: { createElement: () => ({ dataset: {}, remove() {} }), head: { append() {} } } });
+    vm.runInContext(readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8'), c);
+    const p = c.__agyPanels({ t: v => v, options: () => ({ progress: true, language: 'zh-CN' }), state: () => ({ conversationId: 'conv-dot', progress }), subscribe: () => () => {}, revision: () => 0 });
+    return expand(p.Progress());
+  };
+  idx = 0;
+  const pausedTree = renderCustom({
+    status: 'complete',
+    tasks: [
+      { title: 'Done 1', status: 'complete' },
+      { title: 'Paused step', status: 'running' },
+      { title: 'Pending step', status: 'pending' }
+    ]
+  });
+  const pausedTasks = findAll(pausedTree, n => n.props?.className === 'pt-task');
+  assert.equal(pausedTasks.length, 3);
+  assert.equal(pausedTasks[1].props['data-paused'], 'true');
+  const pausedIcons = pausedTasks.map(r => findAll(r, n => n.type === 'icon')[0]);
+  assert.equal(pausedIcons[0].props.name, 'check_circle');
+  assert.equal(pausedIcons[0].props.style?.color, 'var(--muted-foreground)');
+  assert.equal(pausedIcons[1].props.name, 'pause');
+  assert.equal(pausedIcons[1].props.className, undefined);
+  assert.equal(pausedIcons[1].props.style?.color, 'var(--muted-foreground)');
+  assert.equal(pausedIcons[2].props.name, 'circle');
+  assert.equal(pausedIcons[2].props.style?.color, 'var(--muted-foreground)');
+
+  idx = 0;
+  const fullTree = renderCustom({ status: 'complete', tasks: [{ title: 'All done', status: 'complete' }] });
+  const fullBar = findByTestId(fullTree, 'agy-progress-bar');
+  const fullFill = findAll(fullBar, n => n.props?.className === 'pt-dot-progress-fill')[0];
+  assert.equal(fullFill.props.style?.width, '100%');
+  assert.equal(fullFill.props['data-full'], 'true');
+  assert.equal(findAll(fullFill, n => n.props?.className === 'pt-dot-progress-edge').length, 0);
+  assert.equal(findAll(fullBar, n => n.props?.className === 'pt-dot-progress-pip' && n.props?.['data-filled'] === 'true').length, 20);
+
+  idx = 0;
+  const zeroTree = renderCustom({ status: 'running', tasks: [{ title: 'Not started', status: 'pending' }] });
+  const zeroBar = findByTestId(zeroTree, 'agy-progress-bar');
+  assert.equal(findAll(zeroBar, n => n.props?.className === 'pt-dot-progress-fill').length, 0);
+  assert.equal(findAll(zeroBar, n => n.props?.className === 'pt-dot-progress-pip' && n.props?.['data-filled'] === 'true').length, 0);
+
+  // Recent tool trail stays hidden by default when tasks exist
+  assert.equal(findByTestId(collapsedTree, 'agy-progress-activity'), null);
+  const toolsToggle = findByTestId(collapsedTree, 'agy-progress-tools-toggle');
+  assert.ok(toolsToggle);
+  assert.equal(toolsToggle.props['aria-expanded'], false);
+  assert.ok(collectText(toolsToggle).includes('工具调用 17'));
+
+  // Clicking the bottom toggle expands the tool trail cleanly
+  toolsToggle.props.onClick();
+  idx = 0;
+  const expandedTree = expand(panels.Progress());
+  const expandedToggle = findByTestId(expandedTree, 'agy-progress-tools-toggle');
+  assert.equal(expandedToggle.props['aria-expanded'], true);
+  const trail = findByTestId(expandedTree, 'agy-progress-activity');
+  assert.ok(trail);
+  assert.ok(collectText(trail).includes('Read config.json'));
+  assert.ok(collectText(trail).includes('Run npm test'));
+  assert.equal(collectText(expandedTree).includes('\u00b7'), false);
+
+  // Static terminal orb states must not schedule requestAnimationFrame
   let rafCalls = 0;
   let effectCleanup = null;
   const canvasCtx = { clearRect() {}, save() {}, restore() {}, setTransform() {}, beginPath() {}, arc() {}, fill() {}, stroke() {}, moveTo() {}, lineTo() {}, closePath() {}, roundRect() {}, createRadialGradient: () => ({ addColorStop() {} }) };

@@ -9,6 +9,8 @@ import { parseChecklist } from '../lib/progress.mjs';
 import { createPricingStore, estimateCost, parseOfficialPricing, parsePartnerPricing, resolveRate } from '../lib/pricing.mjs';
 import { createQuotaTracker } from '../lib/quota.mjs';
 import { requestEvents, resolveUsageDataDirs, usageDashboard } from '../lib/analytics.mjs';
+import { classifyCheckpoint, readDatabase } from '../lib/database.mjs';
+import { annotateCacheAnomalies, robustPeakTps, summarizeRequests } from '../lib/dashboard.mjs';
 import { startNativeIntegration } from '../lib/native-host.mjs';
 test('buffered provider responses use whole-request timing while genuine streamed responses exclude TTFT',()=>{
  const events=requestEvents({generations:[
@@ -483,7 +485,7 @@ test('usageDashboard persists db-events-cache incrementally, purges deleted DBs,
     const dbCachePath = join(profile, 'plugin_data', 'agy-powertools', 'db-events-cache.json');
     assert.equal(existsSync(dbCachePath), true);
     const savedInitial = JSON.parse(readFileSync(dbCachePath, 'utf8'));
-    assert.equal(savedInitial.version, 1);
+    assert.equal(savedInitial.version, 2);
     assert.deepEqual(Object.keys(savedInitial.files).sort(), ['conv-a.db', 'conv-b.db']);
 
     // Same size & same pinned mtime: maxAgeMs:0 skips 30s summary cache but reuses unchanged DB cache
@@ -530,7 +532,7 @@ test('usageDashboard hydrates from valid db-events-cache across cold key switche
     const dbCachePath = join(pluginDataDir, 'db-events-cache.json');
 
     writeFileSync(dbCachePath, JSON.stringify({
-      version: 1,
+      version: 2,
       files: {
         'conv-cold.db': {
           stamp,
@@ -592,7 +594,7 @@ test('usageDashboard hardens db-events-cache against unsafe keys, malformed even
 
     // 1. Unsafe path-traversal key (../evil.db), malformed event missing retryErrors, and stale buffered-tail speed
     writeFileSync(dbCachePath, JSON.stringify({
-      version: 1,
+      version: 2,
       files: {
         '../evil.db': {
           stamp: '1:1|',
@@ -771,5 +773,228 @@ test('native-host dashboard and quota.observe avoid forced full DB rescans by de
     if (prevEnvDir === undefined) delete process.env.ANTIGRAVITY_APP_DATA_DIR;
     else process.env.ANTIGRAVITY_APP_DATA_DIR = prevEnvDir;
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('CHECKPOINT (step_type=23) compaction classification, enum resolution, fork dedup, pricing, quota, and speed isolation', () => {
+  const profile = mkdtempSync(join(tmpdir(), 'agy-checkpoint-billing-'));
+  const varint = value => {
+    const out = [];
+    let n = BigInt(value);
+    do {
+      let b = Number(n & 127n);
+      n >>= 7n;
+      if (n) b |= 128;
+      out.push(b);
+    } while (n);
+    return Buffer.from(out);
+  };
+  const integer = (n, value) => Buffer.concat([varint(n * 8), varint(value)]);
+  const bytesField = (n, value) => {
+    const buf = Buffer.from(value);
+    return Buffer.concat([varint(n * 8 + 2), varint(buf.length), buf]);
+  };
+  const concat = (...parts) => Buffer.concat(parts);
+  try {
+    const convDir = join(profile, 'conversations');
+    mkdirSync(convDir, { recursive: true });
+    const sec = Math.floor(Date.now() / 1000) - 600;
+    const summaryPayload = bytesField(30, bytesField(5, '<summary>Compacted context summary text.</summary>'));
+    const titleOnlyPayload = bytesField(30, concat(bytesField(4, 'Early Turn Title Summary'), integer(9, 1)));
+    const clearedPayload = concat(integer(1, 23), integer(4, 5));
+
+    assert.equal(classifyCheckpoint(summaryPayload, { status: 3, hasStatus: true, hasPayload: true }).isCompaction, true);
+    assert.equal(classifyCheckpoint(titleOnlyPayload, { status: 3, hasStatus: true, hasPayload: true }).isCompaction, false);
+    assert.equal(classifyCheckpoint(clearedPayload, { status: 5, hasStatus: true, hasPayload: true }).isCompaction, true);
+    assert.equal(classifyCheckpoint(Buffer.alloc(0), { status: 3, hasStatus: true, hasPayload: true }).isCompaction, false);
+
+    const dbPath = join(convDir, 'conv-cp.db');
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.exec('CREATE TABLE gen_metadata(idx INTEGER PRIMARY KEY, data BLOB); CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB, step_payload BLOB);');
+      // 1. Regular generation on step 1 (Gemini 4 Neon High, enum 1532, 400 out in 4s stream => 100 tok/s)
+      const chat1 = concat(
+        integer(3, 1532),
+        bytesField(4, concat(integer(2, 5000), integer(3, 400), integer(5, 50000))),
+        bytesField(11, integer(1, 2)),
+        bytesField(12, integer(1, 4)),
+        bytesField(20, concat(bytesField(1, 'request_id'), bytesField(2, 'gen-req-1'))),
+        bytesField(21, 'Gemini 4 Neon (High)')
+      );
+      db.prepare('INSERT INTO gen_metadata(idx, data) VALUES (0, ?)').run(concat(bytesField(1, chat1), integer(2, 1), bytesField(4, 'conv-cp')));
+      db.prepare('INSERT INTO steps(idx, step_type, status, metadata, step_payload) VALUES (1, 15, 3, ?, ?)').run(
+        concat(bytesField(1, integer(1, sec)), bytesField(8, integer(1, sec + 6))),
+        Buffer.alloc(0)
+      );
+
+      // 2. Early-turn non-compaction checkpoint on step 2 (title/intent only, NO field 5; enum 1132 => Gemini 3.5 Flash High)
+      const titleUsage = concat(integer(1, 1132), integer(2, 1200), integer(3, 90), bytesField(11, 'title-cp-resp-id'));
+      const titleMeta = concat(bytesField(1, integer(1, sec + 8)), bytesField(8, integer(1, sec + 10)), bytesField(9, titleUsage));
+      db.prepare('INSERT INTO steps(idx, step_type, status, metadata, step_payload) VALUES (2, 23, 3, ?, ?)').run(titleMeta, titleOnlyPayload);
+
+      // 3. Auto-compaction CHECKPOINT on step 3 (field 9 model_usage, verified enum 1530 => Gemini 4 Hydrogen High, 120s slow prefill)
+      const cpUsage1 = concat(
+        integer(1, 1530),
+        integer(2, 377012),
+        integer(3, 6029),
+        bytesField(7, 'cp-req-auto'),
+        integer(9, 1592),
+        integer(10, 4437)
+      );
+      const cpMeta1 = concat(
+        bytesField(1, integer(1, sec + 20)),
+        bytesField(8, integer(1, sec + 140)),
+        bytesField(9, cpUsage1),
+        bytesField(35, 'cp-req-auto')
+      );
+      db.prepare('INSERT INTO steps(idx, step_type, status, metadata, step_payload) VALUES (3, 23, 3, ?, ?)').run(cpMeta1, summaryPayload);
+
+      // 4. Superseded historical compaction (status = 5, cleared payload without field 30; enum 1417 => Gemini 4 Argon High)
+      const cpUsageCleared = concat(integer(1, 1417), integer(2, 200000), integer(3, 3000), bytesField(7, 'cp-req-cleared'));
+      const cpMetaCleared = concat(bytesField(1, integer(1, sec + 150)), bytesField(8, integer(1, sec + 230)), bytesField(9, cpUsageCleared));
+      db.prepare('INSERT INTO steps(idx, step_type, status, metadata, step_payload) VALUES (4, 23, 5, ?, ?)').run(cpMetaCleared, clearedPayload);
+
+      // 5. Compaction with modelEnum = 0 at step 5 (BEFORE model switch at step 10!) -> resolves to preceding gen (Gemini 4 Neon High)
+      const cpUsageZero = concat(integer(2, 4000), integer(3, 5000), integer(5, 400000), bytesField(7, 'cp-req-zero-enum'));
+      const cpMetaZero = concat(bytesField(1, integer(1, sec + 240)), bytesField(8, integer(1, sec + 360)), bytesField(28, bytesField(2, cpUsageZero)));
+      db.prepare('INSERT INTO steps(idx, step_type, status, metadata, step_payload) VALUES (5, 23, 3, ?, ?)').run(cpMetaZero, summaryPayload);
+
+      // 6. Model switch at step 10 to Gemini 4 Carbon High (enum 1427)
+      const chat2 = concat(
+        integer(3, 1427),
+        bytesField(4, concat(integer(2, 2000), integer(3, 500), integer(5, 10000))),
+        bytesField(11, integer(1, 1)),
+        bytesField(12, integer(1, 5)),
+        bytesField(20, concat(bytesField(1, 'request_id'), bytesField(2, 'gen-req-2'))),
+        bytesField(21, 'Gemini 4 Carbon (High)')
+      );
+      db.prepare('INSERT INTO gen_metadata(idx, data) VALUES (1, ?)').run(concat(bytesField(1, chat2), integer(2, 10), bytesField(4, 'conv-cp')));
+      db.prepare('INSERT INTO steps(idx, step_type, status, metadata, step_payload) VALUES (10, 15, 3, ?, ?)').run(
+        concat(bytesField(1, integer(1, sec + 370)), bytesField(8, integer(1, sec + 376))),
+        Buffer.alloc(0)
+      );
+
+      // 7. Compaction at step 12 with verified enum 1402 (Claude Opus 5.5 High) + step 13 with unknown enum 9999 (falls back to preceding step 10 model)
+      const cpUsageClaude = concat(integer(1, 1402), integer(2, 10000), integer(3, 1000), integer(5, 100000), bytesField(7, 'cp-req-claude'));
+      const cpMetaClaude = concat(bytesField(1, integer(1, sec + 380)), bytesField(8, integer(1, sec + 410)), bytesField(9, cpUsageClaude));
+      db.prepare('INSERT INTO steps(idx, step_type, status, metadata, step_payload) VALUES (12, 23, 3, ?, ?)').run(cpMetaClaude, summaryPayload);
+
+      const cpUsageUnknown = concat(integer(1, 9999), integer(2, 5000), integer(3, 500), bytesField(7, 'cp-req-unknown-enum'));
+      const cpMetaUnknown = concat(bytesField(1, integer(1, sec + 420)), bytesField(8, integer(1, sec + 440)), bytesField(9, cpUsageUnknown));
+      db.prepare('INSERT INTO steps(idx, step_type, status, metadata, step_payload) VALUES (13, 23, 3, ?, ?)').run(cpMetaUnknown, summaryPayload);
+
+      // 8. Duplicate CHECKPOINT already covered by gen_metadata request_id must not double-count
+      const dupMeta = concat(
+        bytesField(1, integer(1, sec + 450)),
+        bytesField(8, integer(1, sec + 460)),
+        bytesField(9, concat(integer(1, 1532), integer(2, 1000), integer(3, 200), bytesField(7, 'gen-req-1')))
+      );
+      db.prepare('INSERT INTO steps(idx, step_type, status, metadata, step_payload) VALUES (14, 23, 3, ?, ?)').run(dupMeta, summaryPayload);
+    } finally {
+      db.close();
+    }
+
+    // Forked DB carrying the same cleared compaction request_id -> must dedup in usageDashboard
+    const forkDbPath = join(convDir, 'conv-cp-fork.db');
+    const forkDb = new DatabaseSync(forkDbPath);
+    try {
+      forkDb.exec('CREATE TABLE gen_metadata(idx INTEGER PRIMARY KEY, data BLOB); CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB, step_payload BLOB);');
+      const cpUsageCleared = concat(integer(1, 1417), integer(2, 200000), integer(3, 3000), bytesField(7, 'cp-req-cleared'));
+      const cpMetaCleared = concat(bytesField(1, integer(1, sec + 150)), bytesField(8, integer(1, sec + 230)), bytesField(9, cpUsageCleared));
+      forkDb.prepare('INSERT INTO steps(idx, step_type, status, metadata, step_payload) VALUES (4, 23, 5, ?, ?)').run(cpMetaCleared, clearedPayload);
+    } finally {
+      forkDb.close();
+    }
+
+    const parsedDb = readDatabase(profile, 'conv-cp', { force: true });
+    assert.equal(parsedDb.generations.length, 2, 'CHECKPOINT calls must not pollute generations');
+    // Step 2 (title-only) is NOT a compaction, so only steps 3, 4, 5, 12, 13, 14 are compaction steps
+    assert.deepEqual(parsedDb.checkpointSteps, [3, 4, 5, 12, 13, 14]);
+    assert.equal(parsedDb.checkpointRequests.length, 6);
+    assert.equal(parsedDb.checkpointRequests[0].isCompaction, false);
+    assert.equal(parsedDb.checkpointRequests[0].modelName, 'Gemini 3.5 Flash (High)');
+    assert.equal(parsedDb.checkpointRequests[0].requestId, 'title-cp-resp-id');
+    assert.equal(parsedDb.checkpointRequests[1].isCompaction, true);
+    assert.equal(parsedDb.checkpointRequests[1].modelName, 'Gemini 4 Hydrogen (High)');
+    assert.equal(parsedDb.checkpointRequests[1].durationMs, 120000);
+    assert.equal(parsedDb.checkpointRequests[2].isCompaction, true);
+    assert.equal(parsedDb.checkpointRequests[2].modelName, 'Gemini 4 Argon (High)');
+    assert.equal(parsedDb.checkpointRequests[3].modelName, 'Gemini 4 Neon (High)', 'modelEnum=0 resolves from immediately preceding gen, not generations.at(-1)');
+    assert.equal(parsedDb.checkpointRequests[4].modelName, 'Claude Opus 5.5 (High)');
+    assert.equal(parsedDb.checkpointRequests[5].modelName, 'Gemini 4 Carbon (High)', 'unknown enum resolves from immediately preceding gen');
+
+    const dash = usageDashboard(profile, { includeCli: false, force: true });
+    // 2 generations + 6 unique checkpoint requests (forked cp-req-cleared deduped!)
+    assert.equal(dash.totalRequests, 8);
+    const titleEvt = dash.requests.find(r => r.id === 'title-cp-resp-id');
+    const cpAuto = dash.requests.find(r => r.id === 'cp-req-auto');
+    const cpZero = dash.requests.find(r => r.id === 'cp-req-zero-enum');
+    const cpClaude = dash.requests.find(r => r.id === 'cp-req-claude');
+    assert.equal(titleEvt.kind, 'checkpoint');
+    assert.equal(titleEvt.role, 'checkpoint');
+    assert.equal(cpAuto.kind, 'compaction');
+    assert.equal(cpAuto.role, 'compaction');
+    assert.equal(cpAuto.tpsMode, 'whole');
+    assert.equal(cpAuto.ttftMs, null);
+    assert.equal(cpAuto.durationMs, 120000);
+    assert.equal(cpZero.cacheHitPercent, 99);
+
+    const pricing = createPricingStore(join(profile, 'plugin_data', 'agy-powertools')).get();
+    const autoCost = estimateCost(cpAuto, pricing.rates, { pricingMode: 'standard' });
+    const zeroCost = estimateCost(cpZero, pricing.rates, { pricingMode: 'standard' });
+    const claudeCost = estimateCost(cpClaude, pricing.rates, { pricingMode: 'standard' });
+    assert.ok(Math.abs(autoCost - (377012 * 1.5 + 6029 * 7.5) / 1e6) < 1e-9);
+    assert.ok(Math.abs(zeroCost - (4000 * 3 + 400000 * 0.15 + 5000 * 15) / 1e6) < 1e-9);
+    assert.ok(Math.abs(claudeCost - (10000 * 4 + 100000 * 0.2 + 1000 * 20) / 1e6) < 1e-9);
+
+    // Overview summarizeRequests includes compaction tokens & cost, while protecting avgTps / peakTps
+    const pricedReqs = dash.requests.map(r => ({ ...r, costUsd: estimateCost(r, pricing.rates, { pricingMode: 'standard' }) }));
+    const summary = summarizeRequests(pricedReqs, { start: (sec - 10) * 1000, end: (sec + 600) * 1000 });
+    const neonStats = summary.models.find(m => m.id === 'gemini-4-neon');
+    assert.equal(neonStats.requests, 2, 'Neon includes both regular generation and zero-enum compaction');
+    assert.equal(neonStats.inputTokens, 5000 + 4000);
+    assert.equal(neonStats.cacheReadTokens, 50000 + 400000);
+    assert.equal(neonStats.outputTokens, 400 + 5000);
+    // Slow 120s compaction (41.7 tok/s) must NOT drag down Neon's 100 tok/s decode avgTps or peakTps
+    assert.equal(neonStats.avgTps, 100);
+    assert.equal(neonStats.peakTps, 100);
+    const hydrogenStats = summary.models.find(m => m.id === 'gemini-4-hydrogen');
+    assert.equal(hydrogenStats.requests, 1);
+    assert.equal(hydrogenStats.avgTps, null, 'compaction-only model has null decode avgTps');
+    assert.equal(hydrogenStats.peakTps, null, 'compaction-only model has null decode peakTps');
+    assert.equal(robustPeakTps([cpAuto]), null);
+
+    // Quota tracker includes compaction requests and cost in observations
+    const quota = createQuotaTracker(join(profile, 'plugin_data', 'agy-powertools'));
+    const obs = quota.observe(
+      [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.9, resetTimeMs: (sec + 3600) * 1000 }] }],
+      dash.requests,
+      pricing.rates,
+      (sec + 500) * 1000,
+      'user@example.com',
+      { pricingMode: 'standard' }
+    );
+    // 2 regular Gemini gens + 4 priced Gemini compactions (Hydrogen, Argon, Neon, Carbon) = 6 (Flash 3.5 & Claude excluded from Gemini priced pool)
+    assert.equal(obs.estimates[0].observedRequests, 6);
+    assert.ok(obs.estimates[0].observedCostUsd > autoCost + zeroCost);
+
+    // Cache anomaly guard: genuine compaction resets baseline; non-compaction checkpoint does NOT reset baseline
+    const base = 1_700_000_000_000;
+    const compactAnomalies = annotateCacheAnomalies([
+      { id: 'pre-warm', conversationId: 'c-cp', model: 'Gemini 4 Neon (High)', timestampMs: base, inputTokens: 2000, cacheReadTokens: 400000, outputTokens: 300, status: 'success' },
+      { id: 'cp-1', conversationId: 'c-cp', model: 'Gemini 4 Neon (High)', kind: 'compaction', role: 'compaction', timestampMs: base + 20_000, inputTokens: 380000, cacheReadTokens: 0, outputTokens: 5000, status: 'success' },
+      { id: 'post-1', conversationId: 'c-cp', model: 'Gemini 4 Neon (High)', timestampMs: base + 40_000, inputTokens: 30000, cacheReadTokens: 0, outputTokens: 400, status: 'success' }
+    ]);
+    assert.equal(compactAnomalies.size, 0);
+
+    const nonCompactAnomalies = annotateCacheAnomalies([
+      { id: 'pre-warm', conversationId: 'c-ncp', model: 'Gemini 4 Neon (High)', timestampMs: base, inputTokens: 2000, cacheReadTokens: 100000, outputTokens: 300, status: 'success' },
+      { id: 'title-cp', conversationId: 'c-ncp', model: 'Gemini 4 Neon (High)', kind: 'checkpoint', role: 'checkpoint', timestampMs: base + 10_000, inputTokens: 5000, cacheReadTokens: 0, outputTokens: 80, status: 'success' },
+      { id: 'real-drop', conversationId: 'c-ncp', model: 'Gemini 4 Neon (High)', timestampMs: base + 30_000, inputTokens: 102000, cacheReadTokens: 0, outputTokens: 400, status: 'success' }
+    ]);
+    assert.equal(nonCompactAnomalies.has('title-cp'), false, 'non-compaction checkpoint is not flagged itself');
+    assert.equal(nonCompactAnomalies.get('real-drop')?.kind, 'cleared', 'non-compaction checkpoint must not reset conversation cache baseline');
+  } finally {
+    rmSync(profile, { recursive: true, force: true });
   }
 });

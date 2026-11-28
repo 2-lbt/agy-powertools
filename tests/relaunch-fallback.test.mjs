@@ -1109,3 +1109,216 @@ test('Issue #124: Aux Pane adopts latest release or re-checks on VERSION_CHANGED
     await close();
   }
 });
+
+test('Issues #141, #145 & PR #143: native-host exposes proxy autoRelaunchState and resets circuit, hot-reloads custom-i18n.json, stamps beta.ensureLoaded, and hardens beta.translateBatch', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agy-host-v2172-'));
+  const portFile = join(dataDir, 'port');
+  const origin = 'https://127.0.0.1:5088';
+  const fetchBefore = globalThis.fetch;
+  let stop, hubReceiveEvent;
+  const replies = new Map();
+  const hubEvals = [];
+  const swarmEvals = [];
+  const translateBatchCalls = [];
+  const translateSingleCalls = [];
+  let pendingBatchCtrl = null;
+  let pendingThinkingCtrl = null;
+  try {
+    writeFileSync(portFile, '12388\n');
+    writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({
+      enabled: true,
+      language: 'zh-CN',
+      proxyEnabled: true,
+      proxyUrl: 'http://127.0.0.1:7897',
+      betaThinkingTranslate: true,
+      betaActivityTranslate: true,
+      betaThinkingTrigger: 'auto',
+      betaThinkingEngine: 'free'
+    }));
+    const nowMs = Date.now();
+    writeFileSync(join(dataDir, 'relaunch-state.json'), JSON.stringify({
+      consecutiveProxyAutoRelaunches: 2,
+      lastProxyAutoRelaunchAt: nowMs,
+      proxyCircuitOpenedAt: nowMs
+    }));
+    globalThis.fetch = async () => ({
+      json: async () => [
+        {
+          id: 'hub-1',
+          type: 'page',
+          title: 'Antigravity',
+          url: origin + '/c/a',
+          webSocketDebuggerUrl: 'ws://127.0.0.1:12388/devtools/page/a'
+        },
+        {
+          id: 'swarm-1',
+          type: 'iframe',
+          title: 'Swarm',
+          url: 'plugin://swarm--swarm_board-1/index.html',
+          webSocketDebuggerUrl: 'ws://127.0.0.1:12388/devtools/page/swarm'
+        }
+      ]
+    });
+
+    const mockTranslator = {
+      purgeCache() {},
+      async translate(opts) {
+        translateSingleCalls.push(opts);
+        if (opts.text === 'HOLD_THINKING') {
+          return await new Promise((resolve, reject) => {
+            pendingThinkingCtrl = { resolve, reject, signal: opts.signal };
+            opts.signal?.addEventListener('abort', () => {
+              const err = new Error('aborted');
+              err.name = 'AbortError';
+              reject(err);
+            });
+          });
+        }
+        return { ok: true, text: `ZH:${opts.text}`, cached: false, engine: opts.engine };
+      },
+      async translateBatch(opts) {
+        translateBatchCalls.push(opts);
+        if (opts.items?.[0] === 'HOLD_BATCH') {
+          return await new Promise((resolve, reject) => {
+            pendingBatchCtrl = { resolve, reject, signal: opts.signal };
+            opts.signal?.addEventListener('abort', () => {
+              const err = new Error('aborted');
+              err.name = 'AbortError';
+              reject(err);
+            });
+          });
+        }
+        return {
+          ok: true,
+          results: opts.items.map(t => ({ text: `ZH:${t}`, cached: false, skipped: false })),
+          engine: opts.engine
+        };
+      }
+    };
+
+    stop = startNativeIntegration({
+      portFile,
+      dataDir,
+      parseSessionData: () => ({}),
+      onStatus: () => {},
+      discover: async () => [],
+      translator: mockTranslator,
+      scheduleRelaunch: () => ({ scheduled: true, target: join(dataDir, 'Antigravity.exe') }),
+      verifyRelaunch: async scheduled => ({ ...scheduled, scheduled: true, confirmed: true, manualRestartRequired: false }),
+      connect: async wsUrl => {
+        const isSwarm = wsUrl.includes('/swarm');
+        return {
+          socket: { addEventListener() {}, close() {} },
+          onEvent(cb) { if (!isSwarm) hubReceiveEvent = cb; },
+          async send(method, params) {
+            if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame' } } };
+            if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script' };
+            if (method === 'Runtime.evaluate') {
+              const expr = String(params?.expression || '');
+              if (isSwarm) swarmEvals.push(expr);
+              else hubEvals.push(expr);
+              if (expr.startsWith('globalThis.__agyPowertoolsReceive?.(')) {
+                vm.runInNewContext(expr, {
+                  __agyPowertoolsReceive: (id, data) => { replies.set(id, JSON.parse(JSON.stringify(data))); }
+                });
+              }
+              if (expr.includes('ready:Boolean(globalThis.__agyLocalization)')) {
+                return { result: { value: { ready: true, lang: 'zh-CN' } } };
+              }
+            }
+            return { result: { value: false } };
+          }
+        };
+      }
+    });
+
+    await stop.ready;
+    await hubReceiveEvent({ method: 'Runtime.executionContextCreated', params: { context: { id: 1, origin, auxData: { isDefault: true, frameId: 'frame' } } } });
+    const callRpc = async (id, payload) => {
+      replies.delete(id);
+      await hubReceiveEvent({
+        method: 'Runtime.bindingCalled',
+        params: { name: '__agyPowertoolsHost', executionContextId: 1, payload: JSON.stringify({ id, ...payload }) }
+      });
+      return replies.get(id);
+    };
+
+    // 1. Issue #141: proxy.status includes open autoRelaunchState, and proxy settings.set resets it
+    const stBefore = await callRpc(1, { method: 'proxy.status' });
+    assert.equal(stBefore.autoRelaunchState.circuitOpen, true);
+    assert.equal(stBefore.autoRelaunchState.consecutiveFailures, 2);
+    assert.ok(stBefore.autoRelaunchState.retryAfterMs > 0);
+
+    await callRpc(2, { method: 'settings.set', settings: { proxyUrl: 'http://127.0.0.1:7898' } });
+    const stAfterSet = await callRpc(3, { method: 'proxy.status' });
+    assert.equal(stAfterSet.autoRelaunchState.circuitOpen, false);
+    assert.equal(stAfterSet.autoRelaunchState.consecutiveFailures, 0);
+
+    // Re-open circuit and confirm proxy.relaunch resets it too
+    writeFileSync(join(dataDir, 'relaunch-state.json'), JSON.stringify({
+      consecutiveProxyAutoRelaunches: 2,
+      lastProxyAutoRelaunchAt: nowMs,
+      proxyCircuitOpenedAt: nowMs
+    }));
+    await callRpc(4, { method: 'proxy.relaunch', force: true });
+    const stAfterRelaunch = await callRpc(5, { method: 'proxy.status' });
+    assert.equal(stAfterRelaunch.autoRelaunchState.circuitOpen, false);
+
+    // 2. Issue #145: editing custom-i18n.json hot-reloads into both hub and swarm clients on next poll
+    hubEvals.length = 0;
+    swarmEvals.length = 0;
+    writeFileSync(join(dataDir, 'custom-i18n.json'), JSON.stringify({ 'Hello World': '你好世界' }));
+    await stop.check();
+    assert.ok(hubEvals.some(e => e.includes('globalThis.__agyCustomI18n=[["Hello World","你好世界"]]') && e.includes('rescan?.()')));
+    assert.ok(swarmEvals.some(e => e.includes('globalThis.__agyCustomI18n=[["Hello World","你好世界"]]') && e.includes('rescan?.()')));
+
+    // 3. PR #143: beta.ensureLoaded embeds SHA-256 __stamp
+    hubEvals.length = 0;
+    const loaded = await callRpc(6, { method: 'beta.ensureLoaded' });
+    assert.equal(loaded.ok, true);
+    assert.ok(hubEvals.some(e => e.includes('globalThis.__agyBetaAi.__stamp=')));
+
+    // 4. PR #143: beta.translateThinking supports stream: false (no onDelta callback)
+    const noStream = await callRpc(7, { method: 'beta.translateThinking', text: 'Check stream', stream: false });
+    assert.equal(noStream.ok, true);
+    assert.equal(translateSingleCalls.at(-1).onDelta, undefined);
+
+    // 5. PR #143: beta.translateBatch caps at 16 items & 1000 chars and sets maxConcurrency=4 for free engine
+    const oversized = Array.from({ length: 20 }, (_, i) => `item-${i}-` + 'a'.repeat(1200));
+    const batchOk = await callRpc(8, { method: 'beta.translateBatch', reqId: 'act-1', items: oversized });
+    assert.equal(batchOk.ok, true);
+    assert.equal(batchOk.items.length, 16);
+    assert.equal(batchOk.results.length, 16);
+    assert.equal(translateBatchCalls.at(-1).items.length, 16);
+    assert.equal(translateBatchCalls.at(-1).items[0].length, 1000);
+    assert.equal(translateBatchCalls.at(-1).maxConcurrency, 4);
+
+    // 6. Strict host gate rejects when betaThinkingTrigger === 'manual'
+    await callRpc(9, { method: 'settings.set', settings: { betaThinkingTrigger: 'manual' } });
+    const manualDenied = await callRpc(10, { method: 'beta.translateBatch', items: ['blocked'] });
+    assert.equal(manualDenied.ok, false);
+    assert.equal(manualDenied.code, 'disabled');
+    assert.deepEqual(manualDenied.items, []);
+
+    // 7. Disabling betaActivityTranslate aborts in-flight activity batch without aborting unrelated thinking request
+    await callRpc(11, { method: 'settings.set', settings: { betaThinkingTrigger: 'auto', betaActivityTranslate: true } });
+    const thinkingPromise = callRpc(12, { method: 'beta.translateThinking', reqId: 'trb-think-1', text: 'HOLD_THINKING' });
+    const batchPromise = callRpc(13, { method: 'beta.translateBatch', reqId: 'act-hold-1', items: ['HOLD_BATCH'] });
+    await new Promise(r => setTimeout(r, 20));
+    assert.ok(pendingBatchCtrl && pendingThinkingCtrl);
+
+    await callRpc(14, { method: 'settings.set', settings: { betaActivityTranslate: false } });
+    const batchAbortedReply = await batchPromise;
+    assert.equal(batchAbortedReply.ok, false);
+    assert.equal(batchAbortedReply.aborted, true);
+    assert.equal(pendingThinkingCtrl.signal.aborted, false, 'Unrelated thinking request must stay alive');
+    pendingThinkingCtrl.resolve({ ok: true, text: 'DONE', cached: false, engine: 'free' });
+    const thinkDone = await thinkingPromise;
+    assert.equal(thinkDone.ok, true);
+    assert.equal(thinkDone.text, 'DONE');
+  } finally {
+    await stop?.();
+    globalThis.fetch = fetchBefore;
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});

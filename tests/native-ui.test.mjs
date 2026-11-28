@@ -5645,25 +5645,18 @@ test('Issues #115/#116: muted & icon-only composer indicators (main + subagent),
   const inactiveDot = findAll(group1, n => String(n.props?.className || '').includes('w-1.5 h-1.5 rounded-full'))[0];
   assert.equal(activeDot.props.style.background, 'var(--primary)');
   assert.equal(inactiveDot.props.style.background, 'color-mix(in srgb, var(--muted-foreground) 45%, transparent)');
-  const wavyBars = findAll(quotaPop, n => n.props?.['data-testid'] === 'agy-md3-wavy-bar');
-  assert.equal(wavyBars.length, 3);
-  for (const bar of wavyBars) {
-    assert.equal(bar.type, 'svg');
-    assert.equal(bar.props.viewBox, '0 0 236 10');
-    assert.equal(bar.props.height, 10);
-    const paths = findAll(bar, n => n.type === 'path');
-    const lines = findAll(bar, n => n.type === 'line');
-    const circles = findAll(bar, n => n.type === 'circle');
-    assert.equal(paths.length, 1, 'partial quota must render active wavy path');
-    assert.equal(lines.length, 1, 'partial quota must render inactive track line');
-    assert.equal(circles.length, 1, 'partial quota (<97%) must render stop dot circle');
-    assert.equal(paths[0].props.strokeWidth, 3);
-    assert.equal(paths[0].props.strokeLinecap, 'round');
-    assert.equal(circles[0].props.cx, 234.5);
-    assert.equal(circles[0].props.r, 1.5);
+  const quotaBars = findAll(quotaPop, n => n.props?.['data-testid'] === 'agy-quota-progress-bar');
+  assert.equal(quotaBars.length, 3);
+  for (const bar of quotaBars) {
+    assert.equal(bar.type, 'div');
+    assert.equal(bar.props.style.height, 6);
+    assert.equal(bar.props.style.borderRadius, 9999);
+    const fills = findAll(bar, n => n.props?.['data-testid'] === 'agy-quota-progress-fill');
+    assert.equal(fills.length, 1, 'partial quota must render straight rounded fill bar');
+    assert.equal(fills[0].props.style.borderRadius, 9999);
   }
-  assert.equal(findAll(wavyBars[0], n => n.type === 'path')[0].props.stroke, 'var(--primary)');
-  assert.equal(findAll(wavyBars[2], n => n.type === 'path')[0].props.stroke, 'var(--warning)');
+  assert.equal(findAll(quotaBars[0], n => n.props?.['data-testid'] === 'agy-quota-progress-fill')[0].props.style.background, 'var(--primary)');
+  assert.equal(findAll(quotaBars[2], n => n.props?.['data-testid'] === 'agy-quota-progress-fill')[0].props.style.background, 'var(--warning)');
   const openTabBtn = findById(quotaPop, 'agy-composer-quota-open-tab');
   assert.equal(openTabBtn.type, 'button');
   assert.equal(openTabBtn.props.variant, undefined, 'Footer link must be sleek ghost link button, not secondary block button');
@@ -5801,7 +5794,7 @@ test('Issues #115/#116: muted & icon-only composer indicators (main + subagent),
   p.context.__agyPowertools.dispose();
 });
 
-test('ComposerQuotaDetails MD3 wavy bars cover 0%, 1%, partial active/inactive, and 100% states with clean hierarchy', async () => {
+test('ComposerQuotaDetails straight progress bars cover 0%, 1%, partial, and 100% states with clean hierarchy', async () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-md3-wavy';
   let ringTree = null;
@@ -5925,46 +5918,40 @@ test('ComposerQuotaDetails MD3 wavy bars cover 0%, 1%, partial active/inactive, 
   assert.deepEqual(g5hSpans.map(s => s.props.style.fontSize), [11.5, 11, 12]);
   assert.equal(g5hSpans[2].props.style.color, 'var(--foreground)');
 
-  // 87% active pool -> wavy path + inactive line + stop dot
-  const bar87 = findAll(g5h, n => n.props?.['data-testid'] === 'agy-md3-wavy-bar')[0];
-  assert.equal(findAll(bar87, n => n.type === 'path').length, 1);
-  assert.equal(findAll(bar87, n => n.type === 'line').length, 1);
-  assert.equal(findAll(bar87, n => n.type === 'circle').length, 1);
-  assert.equal(findAll(bar87, n => n.type === 'path')[0].props.stroke, 'var(--primary)');
+  // 87% active pool -> 6px rounded bar + primary fill
+  const bar87 = findAll(g5h, n => n.props?.['data-testid'] === 'agy-quota-progress-bar')[0];
+  assert.equal(bar87.props.style.height, 6);
+  const fill87 = findAll(bar87, n => n.props?.['data-testid'] === 'agy-quota-progress-fill');
+  assert.equal(fill87.length, 1);
+  assert.equal(fill87[0].props.style.width, '87%');
+  assert.equal(fill87[0].props.style.background, 'var(--primary)');
 
-  // 9% critical -> red error color on pct and wavy bar
+  // 9% critical -> red error color on pct and bar fill
   const gWk = findById(pop, 'agy-composer-quota-bucket-0-weekly');
-  const bar9 = findAll(gWk, n => n.props?.['data-testid'] === 'agy-md3-wavy-bar')[0];
-  assert.equal(findAll(bar9, n => n.type === 'path')[0].props.stroke, 'var(--error)');
+  const bar9 = findAll(gWk, n => n.props?.['data-testid'] === 'agy-quota-progress-bar')[0];
+  assert.equal(findAll(bar9, n => n.props?.['data-testid'] === 'agy-quota-progress-fill')[0].props.style.background, 'var(--error)');
 
-  // 100% inactive pool -> full wavy path to 234.50, slate-blue mix color, NO inactive gap line, NO stop dot
+  // 100% inactive pool -> full 100% fill with slate-blue mix color
   const c5h = findById(pop, 'agy-composer-quota-bucket-1-5h');
-  const bar100 = findAll(c5h, n => n.props?.['data-testid'] === 'agy-md3-wavy-bar')[0];
-  const path100 = findAll(bar100, n => n.type === 'path');
-  assert.equal(path100.length, 1);
-  assert.match(path100[0].props.d, /L 234\.50 /);
-  assert.equal(path100[0].props.stroke, 'color-mix(in srgb, var(--primary) 52%, var(--muted-foreground))');
-  assert.equal(findAll(bar100, n => n.type === 'line').length, 0);
-  assert.equal(findAll(bar100, n => n.type === 'circle').length, 0);
+  const bar100 = findAll(c5h, n => n.props?.['data-testid'] === 'agy-quota-progress-bar')[0];
+  const fill100 = findAll(bar100, n => n.props?.['data-testid'] === 'agy-quota-progress-fill');
+  assert.equal(fill100.length, 1);
+  assert.equal(fill100[0].props.style.width, '100%');
+  assert.equal(fill100[0].props.style.background, 'color-mix(in srgb, var(--primary) 52%, var(--muted-foreground))');
 
-  // 0% empty -> omits active path, full straight inactive track from 1.5 to 234.5 + stop dot
+  // 0% empty -> omits active fill, shows clean rounded track only
   const cWk = findById(pop, 'agy-composer-quota-bucket-1-weekly');
-  const bar0 = findAll(cWk, n => n.props?.['data-testid'] === 'agy-md3-wavy-bar')[0];
-  assert.equal(findAll(bar0, n => n.type === 'path').length, 0);
-  const line0 = findAll(bar0, n => n.type === 'line');
-  assert.equal(line0.length, 1);
-  assert.equal(line0[0].props.x1, 1.5);
-  assert.equal(line0[0].props.x2, 234.5);
-  assert.equal(findAll(bar0, n => n.type === 'circle').length, 1);
+  const bar0 = findAll(cWk, n => n.props?.['data-testid'] === 'agy-quota-progress-bar')[0];
+  assert.equal(bar0.props['data-percent'], '0');
+  assert.equal(findAll(bar0, n => n.props?.['data-testid'] === 'agy-quota-progress-fill').length, 0);
 
-  // 1% tiny -> short straight active path + inactive line + stop dot
+  // 1% tiny -> visible rounded fill cap with minWidth: 4
   const a5h = findById(pop, 'agy-composer-quota-bucket-2-5h');
-  const bar1 = findAll(a5h, n => n.props?.['data-testid'] === 'agy-md3-wavy-bar')[0];
-  const path1 = findAll(bar1, n => n.type === 'path');
-  assert.equal(path1.length, 1);
-  assert.match(path1[0].props.d, /^M 1\.5 5 L 3\.83 5$/);
-  assert.equal(findAll(bar1, n => n.type === 'line').length, 1);
-  assert.equal(findAll(bar1, n => n.type === 'circle').length, 1);
+  const bar1 = findAll(a5h, n => n.props?.['data-testid'] === 'agy-quota-progress-bar')[0];
+  const fill1 = findAll(bar1, n => n.props?.['data-testid'] === 'agy-quota-progress-fill');
+  assert.equal(fill1.length, 1);
+  assert.equal(fill1[0].props.style.width, '1%');
+  assert.equal(fill1[0].props.style.minWidth, 4);
 
   p.context.__agyPowertools.dispose();
 });
@@ -7238,4 +7225,462 @@ test('Issue #124 floating update banner auto-recovers on VERSION_CHANGED (latest
   assert.ok(walk(activeBanner(), n => n.dataset?.testid === 'agy-update-banner-version')?.textContent.includes('v2.99.9'));
 
   ctx.__agyPowertools.dispose();
+});
+
+test('v2.17.2 native-ui: betaActivityTranslate default, 60s beta.translateBatch timeout, dispose clears __agyBetaAi, and Turkish (tr) duration/worked/updates wiring', async () => {
+  // 1. Source regex sanity for Turkish WORKED_RE & UPDATES_RE
+  const workedMatch = source.match(/const WORKED_RE = (\/.*\/);/);
+  const updatesMatch = source.match(/const UPDATES_RE = (\/.*\/i);/);
+  assert.ok(workedMatch && updatesMatch);
+  const WORKED_RE = vm.runInNewContext(workedMatch[1]);
+  const UPDATES_RE = vm.runInNewContext(updatesMatch[1]);
+  assert.equal(WORKED_RE.test('Çalışma: 12sn'), true);
+  assert.equal(WORKED_RE.test('Çalışma : 1sa 2dk 3sn'), true);
+  assert.equal('Çalışma: 12sn 3 adım'.match(UPDATES_RE)?.[1], '3');
+  assert.equal('Çalışma: 2dk 5sn 12 güncelleme'.match(UPDATES_RE)?.[1], '12');
+
+  // 2. Runtime test: defaults.betaActivityTranslate === false, beta.translateBatch 60s timeout, dispose deletes __agyBetaAi
+  const p = page(true);
+  let env = null;
+  const timeouts = [];
+  let betaDisposeCalls = 0;
+  p.context.setTimeout = (fn, ms) => { timeouts.push(ms); return 1; };
+  p.context.location.pathname = '/c/conv-tr-1';
+  p.context.__agyPanels = e => { env = e; return { dispose() {} }; };
+  p.context.__agyNativeAdapter.installPage = () => true;
+  p.context.__agyNativeAdapter.wrap = el => el;
+  p.context.__agyNativeAdapter.composerCascadeId = el => el?.cid || '';
+  p.context.__agyNativeAdapter.fiber = el => (
+    typeof el?.turnIdx === 'number'
+      ? { memoizedProps: { container: { steps: [{ step: { case: 'userInput' }, metadata: { stepIndex: el.turnIdx * 10 } }] } }, return: null }
+      : null
+  );
+  p.context.HU = m => m?.stepIndex;
+  p.context.__agyInitialSettings = { enabled: true, language: 'tr', timing: true, responseBranch: false, turnMeta: false, composerQuota: true, composerQuotaWindow: 'both', contextRing: false, speedStats: false };
+
+  let ringEl = null;
+  const now = Date.now();
+  const makeBox = extra => ({
+    children: [], isConnected: true, firstChild: null, nextSibling: null, parentElement: null,
+    textContent: '',
+    attrs: new Map(),
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; },
+    setAttribute(k, v) { this.attrs.set(k, String(v)); },
+    removeAttribute(k) { this.attrs.delete(k); },
+    closest: () => null,
+    contains: () => false,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    insertBefore(node) { node.isConnected = true; this.children.push(node); },
+    remove() { this.isConnected = false; },
+    ...extra
+  });
+  const card = makeBox({ cid: 'conv-tr-1' });
+  const flexRow = makeBox({});
+  const model = makeBox({
+    textContent: 'Gemini 3 Pro',
+    parentElement: flexRow,
+    closest: sel => sel === '.surface-composer-card' ? card : null
+  });
+  card.querySelector = sel => sel === '[data-testid="model-selector-trigger"]' ? model : null;
+
+  // Worked-for collapsible DOM in Turkish to verify WORKED_RE, UPDATES_RE, and Turkish duration formatting end-to-end
+  const makeWorkedResp = (id, labelText, updateText, turnIdx) => {
+    const labelSpan = makeBox({ textContent: labelText });
+    const updateSpan = updateText ? makeBox({ textContent: updateText }) : null;
+    const trigger = makeBox({
+      textContent: updateText ? `${labelText} ${updateText}` : labelText,
+      querySelectorAll: sel => sel === 'span' ? (updateSpan ? [labelSpan, updateSpan] : [labelSpan]) : []
+    });
+    const resp = makeBox({
+      id,
+      turnIdx,
+      querySelector: sel => sel === '[data-testid="worked-for-collapsible"]' ? trigger : null,
+      querySelectorAll: () => []
+    });
+    trigger.closest = sel => sel === '[data-testid="agent-response"]' ? resp : null;
+    labelSpan.closest = sel => sel === '[data-testid="agent-response"]' ? resp : null;
+    if (updateSpan) updateSpan.closest = sel => sel === '[data-testid="agent-response"]' ? resp : null;
+    return { resp, trigger, labelSpan, updateSpan };
+  };
+  const r1 = makeWorkedResp('r1', 'Çalışma: 10sn', '3 adım', 0);
+  const r2 = makeWorkedResp('r2', 'Çalışma: 5sn', '2 güncelleme', 1);
+  const r3 = makeWorkedResp('r3', 'Çalışma: 1sn', '', 2);
+  p.document.querySelectorAll = sel => {
+    if (sel === '[data-testid="model-selector-trigger"]') return [model];
+    if (sel === '[data-testid="agent-response"]') return [r1.resp, r2.resp, r3.resp];
+    return [];
+  };
+  p.context.getComputedStyle = () => ({ display: 'flex' });
+  p.context.React = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    Fragment: 'fragment',
+    useState: init => [typeof init === 'function' ? init() : init, () => {}],
+    useEffect: fn => { fn(); },
+    useSyncExternalStore: (_, getSnap) => getSnap()
+  };
+  p.context.HC = ({ children }) => children;
+  p.context.IC = ({ children }) => children;
+  p.context.JC = ({ children, ...props }) => ({ type: 'div', props, children });
+  p.context.KC = ({ children }) => children;
+  p.context.Uy = 'button';
+  p.context.dq = 'icon';
+  p.context.ReactDOM = {
+    createRoot(mount) {
+      return {
+        render(el) { if (mount.dataset?.agyPowertoolsRoot === 'ring') ringEl = el; },
+        unmount() {}
+      };
+    }
+  };
+  p.context.__agyI18n = {
+    t: s => s,
+    uiText: (zh, en, lang) => {
+      if (lang === 'tr') {
+        if (zh === '用时') return 'Çalışma:';
+        if (zh === '条进度') return en === 'update' ? 'adım' : 'güncelleme';
+      }
+      return en;
+    }
+  };
+  p.context.__agyNativeAdapter.service = () => ({
+    retrieveUserQuotaSummary: async () => ({
+      response: {
+        groups: [
+          {
+            displayName: 'Gemini Models',
+            buckets: [
+              { bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.5, resetTimeMs: now + 4 * 3600_000 + 15 * 60_000 },
+              { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.8, resetTimeMs: now + 2 * 86400_000 + 3 * 3600_000 }
+            ]
+          },
+          {
+            displayName: 'Claude and GPT models',
+            buckets: [
+              { bucketId: 'claude-5h', window: '5h', remainingFraction: 0.9, resetTimeMs: now + 20 * 60_000 }
+            ]
+          }
+        ]
+      }
+    })
+  });
+  let storedSettings = { enabled: true, language: 'tr', timing: true, responseBranch: false, turnMeta: false, composerQuota: true, composerQuotaWindow: 'both', contextRing: false, speedStats: false };
+  p.context.__agyPowertoolsHost = raw => {
+    const req = JSON.parse(raw);
+    queueMicrotask(() => {
+      if (req.method === 'settings.get') {
+        p.context.__agyPowertoolsReceive(req.id, { ...storedSettings });
+      } else if (req.method === 'settings.set') {
+        storedSettings = { ...storedSettings, ...req.settings };
+        p.context.__agyPowertoolsReceive(req.id, { ...storedSettings });
+      } else if (req.method === 'state') {
+        p.context.__agyPowertoolsReceive(req.id, {
+          conversationId: 'conv-tr-1',
+          turns: [
+            { turnNumber: 1, stepIndexStart: 0, stepIndexEnd: 5, status: 'complete', completedAtIso: '2026-11-28T10:00:00Z', durationMs: 3723_000, toolCalls: [], requests: [] },
+            { turnNumber: 2, stepIndexStart: 10, stepIndexEnd: 15, status: 'complete', completedAtIso: '2026-11-28T10:02:00Z', durationMs: 125_000, toolCalls: [], requests: [] },
+            { turnNumber: 3, stepIndexStart: 20, stepIndexEnd: 25, status: 'complete', completedAtIso: '2026-11-28T10:03:00Z', durationMs: 9_000, toolCalls: [], requests: [] }
+          ],
+          requests: []
+        });
+      } else if (req.method === 'beta.ensureLoaded') {
+        p.context.__agyBetaAi = {
+          mountBetaAi: () => ({ sync() {}, dispose() { betaDisposeCalls++; } })
+        };
+        p.context.__agyPowertoolsReceive(req.id, { ok: true });
+      } else {
+        p.context.__agyPowertoolsReceive(req.id, { ok: true });
+      }
+    });
+  };
+
+  vm.runInContext(source, p.context);
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+
+  // Verify default betaActivityTranslate is false
+  assert.equal(env.options().betaActivityTranslate, false);
+  assert.equal(p.context.__agyPowertools.settings.betaActivityTranslate, false);
+
+  // Verify beta.translateBatch uses 60000ms timeout
+  timeouts.length = 0;
+  await env.request('beta.translateBatch', { reqId: 'tb-1', items: [{ key: 'k1', text: 'Run tests' }] });
+  assert.ok(timeouts.includes(60000), `Expected 60000ms timeout for beta.translateBatch, got ${timeouts.join(',')}`);
+
+  // Verify Turkish duration formatting & WORKED_RE/UPDATES_RE end-to-end
+  assert.equal(r1.labelSpan.textContent, 'Çalışma: 1sa 2dk 3sn 3 güncelleme');
+  assert.equal(r2.labelSpan.textContent, 'Çalışma: 2dk 5sn 2 güncelleme');
+  assert.equal(r3.labelSpan.textContent, 'Çalışma: 9sn');
+
+  // Verify Turkish compact reset countdown (g/sa/dk) in ComposerQuota popover
+  const renderTree = node => {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(renderTree);
+    if (typeof node.type === 'function') return renderTree(node.type({ ...(node.props || {}), children: node.children }));
+    return { ...node, children: (Array.isArray(node.children) ? node.children : [node.children]).map(renderTree) };
+  };
+  const collectText = node => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (!node || typeof node !== 'object') return '';
+    if (Array.isArray(node)) return node.map(collectText).join(' ');
+    return collectText(node.children);
+  };
+  const quotaText = collectText(renderTree(ringEl));
+  assert.match(quotaText, /4sa 1[45]dk/);
+  assert.match(quotaText, /2g 3sa/);
+  assert.match(quotaText, /20dk|19dk/);
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(quotaText), false);
+
+  // Verify dispose() disposes Beta AI and deletes globalThis.__agyBetaAi
+  await env.change({ betaThinkingTranslate: true });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.ok(p.context.__agyBetaAi, 'Expected __agyBetaAi loaded before dispose');
+  p.context.__agyPowertools.dispose();
+  assert.equal(betaDisposeCalls, 1);
+  assert.equal(p.context.__agyBetaAi, undefined, 'dispose() must delete globalThis.__agyBetaAi');
+});
+
+test('PR #149 cherry-picks: ContextDetails hover-linked segments + 2-color step cache split bar and SessionStatsDetails scoped SVG throughput sparkline', async () => {
+  const p = page(true);
+  p.context.location.pathname = '/c/conv-pr149';
+  let lastRingEl = null;
+  const flexParent = { children: [], style: {}, append() {}, insertBefore() {} };
+  const card = { dataset: {}, querySelector: () => null };
+  const model = {
+    isConnected: true,
+    parentElement: flexParent,
+    nextSibling: null,
+    closest: sel => (sel === '.surface-composer-card' ? card : null)
+  };
+  p.document.querySelectorAll = sel => (sel === '[data-testid="model-selector-trigger"]' ? [model] : []);
+  p.context.getComputedStyle = () => ({ display: 'flex' });
+
+  const stateStores = new Map();
+  let activeSlot = 'root';
+  let hookIdx = 0;
+  let idSeq = 0;
+  p.context.React = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+    Fragment: 'fragment',
+    useEffect() {},
+    useId: () => `:r${++idSeq}:`,
+    useRef: init => ({ current: init }),
+    useState: init => {
+      if (!stateStores.has(activeSlot)) stateStores.set(activeSlot, []);
+      const arr = stateStores.get(activeSlot);
+      const i = hookIdx++;
+      if (!(i in arr)) arr[i] = typeof init === 'function' ? init() : init;
+      return [arr[i], v => { arr[i] = typeof v === 'function' ? v(arr[i]) : v; }];
+    },
+    useSyncExternalStore: (_, getSnap) => getSnap()
+  };
+  p.context.HC = ({ children }) => ({ type: 'HC', props: {}, children });
+  p.context.IC = ({ children }) => ({ type: 'IC', props: {}, children });
+  p.context.JC = props => ({ type: 'JC', props, children: props.children || [] });
+  p.context.Uy = props => ({ type: 'Uy', props, children: props.children || [] });
+  p.context.k0 = props => ({ type: 'k0', props, children: props.children || [] });
+  p.context.ReactDOM = {
+    createRoot(mount) {
+      return {
+        render(tree) {
+          if (mount.dataset?.agyPowertoolsRoot === 'ring') lastRingEl = tree;
+        },
+        unmount() {}
+      };
+    }
+  };
+  p.context.__agyNativeAdapter.wrap = el => el;
+  p.context.__agyNativeAdapter.installPage = () => true;
+  p.context.__agyNativeAdapter.composerCascadeId = () => 'conv-pr149';
+
+  const baseTs = Date.UTC(2026, 10, 28, 12, 0, 0);
+  const requests = Array.from({ length: 18 }, (_, i) => ({
+    id: `req-${i + 1}`,
+    model: i % 2 === 0 ? 'Gemini 3.1 Pro' : 'Claude Sonnet 4.6',
+    timestampMs: baseTs + i * 30_000,
+    tps: i === 2 ? 0 : 40 + i * 3,
+    inputTokens: 1000,
+    cacheReadTokens: 9000,
+    outputTokens: 300
+  }));
+  const sampleState = {
+    conversationId: 'conv-pr149',
+    modelName: 'Gemini 3.1 Pro',
+    costUsd: 0.25,
+    contextWindow: {
+      usedTokens: 120000,
+      maxTokens: 1000000,
+      usedPercent: 12,
+      inputTokens: 4000,
+      cacheReadTokens: 16000,
+      compactedPending: false,
+      compactions: 0,
+      categories: [
+        { key: 'chat', label: 'Chat Messages', tokens: 80000, percent: 8 },
+        { key: 'tools', label: 'Tools', tokens: 40000, percent: 4 },
+        { key: 'free', label: '剩余空间', tokens: 880000, percent: 88 }
+      ],
+      models: []
+    },
+    telemetry: {
+      turnCount: 4,
+      stepCount: 18,
+      totalTokens: 250000,
+      requestCount: 18,
+      errorCount: 0,
+      toolCount: 7,
+      tps: 68.5,
+      peakTps: 91,
+      latestTps: 91,
+      cacheHitPercent: 90,
+      inputTokens: 18000,
+      cacheReadTokens: 162000,
+      outputTokens: 5400,
+      thinkingTokens: 1200,
+      modelTimeMs: 4200,
+      toolTimeMs: 1100,
+      avgTtftMs: 260
+    },
+    progress: { status: 'complete', toolCount: 7, recentActivity: [], tasks: [] },
+    turns: [{ turnNumber: 1, status: 'complete' }],
+    requests,
+    errors: []
+  };
+  p.context.__agyPowertoolsHost = raw => {
+    const req = JSON.parse(raw);
+    queueMicrotask(() => {
+      if (req.method === 'settings.get') {
+        p.context.__agyPowertoolsReceive(req.id, { enabled: true, contextRing: true, speedStats: true, language: 'zh-CN' });
+      } else if (req.method === 'state') {
+        p.context.__agyPowertoolsReceive(req.id, JSON.parse(JSON.stringify(sampleState)));
+      } else {
+        p.context.__agyPowertoolsReceive(req.id, { ok: true });
+      }
+    });
+  };
+  p.context.__agyInitialSettings = { enabled: true, contextRing: true, speedStats: true, language: 'zh-CN' };
+  vm.runInContext(source, p.context);
+  await new Promise(r => setTimeout(r, 30));
+
+  const expand = node => {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(expand);
+    if (typeof node.type === 'function') return expand(node.type({ ...(node.props || {}), children: node.children }));
+    return { ...node, children: (Array.isArray(node.children) ? node.children : [node.children]).map(expand) };
+  };
+  const findAll = (node, pred, acc = []) => {
+    if (!node || typeof node !== 'object') return acc;
+    if (Array.isArray(node)) { for (const c of node) findAll(c, pred, acc); return acc; }
+    if (pred(node)) acc.push(node);
+    findAll(node.children, pred, acc);
+    return acc;
+  };
+  const collectText = node => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (!node || typeof node !== 'object') return '';
+    if (Array.isArray(node)) return node.map(collectText).join(' ');
+    return collectText(node.children);
+  };
+  const renderSlot = (slot, el) => {
+    activeSlot = slot;
+    hookIdx = 0;
+    return expand(el);
+  };
+
+  assert.ok(lastRingEl);
+  activeSlot = 'ring';
+  hookIdx = 0;
+  const ringTree = lastRingEl.type(lastRingEl.props);
+  const ctxPopup = findAll(ringTree, n => n.props?.['data-testid'] === 'agy-context-popup')[0];
+  const statsPopup = findAll(ringTree, n => n.props?.['data-testid'] === 'agy-stats-popup')[0];
+  assert.ok(ctxPopup && statsPopup);
+  const ctxDetailsEl = ctxPopup.children[0];
+  const statsDetailsEl = statsPopup.children[0];
+  assert.equal(typeof ctxDetailsEl.type, 'function');
+  assert.equal(typeof statsDetailsEl.type, 'function');
+
+  // 1. ContextDetails: hover-linked segments & rows + 2-color theme-var step cache split bar
+  let ctxTree = renderSlot('ctx', ctxDetailsEl);
+  const chatSeg = findAll(ctxTree, n => n.props?.['data-testid'] === 'agy-ctx-seg-chat')[0];
+  const toolsSeg = findAll(ctxTree, n => n.props?.['data-testid'] === 'agy-ctx-seg-tools')[0];
+  assert.ok(chatSeg && toolsSeg);
+  assert.equal(chatSeg.props['data-active'], undefined);
+
+  // Hover bar segment -> highlights matching segment & row, dims others
+  chatSeg.props.onMouseEnter();
+  ctxTree = renderSlot('ctx', ctxDetailsEl);
+  assert.equal(findAll(ctxTree, n => n.props?.['data-testid'] === 'agy-ctx-seg-chat')[0].props['data-active'], 'true');
+  assert.equal(findAll(ctxTree, n => n.props?.['data-testid'] === 'agy-ctx-seg-tools')[0].props['data-dimmed'], 'true');
+  assert.equal(findAll(ctxTree, n => n.props?.['data-testid'] === 'agy-ctx-row-chat')[0].props['data-active'], 'true');
+  assert.equal(findAll(ctxTree, n => n.props?.['data-testid'] === 'agy-ctx-row-tools')[0].props['data-dimmed'], 'true');
+
+  // Hover legend row -> bidirectionally highlights its bar segment
+  findAll(ctxTree, n => n.props?.['data-testid'] === 'agy-ctx-row-tools')[0].props.onMouseEnter();
+  ctxTree = renderSlot('ctx', ctxDetailsEl);
+  assert.equal(findAll(ctxTree, n => n.props?.['data-testid'] === 'agy-ctx-seg-tools')[0].props['data-active'], 'true');
+  assert.equal(findAll(ctxTree, n => n.props?.['data-testid'] === 'agy-ctx-seg-chat')[0].props['data-dimmed'], 'true');
+  findAll(ctxTree, n => n.props?.['data-testid'] === 'agy-ctx-row-tools')[0].props.onMouseLeave();
+  ctxTree = renderSlot('ctx', ctxDetailsEl);
+  assert.equal(findAll(ctxTree, n => n.props?.['data-testid'] === 'agy-ctx-seg-tools')[0].props['data-active'], undefined);
+
+  // 2-color horizontal step input cache split bar (80% cached vs 20% new) using theme CSS vars
+  const cacheBar = findAll(ctxTree, n => n.props?.['data-testid'] === 'agy-step-cache-bar')[0];
+  const cachedSeg = findAll(ctxTree, n => n.props?.['data-testid'] === 'agy-step-cache-bar-cached')[0];
+  const newSeg = findAll(ctxTree, n => n.props?.['data-testid'] === 'agy-step-cache-bar-new')[0];
+  assert.ok(cacheBar && cachedSeg && newSeg);
+  assert.equal(cachedSeg.props.style.width, '80.00%');
+  assert.equal(newSeg.props.style.width, '20.00%');
+  assert.match(cachedSeg.props.style.background, /^var\(--/);
+  assert.match(newSeg.props.style.background, /^var\(--/);
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(collectText(ctxTree)), false);
+
+  // 2. SessionStatsDetails: scoped SVG sparkline (capped at 14), theme vars only, interactive hover, full tok/s kept
+  let statsTree = renderSlot('stats', statsDetailsEl);
+  const sparkCard = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-throughput-sparkline')[0];
+  const sparkSvg = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-spark-svg')[0];
+  const avgLine = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-spark-avg-line')[0];
+  assert.ok(sparkCard && sparkSvg && avgLine);
+
+  const grad = findAll(sparkSvg, n => n.type === 'linearGradient')[0];
+  const areaPath = findAll(sparkSvg, n => n.type === 'path' && String(n.props?.fill || '').startsWith('url(#'))[0];
+  assert.ok(grad && areaPath);
+  assert.match(grad.props.id, /^agy-spark-grad-r\d+$/);
+  assert.equal(areaPath.props.fill, `url(#${grad.props.id})`);
+
+  // Zero hardcoded raw hex colors inside sparkline
+  const sparkJson = JSON.stringify(sparkCard);
+  assert.equal(/#[0-9a-fA-F]{3,8}\b/.test(sparkJson), false, `Sparkline must use theme CSS variables only, found hex in: ${sparkJson}`);
+
+  // Default header shows last 14 count and full tok/s average
+  const statsTextBefore = collectText(statsTree);
+  assert.ok(statsTextBefore.includes('近 14 次'));
+  assert.ok(statsTextBefore.includes('68.5 tok/s'));
+  assert.ok(statsTextBefore.includes('91 tok/s'));
+  assert.ok(statsTextBefore.includes('4 / 18'));
+  assert.ok(statsTextBefore.includes('$0.25'));
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(statsTextBefore), false);
+
+  // Pointer hover near left edge picks first point of the last-14 slice (request #5, tps = 40 + 4*3 = 52)
+  sparkSvg.props.onMouseMove({
+    clientX: 10,
+    currentTarget: { getBoundingClientRect: () => ({ left: 10, width: 244 }) }
+  });
+  statsTree = renderSlot('stats', statsDetailsEl);
+  const readout = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-spark-readout')[0];
+  const meta = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-spark-meta')[0];
+  assert.ok(readout && meta);
+  assert.ok(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-spark-crosshair')[0]);
+  assert.ok(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-spark-dot')[0]);
+  assert.equal(collectText(readout), '#5 52 tok/s');
+  assert.ok(collectText(meta).includes('Gemini 3.1 Pro'));
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(collectText(statsTree)), false);
+
+  // Mouse leave clears crosshair & hover readout
+  findAll(statsTree, n => n.props?.['data-testid'] === 'agy-spark-svg')[0].props.onMouseLeave();
+  statsTree = renderSlot('stats', statsDetailsEl);
+  assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-spark-crosshair').length, 0);
+
+  p.context.__agyPowertools.dispose();
 });

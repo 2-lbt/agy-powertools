@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,rmSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,rmSync,utimesSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {classifyRetryReason,readProgress,resolveTurnExecution} from '../lib/progress.mjs';
+import {classifyRetryReason,parseUpdateSteps,readProgress,resolveTurnExecution} from '../lib/progress.mjs';
 
 test('native execution outranks request errors and intermediate text, with conversation and turn guards',()=>{
   const turn={stepIndexStart:10,status:'error',completedAtMs:2000},execution={conversationId:'current',turnStartStepIndex:10,status:2,terminationReason:1};
@@ -190,5 +190,132 @@ test('readProgress reports subagent, background, and woken live phases accuratel
       live:{waiting:false,lastCase:'plannerResponse',lastStatus:2,hasThinking:true,hasResponse:true,toolCallCount:0,toolName:''}
     });
     assert.equal(pWokenLive.phase,'streaming');
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('Issue #139: parseUpdateSteps parses JSON-string and Array payloads, maps all 5 statuses, coexists with task.md by timestamp, and carries over unfinished plans across turns',()=>{
+  const dir=mkdtempSync(join(tmpdir(),'agy-progress-update-steps-'));
+  try{
+    // 1. JSON-encoded string steps + all 5 statuses + unknown status fallback + empty title filter + malformed JSON ignored
+    const jsonSteps=[
+      {
+        step_index:5,
+        type:'PLANNER_RESPONSE',
+        created_at:new Date(2000).toISOString(),
+        tool_calls:[{
+          name:'update_steps',
+          args:{
+            steps:JSON.stringify([
+              {title:'Inspect codebase',status:'done'},
+              {title:'Edit backend files',status:'in_progress'},
+              {title:'Run verification',status:'pending'},
+              {title:'Optional cleanup',status:'skipped'},
+              {title:'Broken check',status:'failed'},
+              {title:'Unknown state',status:'mystery'},
+              {title:'   ',status:'done'}
+            ])
+          }
+        }]
+      },
+      {
+        step_index:6,
+        type:'PLANNER_RESPONSE',
+        created_at:new Date(2500).toISOString(),
+        tool_calls:[{
+          name:'update_steps',
+          args:{steps:'{not-valid-json'}
+        }]
+      }
+    ];
+    const db={times:new Map([[5,{createdMs:1900,completedMs:2100}]])};
+    const parsedStr=parseUpdateSteps(jsonSteps,db);
+    assert.equal(parsedStr.updatedAtMs,2100);
+    assert.deepEqual(parsedStr.tasks,[
+      {title:'Inspect codebase',status:'complete'},
+      {title:'Edit backend files',status:'running'},
+      {title:'Run verification',status:'pending'},
+      {title:'Optional cleanup',status:'skipped'},
+      {title:'Broken check',status:'failed'},
+      {title:'Unknown state',status:'pending'}
+    ]);
+
+    // 2. Direct Array steps (latest call replaces previous list) and created_at fallback when DB times absent
+    const arraySteps=[
+      ...jsonSteps,
+      {
+        step_index:12,
+        type:'PLANNER_RESPONSE',
+        created_at:new Date(5000).toISOString(),
+        tool_calls:[{
+          name:'default_api:update_steps',
+          args:{
+            steps:[
+              {title:'Step one',status:'done'},
+              {title:'Step two',status:'in_progress'}
+            ]
+          }
+        }]
+      }
+    ];
+    const turn2={stepIndexStart:10,status:'running',startedAtMs:4000,toolCalls:[]};
+    const pArray=readProgress(dir,'conv-steps',[turn2],arraySteps,6000);
+    assert.equal(pArray.source,'update_steps');
+    assert.equal(pArray.updatedAtMs,5000);
+    assert.equal(pArray.completed,1);
+    assert.equal(pArray.total,2);
+    assert.equal(pArray.percent,50);
+    assert.equal(pArray.stale,false);
+    assert.deepEqual(pArray.tasks,[
+      {title:'Step one',status:'complete'},
+      {title:'Step two',status:'running'}
+    ]);
+
+    // 3. Precedence vs task.md: newer update_steps beats older task.md; newer task.md beats older update_steps
+    const brainDir=join(dir,'brain','conv-coexist');
+    mkdirSync(brainDir,{recursive:true});
+    const taskMdPath=join(brainDir,'task.md');
+    writeFileSync(taskMdPath,'- [x] Legacy task\n- [ ] Legacy todo\n','utf8');
+    utimesSync(taskMdPath,new Date(3000),new Date(3000));
+
+    const pNewerSteps=readProgress(dir,'conv-coexist',[turn2],arraySteps,6000);
+    assert.equal(pNewerSteps.source,'update_steps');
+    assert.equal(pNewerSteps.tasks[0].title,'Step one');
+
+    utimesSync(taskMdPath,new Date(9000),new Date(9000));
+    const pNewerMd=readProgress(dir,'conv-coexist',[turn2],arraySteps,10000);
+    assert.equal(pNewerMd.source,'task.md');
+    assert.equal(pNewerMd.tasks[0].title,'Legacy task');
+
+    // 4. Carry-over semantics across follow-up turns:
+    // 4a. Previous-turn update_steps still has running/pending items -> stale: false (stays visible!)
+    const turn3={stepIndexStart:20,status:'running',startedAtMs:8000,toolCalls:[]};
+    const pCarryOver=readProgress(dir,'conv-carry',[turn3],arraySteps,9000);
+    assert.equal(pCarryOver.source,'update_steps');
+    assert.equal(pCarryOver.stale,false);
+    assert.equal(pCarryOver.total,2);
+
+    // 4b. Previous-turn update_steps where all items are done/skipped -> stale: true (hides cleanly on new turn)
+    const doneSteps=[{
+      step_index:15,
+      type:'PLANNER_RESPONSE',
+      created_at:new Date(6000).toISOString(),
+      tool_calls:[{
+        name:'update_steps',
+        args:{
+          steps:[
+            {title:'Finished work',status:'done'},
+            {title:'Skipped extra',status:'skipped'}
+          ]
+        }
+      }]
+    }];
+    const pPriorDone=readProgress(dir,'conv-done',[turn3],doneSteps,9000);
+    assert.equal(pPriorDone.source,'update_steps');
+    assert.equal(pPriorDone.stale,true);
+
+    // 4c. Same completed plan inside the CURRENT turn stays stale: false
+    const pCurrentDone=readProgress(dir,'conv-done',[{stepIndexStart:14,status:'complete',startedAtMs:5500,completedAtMs:6500,toolCalls:[]}],doneSteps,9000);
+    assert.equal(pCurrentDone.source,'update_steps');
+    assert.equal(pCurrentDone.stale,false);
   }finally{rmSync(dir,{recursive:true,force:true});}
 });

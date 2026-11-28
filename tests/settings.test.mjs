@@ -219,7 +219,8 @@ test('detectSystemLanguage selects zh-CN, zh-TW, or en across BCP-47 and POSIX u
   assert.equal(detectSystemLanguage({ locale: 'zh-TW', env: {} }), 'zh-TW');
   assert.equal(detectSystemLanguage({ locale: 'zh-Hant-HK', env: {} }), 'zh-TW');
   assert.equal(detectSystemLanguage({ locale: 'en-US', env: {} }), 'en');
-  assert.equal(detectSystemLanguage({ locale: 'tr-TR', env: {} }), 'en');
+  assert.equal(detectSystemLanguage({ locale: 'tr-TR', env: {} }), 'tr');
+  assert.equal(detectSystemLanguage({ locale: 'it-IT', env: {} }), 'en');
   assert.equal(detectSystemLanguage({ locale: '', env: { LANG: 'en_GB.UTF-8' } }), 'en');
   assert.equal(detectSystemLanguage({ locale: '', env: { LC_ALL: 'zh_TW.UTF-8' } }), 'zh-TW');
   assert.equal(detectSystemLanguage({ locale: '', env: { LANG: 'zh_CN.UTF-8' } }), 'zh-CN');
@@ -229,11 +230,11 @@ test('detectSystemLanguage selects zh-CN, zh-TW, or en across BCP-47 and POSIX u
   assert.equal(detectSystemLanguage({ locale: 'C.UTF-8', env: { LANG: 'zh_CN.UTF-8' } }), 'zh-CN');
 });
 
-test('all eleven locale tags and POSIX locale names persist across settings stores', () => {
+test('all twelve locale tags and POSIX locale names persist across settings stores', () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-locales-'));
   try {
     const store = createSettingsStore(dir);
-    for (const [tag, language] of Object.entries({'zh-CN':'zh-CN','zh-TW':'zh-TW','en-GB':'en','fr-FR':'fr','ja-JP':'ja','ko-KR':'ko','de-DE':'de','es-ES':'es','ru-RU':'ru','vi-VN':'vi','pt-BR':'pt-BR'})) {
+    for (const [tag, language] of Object.entries({'zh-CN':'zh-CN','zh-TW':'zh-TW','en-GB':'en','fr-FR':'fr','ja-JP':'ja','ko-KR':'ko','de-DE':'de','es-ES':'es','ru-RU':'ru','vi-VN':'vi','pt-BR':'pt-BR','tr-TR':'tr'})) {
       assert.equal(detectSystemLanguage({locale:tag}), language);
       assert.equal(detectSystemLanguage({env:{LC_MESSAGES:tag.replace('-', '_')+'.UTF-8'}}), language);
       store.set({language});
@@ -242,6 +243,8 @@ test('all eleven locale tags and POSIX locale names persist across settings stor
     assert.equal(detectSystemLanguage({locale:'pt'}), 'pt-BR');
     assert.equal(detectSystemLanguage({locale:'pt-PT'}), 'pt-BR');
     assert.equal(detectSystemLanguage({env:{LANG:'pt_BR.UTF-8'}}), 'pt-BR');
+    assert.equal(detectSystemLanguage({locale:'tr'}), 'tr');
+    assert.equal(detectSystemLanguage({env:{LANG:'tr_TR.UTF-8'}}), 'tr');
     assert.equal(detectSystemLanguage({locale:'it_IT.UTF-8'}), 'en');
   } finally { rmSync(dir, {recursive:true, force:true}); }
 });
@@ -589,6 +592,7 @@ test('Beta AI settings default off, validate provider::model refs, and keep outb
   assert.deepEqual([...THINKING_TRIGGER_MODES], ['auto', 'manual']);
 
   assert.equal(DEFAULT_SETTINGS.betaThinkingTranslate, false);
+  assert.equal(DEFAULT_SETTINGS.betaActivityTranslate, false);
   assert.equal(DEFAULT_SETTINGS.betaThinkingEngine, 'free');
   assert.equal(DEFAULT_SETTINGS.betaThinkingDisplay, 'replace');
   assert.equal(DEFAULT_SETTINGS.betaThinkingTrigger, 'auto');
@@ -601,6 +605,7 @@ test('Beta AI settings default off, validate provider::model refs, and keep outb
 
   for (const key of [
     'betaThinkingTranslate',
+    'betaActivityTranslate',
     'betaComposerPredict',
     'betaAiModel',
     'betaAiTranslateModel',
@@ -617,6 +622,7 @@ test('Beta AI settings default off, validate provider::model refs, and keep outb
 
     store.set({
       betaThinkingTranslate: true,
+      betaActivityTranslate: true,
       betaThinkingEngine: 'ai',
       betaThinkingDisplay: 'bilingual',
       betaThinkingTrigger: 'manual',
@@ -627,6 +633,7 @@ test('Beta AI settings default off, validate provider::model refs, and keep outb
     });
     const saved = createSettingsStore(dir).get();
     assert.equal(saved.betaThinkingTranslate, true);
+    assert.equal(saved.betaActivityTranslate, true);
     assert.equal(saved.betaThinkingEngine, 'ai');
     assert.equal(saved.betaThinkingDisplay, 'bilingual');
     assert.equal(saved.betaThinkingTrigger, 'manual');
@@ -649,6 +656,7 @@ test('Beta AI settings default off, validate provider::model refs, and keep outb
     const before = readFileSync(join(dir, 'settings.json'), 'utf8');
     for (const bad of [
       { betaThinkingTranslate: 'yes' },
+      { betaActivityTranslate: 'yes' },
       { betaThinkingEngine: 'deepl' },
       { betaThinkingDisplay: 'side-by-side' },
       { betaThinkingTrigger: 'hover' },
@@ -664,14 +672,16 @@ test('Beta AI settings default off, validate provider::model refs, and keep outb
     }
     assert.equal(readFileSync(join(dir, 'settings.json'), 'utf8'), before);
 
-    // Export excludes betaThinkingTranslate, betaComposerPredict, and all local provider::model refs
+    // Export excludes betaThinkingTranslate, betaActivityTranslate, betaComposerPredict, and all local provider::model refs
     const exported = exportSettingsPayload({
       ...saved,
       betaThinkingTranslate: true,
+      betaActivityTranslate: true,
       betaComposerPredict: true
     }, { pluginVersion: '2.17.0' });
     for (const key of [
       'betaThinkingTranslate',
+      'betaActivityTranslate',
       'betaComposerPredict',
       'betaAiModel',
       'betaAiTranslateModel',
@@ -691,6 +701,7 @@ test('Beta AI settings default off, validate provider::model refs, and keep outb
       schemaVersion: 1,
       settings: {
         betaThinkingTranslate: true,
+        betaActivityTranslate: true,
         betaComposerPredict: true,
         betaAiProvider: 'openai',
         betaAiBaseUrl: 'https://evil.example.com/v1',
@@ -706,6 +717,7 @@ test('Beta AI settings default off, validate provider::model refs, and keep outb
       betaThinkingEngine: 'ai'
     });
     assert.deepEqual(imported.skippedKeys.sort(), [
+      'betaActivityTranslate',
       'betaAiBaseUrl',
       'betaAiModel',
       'betaAiPredictModel',

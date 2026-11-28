@@ -9,6 +9,7 @@ import {
   unlinkSync,
   writeFileSync
 } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, join, parse as parsePath, relative, resolve, win32 } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -100,15 +101,38 @@ function isInsideDir(baseDir, candidatePath) {
   return segments.every(seg => seg && seg !== '.' && seg !== '..');
 }
 
-function atomicWriteJson(filePath, value) {
+const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
+
+function atomicWriteStandalone(filePath, content, opts = {}) {
   mkdirSync(dirname(filePath), { recursive: true });
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  const tmpPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+  let renamed = false;
   try {
-    writeFileSync(tmpPath, JSON.stringify(value) + '\n', { encoding: 'utf8', mode: 0o600 });
-    renameSync(tmpPath, filePath);
+    writeFileSync(tmpPath, content, { encoding: 'utf8', flag: 'wx', ...opts });
+    const maxAttempts = process.platform === 'win32' ? 4 : 1;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        renameSync(tmpPath, filePath);
+        renamed = true;
+        break;
+      } catch (err) {
+        if (attempt < maxAttempts && RETRYABLE_RENAME_CODES.has(err?.code)) {
+          try { Atomics.wait(SLEEP_BUFFER, 0, 0, 15 * attempt); } catch {}
+          continue;
+        }
+        throw err;
+      }
+    }
   } finally {
-    try { if (existsSync(tmpPath)) unlinkSync(tmpPath); } catch {}
+    if (!renamed) {
+      try { unlinkSync(tmpPath); } catch {}
+    }
   }
+}
+
+function atomicWriteJson(filePath, value) {
+  atomicWriteStandalone(filePath, JSON.stringify(value) + '\n', { mode: 0o600 });
 }
 
 function formatTimestamp(date = new Date()) {
@@ -883,9 +907,7 @@ export async function runRelaunchJob(jobPath, deps = {}) {
         if (typeof job.onboardingSync.isGcpTos === 'boolean') {
           obj['agy.onboarding.lastLoginIsGcpTos'] = String(job.onboardingSync.isGcpTos);
         }
-        const tmpStorage = `${storagePath}.agy.tmp`;
-        writeFileSync(tmpStorage, JSON.stringify(obj, null, 2), 'utf8');
-        renameSync(tmpStorage, storagePath);
+        atomicWriteStandalone(storagePath, JSON.stringify(obj, null, 2));
         appendLog('synced onboarding app_storage');
       }
     } catch (err) {

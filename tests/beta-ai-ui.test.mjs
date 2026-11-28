@@ -439,9 +439,10 @@ function createHarness(initialOpts = {}, { useFakeIO = false, useFakeTimers = fa
     constructor(cb) {
       this.cb = cb;
       this.disconnected = false;
+      this.observeOpts = null;
       moInstances.push(this);
     }
-    observe() {}
+    observe(_target, opts) { this.observeOpts = opts || null; }
     disconnect() { this.disconnected = true; }
     trigger(records) { this.cb(records); }
   }
@@ -480,12 +481,14 @@ function createHarness(initialOpts = {}, { useFakeIO = false, useFakeTimers = fa
     enabled: true,
     language: 'zh-CN',
     betaThinkingTranslate: false,
+    betaActivityTranslate: false,
     betaThinkingEngine: 'free',
     betaThinkingDisplay: 'replace',
     betaThinkingTrigger: 'auto',
     betaComposerPredict: false,
     betaAiProvider: '',
     betaAiModel: '',
+    betaAiTranslateModel: '',
     betaAiPredictModel: '',
     ...initialOpts
   };
@@ -901,21 +904,34 @@ test('Thinking manual trigger mode waits for user click and supports subagent-ta
   const controller = api.mountBetaAi(env);
   await flushMicrotasks();
 
-  // Manual mode MUST NOT auto-translate
+  // Manual mode MUST NOT auto-translate and mounts trigger button at the TOP before nativeMd (Issue #152)
   assert.equal(requests.filter(r => r.method === 'beta.translateThinking').length, 0);
   const manualBtn = subTab.querySelector('[data-testid="agy-thinking-translate-btn"]');
   assert.ok(manualBtn);
   assert.equal(manualBtn.textContent, '翻译思考过程');
   assert.equal(subMd.hasAttribute('data-agy-translate-hidden'), false);
+  const manualRoot = subTab.querySelector('[data-agy-translate-root="thinking"]');
+  assert.ok(manualRoot);
+  assert.equal(manualRoot.getAttribute('data-agy-translate-placement'), 'top');
+  assert.equal(manualRoot.nextSibling, subMd, 'Manual translate bar must be placed before nativeMd so long thinking blocks need no scrolling');
 
-  // Click triggers translation on demand
+  // Click triggers translation on demand; once translated, root moves cleanly after nativeMd
   manualBtn.click();
   await flushMicrotasks();
 
   assert.equal(requests.filter(r => r.method === 'beta.translateThinking').length, 1);
   assert.equal(subMd.getAttribute('data-agy-translate-hidden'), 'true');
   assert.equal(subTab.querySelector('.agy-beta-translate-body').textContent, '正在检查子智能体搜索结果。');
-  assert.ok(subTab.querySelector('[data-testid="agy-thinking-translate-toggle"]'));
+  assert.equal(manualRoot.getAttribute('data-agy-translate-placement'), 'bottom');
+  assert.equal(subMd.nextSibling, manualRoot);
+  const toggleBtn = subTab.querySelector('[data-testid="agy-thinking-translate-toggle"]');
+  assert.ok(toggleBtn);
+
+  // Toggling to Original places the toggle button back at the top for long thinking blocks
+  toggleBtn.click();
+  assert.equal(subMd.hasAttribute('data-agy-translate-hidden'), false);
+  assert.equal(manualRoot.getAttribute('data-agy-translate-placement'), 'top');
+  assert.equal(manualRoot.nextSibling, subMd);
 
   controller.dispose();
 });
@@ -1934,4 +1950,400 @@ test('Loading placeholder waits 160ms grace, hides Tab badge, rotates every 2200
   assert.equal(document._listenerCount(), 0);
   assert.equal(editorWrap.querySelector('[data-testid="agy-composer-ghost-text"]'), null);
   assert.equal(editorWrap.hasAttribute('data-agy-ghost-active'), false);
+});
+
+// ---------------------------------------------------------------------------
+// 17. betaAiTranslateModel Cache Key Invalidation & observeBlock Short-Circuit
+// ---------------------------------------------------------------------------
+test('Changing betaAiTranslateModel invalidates thinking translation cache key and observeBlock avoids repeated getComputedStyle reflows', async () => {
+  const harness = createHarness({
+    enabled: true,
+    language: 'zh-CN',
+    betaThinkingTranslate: true,
+    betaThinkingEngine: 'ai',
+    betaThinkingDisplay: 'replace',
+    betaThinkingTrigger: 'auto',
+    betaAiModel: 'prov_1::fallback-model',
+    betaAiTranslateModel: 'prov_1::model-alpha'
+  }, { useFakeIO: true });
+  const { h, document, api, env, window, ioInstances, requests, flushMicrotasks } = harness;
+
+  let styleChecks = 0;
+  const origGetComputedStyle = window.getComputedStyle;
+  window.getComputedStyle = el => {
+    styleChecks += 1;
+    return origGetComputedStyle(el);
+  };
+
+  const mdEl = h('div', { 'data-markdown-root': 'true' },
+    h('p', {}, 'Evaluating translation model cache key.')
+  );
+  const blockWrap = h('div', {},
+    h('button', { 'data-testid': 'thinking-collapsible-trigger', 'aria-expanded': 'true' }, 'Thought for 2s'),
+    h('div', {}, mdEl)
+  );
+  document.body.appendChild(h('div', { 'data-testid': 'conversation-view' }, blockWrap));
+
+  let callNum = 0;
+  harness.setRequestHandler(method => {
+    if (method === 'beta.translateThinking') {
+      callNum += 1;
+      return { ok: true, text: `模型译文 #${callNum}`, cached: false, engineUsed: 'ai' };
+    }
+    return { ok: true };
+  });
+
+  const controller = api.mountBetaAi(env);
+  ioInstances[0].trigger(mdEl, true);
+  await flushMicrotasks();
+
+  assert.equal(requests.filter(r => r.method === 'beta.translateThinking').length, 1);
+  assert.equal(blockWrap.querySelector('.agy-beta-translate-body')?.textContent, '模型译文 #1');
+
+  // Repeated sync() on an already-observed connected block MUST NOT trigger extra getComputedStyle calls
+  const styleChecksAfterFirst = styleChecks;
+  controller.sync();
+  controller.sync();
+  assert.equal(styleChecks, styleChecksAfterFirst);
+
+  // Switching betaAiTranslateModel MUST invalidate configKey and trigger a fresh translation RPC
+  harness.setOptions({ betaAiTranslateModel: 'prov_1::model-beta' });
+  controller.sync();
+  await flushMicrotasks();
+
+  assert.equal(requests.filter(r => r.method === 'beta.translateThinking').length, 2);
+  assert.equal(blockWrap.querySelector('.agy-beta-translate-body')?.textContent, '模型译文 #2');
+
+  controller.dispose();
+});
+
+// ---------------------------------------------------------------------------
+// 18. Part 1B Inline Activity Translation: Opt-in OFF Default & Zero-Cost MO
+// ---------------------------------------------------------------------------
+test('Inline activity translation is OFF by default (0 RPCs, 0 DOM mutations, title mutations ignored by MutationObserver)', async () => {
+  const harness = createHarness({
+    enabled: true,
+    language: 'zh-CN',
+    betaThinkingTranslate: true,
+    betaActivityTranslate: false,
+    betaThinkingTrigger: 'auto'
+  }, { useFakeIO: true, useFakeTimers: true });
+  const { h, document, api, env, ioInstances, moInstances, timers, requests, flushMicrotasks } = harness;
+
+  const stepSpan = h('span', { title: 'Inspecting project dependencies' }, 'Inspecting project dependencies');
+  const focusSpan = h('span', { title: 'Checking build pipeline' }, 'Checking build pipeline');
+  const loadingShimmer = h('span', { className: 'shimmer-text-content' }, 'Analyzing workspace...');
+  const loadingEl = h('div', { 'data-testid': 'agent-loading' }, loadingShimmer);
+  const summarySpan = h('span', { className: 'truncate', title: 'Run tests \u00b7 Exited with code 0' }, 'Run tests \u00b7 Exited with code 0');
+
+  const convView = h('div', { 'data-testid': 'conversation-view' },
+    h('div', { 'data-testid': 'step-plan' },
+      h('div', { 'data-testid': 'step-plan-item' }, stepSpan)
+    ),
+    h('button', { 'data-testid': 'tool-group-collapsible' }, focusSpan),
+    loadingEl,
+    h('button', { 'aria-expanded': 'false' }, summarySpan)
+  );
+  document.body.appendChild(convView);
+
+  const controller = api.mountBetaAi(env);
+  timers.advance(200);
+  await flushMicrotasks();
+
+  assert.equal(requests.filter(r => r.method === 'beta.translateBatch').length, 0);
+  assert.equal(ioInstances.length, 0);
+  assert.equal(stepSpan.getAttribute('title'), 'Inspecting project dependencies');
+  assert.equal(stepSpan.hasAttribute('data-pt-tip'), false);
+  assert.equal(stepSpan.hasAttribute('data-agy-inline-translate'), false);
+  assert.equal(loadingEl.hasAttribute('data-pt-tip'), false);
+  assert.equal(summarySpan.textContent, 'Run tests \u00b7 Exited with code 0');
+
+  // Hardening 1: title attribute mutations MUST NOT wake up scheduleSync() when betaActivityTranslate is OFF
+  assert.equal(moInstances.length, 1);
+  moInstances[0].trigger([{ type: 'attributes', attributeName: 'title', target: stepSpan }]);
+  assert.equal(timers.pendingCount(), 0);
+
+  // Also ignored when betaActivityTranslate is ON but trigger is manual
+  harness.setOptions({ betaActivityTranslate: true, betaThinkingTrigger: 'manual' });
+  controller.sync();
+  moInstances[0].trigger([{ type: 'attributes', attributeName: 'title', target: stepSpan }]);
+  assert.equal(timers.pendingCount(), 0);
+  assert.equal(requests.filter(r => r.method === 'beta.translateBatch').length, 0);
+
+  controller.dispose();
+});
+
+// ---------------------------------------------------------------------------
+// 19. Part 1B Inline Activity Translation: Full Flow, i18n Safety, Zero-Mutation Skips, pt-BR/tr Exit Codes, AI Concurrency & Cleanup
+// ---------------------------------------------------------------------------
+test('Inline activity translation translates steps/focus/loading/summaries, preserves native-i18n.js titles, avoids DOM mutation on skipped/extensionless files, formats pt-BR and tr exit codes, caps AI concurrency, and cleans up on dispose()', async () => {
+  const harness = createHarness({
+    enabled: true,
+    language: 'zh-CN',
+    betaThinkingTranslate: true,
+    betaActivityTranslate: true,
+    betaThinkingDisplay: 'replace',
+    betaThinkingTrigger: 'auto',
+    betaThinkingEngine: 'free'
+  }, { useFakeIO: true, useFakeTimers: true });
+  const { h, document, api, env, ioInstances, timers, requests, flushMicrotasks } = harness;
+
+  // Translatable items
+  const stepSpan = h('span', { title: 'Inspecting authentication middleware' }, 'Inspecting authentication middleware');
+  const focusSpan = h('span', { title: 'Updating configuration loader' }, 'Updating configuration loader');
+  const loadingShimmer = h('span', { className: 'shimmer-text-content' }, 'Analyzing workspace...');
+  const loadingEl = h('div', { 'data-testid': 'agent-loading' }, loadingShimmer);
+  const summarySpan = h('span', { className: 'truncate', title: 'Run unit tests \u00b7 Exited with code 0' }, 'Run unit tests \u00b7 Exited with code 0');
+
+  // native-i18n.js already-localized title (MUST preserve data-agy-original-title and localized title!)
+  const i18nSpan = h('span', {
+    title: '已本地化提示',
+    'data-agy-original-title': 'Inspecting database schema'
+  }, 'Inspecting database schema');
+
+  // External data-pt-tip owner (MUST NOT overwrite or delete external data-pt-tip!)
+  const externalTipSpan = h('span', {
+    className: 'truncate',
+    title: 'Checking telemetry hooks',
+    'data-pt-tip': 'Native Powertools Tip',
+    'data-pt-tip-place': 'left'
+  }, 'Checking telemetry hooks');
+
+  // Skipped items: extensionless files, dotfiles, bare paths, static labels, already-localized text (ZERO DOM mutation + ZERO IO!)
+  const dockerfileSpan = h('span', { title: 'Dockerfile' }, 'Dockerfile');
+  const makefileSpan = h('span', { title: 'Makefile' }, 'Makefile');
+  const gitignoreSpan = h('span', { title: '.gitignore' }, '.gitignore');
+  const winPathSpan = h('span', { title: 'C:\\Program Files\\My App\\run.exe' }, 'C:\\Program Files\\My App\\run.exe');
+  const posixPathSpan = h('span', { title: '/usr/local/bin/node' }, '/usr/local/bin/node');
+  const staticSkipSpan = h('span', { title: 'Running' }, 'Running');
+  const alreadyZhSpan = h('span', { title: '正在检查项目配置' }, '正在检查项目配置');
+
+  const convView = h('div', { 'data-testid': 'conversation-view' },
+    h('div', { 'data-testid': 'step-plan' },
+      h('div', { 'data-testid': 'step-plan-item' }, stepSpan),
+      h('div', { 'data-testid': 'step-plan-item' }, i18nSpan),
+      h('div', { 'data-testid': 'step-plan-item' }, dockerfileSpan),
+      h('div', { 'data-testid': 'step-plan-item' }, makefileSpan),
+      h('div', { 'data-testid': 'step-plan-item' }, gitignoreSpan),
+      h('div', { 'data-testid': 'step-plan-item' }, winPathSpan),
+      h('div', { 'data-testid': 'step-plan-item' }, posixPathSpan),
+      h('div', { 'data-testid': 'step-plan-item' }, staticSkipSpan),
+      h('div', { 'data-testid': 'step-plan-item' }, alreadyZhSpan)
+    ),
+    h('button', { 'data-testid': 'tool-group-collapsible' }, focusSpan),
+    loadingEl,
+    h('button', { 'aria-expanded': 'false' }, summarySpan),
+    h('button', { 'aria-expanded': 'false' }, externalTipSpan)
+  );
+  document.body.appendChild(convView);
+
+  const translations = {
+    'Inspecting authentication middleware': '正在检查认证中间件',
+    'Updating configuration loader': '正在更新配置加载器',
+    'Analyzing workspace...': '正在分析工作区...',
+    'Run unit tests': '运行单元测试',
+    'Inspecting database schema': '正在检查数据库结构',
+    'Checking telemetry hooks': '正在检查遥测钩子'
+  };
+  harness.setRequestHandler((method, params) => {
+    if (method === 'beta.translateBatch') {
+      return {
+        ok: true,
+        engineUsed: 'free',
+        results: (params.texts || []).map(t => ({
+          text: params.targetLang === 'zh-CN' ? (translations[t] || `[zh-CN] ${t}`) : `[${params.targetLang}] ${t}`,
+          cached: false,
+          skipped: false
+        }))
+      };
+    }
+    return { ok: true };
+  });
+
+  const controller = api.mountBetaAi(env);
+  await flushMicrotasks();
+
+  // Hardening 3: Before intersection and on skipped items -> ZERO DOM mutations and skipped items NOT observed!
+  assert.equal(ioInstances.length, 1);
+  const io = ioInstances[0];
+  for (const skippedEl of [dockerfileSpan, makefileSpan, gitignoreSpan, winPathSpan, posixPathSpan, staticSkipSpan, alreadyZhSpan]) {
+    assert.equal(io.observed.has(skippedEl), false, `Skipped element ${skippedEl.textContent} must not be observed`);
+    assert.equal(skippedEl.hasAttribute('title'), true, `Skipped element ${skippedEl.textContent} must keep native title`);
+    assert.equal(skippedEl.hasAttribute('data-pt-tip'), false);
+    assert.equal(skippedEl.hasAttribute('data-agy-inline-translate'), false);
+  }
+  // [data-testid="agent-loading"] MUST NOT have data-pt-tip before translation!
+  assert.equal(loadingEl.hasAttribute('data-pt-tip'), false);
+
+  // Trigger intersection for all translatable items
+  for (const el of [stepSpan, i18nSpan, focusSpan, loadingEl, summarySpan, externalTipSpan]) {
+    io.trigger(el, true);
+  }
+  timers.advance(60);
+  await flushMicrotasks();
+
+  const batchReqs = requests.filter(r => r.method === 'beta.translateBatch');
+  assert.equal(batchReqs.length, 1);
+  assert.equal(batchReqs[0].params.targetLang, 'zh-CN');
+  assert.equal(batchReqs[0].params.texts.includes('Dockerfile'), false);
+  assert.equal(batchReqs[0].params.texts.includes('Makefile'), false);
+  assert.equal(batchReqs[0].params.texts.includes('.gitignore'), false);
+
+  // Verify translated text & tooltips
+  assert.equal(stepSpan.textContent, '正在检查认证中间件');
+  assert.equal(stepSpan.hasAttribute('title'), false);
+  assert.equal(stepSpan.getAttribute('data-pt-tip'), '正在检查认证中间件');
+  assert.equal(focusSpan.textContent, '正在更新配置加载器');
+  assert.equal(loadingShimmer.textContent, '正在分析工作区...');
+  assert.equal(loadingEl.getAttribute('data-pt-tip'), 'Analyzing workspace...');
+
+  // Verify middle dot stripped and replaced with ' - ' + localized exit code (ZERO middle dots!)
+  assert.equal(summarySpan.textContent, '运行单元测试 - 退出码 0');
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(summarySpan.textContent), false);
+
+  // Hardening 2: native-i18n.js localized title & data-agy-original-title preserved untouched!
+  assert.equal(i18nSpan.textContent, '正在检查数据库结构');
+  assert.equal(i18nSpan.getAttribute('title'), '已本地化提示');
+  assert.equal(i18nSpan.getAttribute('data-agy-original-title'), 'Inspecting database schema');
+  assert.equal(i18nSpan.hasAttribute('data-pt-tip'), false);
+
+  // Hardening 2: external data-pt-tip preserved untouched!
+  assert.equal(externalTipSpan.textContent, '正在检查遥测钩子');
+  assert.equal(externalTipSpan.getAttribute('data-pt-tip'), 'Native Powertools Tip');
+  assert.equal(externalTipSpan.getAttribute('data-pt-tip-place'), 'left');
+
+  // Switch display mode to bilingual: tooltip shows translated + original without extra RPCs
+  harness.setOptions({ betaThinkingDisplay: 'bilingual' });
+  controller.sync();
+  assert.equal(requests.filter(r => r.method === 'beta.translateBatch').length, 1);
+  assert.equal(stepSpan.getAttribute('data-pt-tip'), '正在检查认证中间件\nInspecting authentication middleware');
+  assert.equal(loadingEl.getAttribute('data-pt-tip'), '正在分析工作区...\nAnalyzing workspace...');
+
+  // Verify pt-BR and tr exit-code formatting + non-English Latin skip logic
+  const exitOnlySpan = h('span', { className: 'truncate', title: 'Exited with code 1' }, 'Exited with code 1');
+  const trNativeSpan = h('span', { title: 'Yapılandırma kontrolü tamamlandı' }, 'Yapılandırma kontrolü tamamlandı');
+  const dePhraseSpan = h('span', { title: 'Überprüfung erfolgreich' }, 'Überprüfung erfolgreich');
+  convView.appendChild(h('button', { 'aria-expanded': 'false' }, exitOnlySpan));
+  convView.appendChild(h('div', { 'data-testid': 'step-plan' },
+    h('div', { 'data-testid': 'step-plan-item' }, trNativeSpan),
+    h('div', { 'data-testid': 'step-plan-item' }, dePhraseSpan)
+  ));
+
+  harness.setOptions({ language: 'pt-BR', betaThinkingDisplay: 'replace' });
+  controller.sync();
+  io.trigger(exitOnlySpan, true);
+  io.trigger(summarySpan, true);
+  timers.advance(60);
+  await flushMicrotasks();
+  assert.equal(exitOnlySpan.textContent, 'Saiu com código 1');
+  assert.equal(summarySpan.textContent, '[pt-BR] Run unit tests - Saiu com código 0');
+
+  // Switch to tr: Turkish native phrase skipped (0 DOM mutation), German phrase NOT falsely skipped, exit code uses 'Çıkış kodu: N'
+  harness.setOptions({ language: 'tr' });
+  controller.sync();
+  assert.equal(io.observed.has(trNativeSpan), false, 'Native Turkish phrase should be skipped in tr mode');
+  assert.equal(trNativeSpan.getAttribute('title'), 'Yapılandırma kontrolü tamamlandı');
+  assert.equal(io.observed.has(dePhraseSpan), true, 'German phrase must not be falsely skipped in tr mode');
+  io.trigger(dePhraseSpan, true);
+  io.trigger(summarySpan, true);
+  timers.advance(60);
+  await flushMicrotasks();
+  assert.equal(exitOnlySpan.textContent, 'Çıkış kodu: 1');
+  assert.equal(summarySpan.textContent, '[tr] Run unit tests - Çıkış kodu: 0');
+  assert.equal(dePhraseSpan.textContent, '[tr] Überprüfung erfolgreich');
+
+  // Verify [data-testid="agent-loading"] does NOT get data-pt-tip when backend marks it skipped
+  const skippedLoading = h('div', { 'data-testid': 'agent-loading' },
+    h('span', { className: 'shimmer-text-content' }, 'Loading custom state')
+  );
+  convView.appendChild(skippedLoading);
+  const prevHandler = harness.setRequestHandler((method, params) => {
+    if (method === 'beta.translateBatch') {
+      return {
+        ok: true,
+        engineUsed: 'free',
+        results: (params.texts || []).map(t => ({ text: t, cached: false, skipped: true }))
+      };
+    }
+    return { ok: true };
+  });
+  void prevHandler;
+  controller.sync();
+  io.trigger(skippedLoading, true);
+  timers.advance(60);
+  await flushMicrotasks();
+  assert.equal(skippedLoading.hasAttribute('data-pt-tip'), false);
+  assert.equal(skippedLoading.hasAttribute('data-agy-inline-translate'), false);
+
+  // Manual trigger mode tears down inline translations immediately and restores original DOM
+  harness.setOptions({ betaThinkingTrigger: 'manual' });
+  controller.sync();
+  assert.equal(stepSpan.textContent, 'Inspecting authentication middleware');
+  assert.equal(stepSpan.getAttribute('title'), 'Inspecting authentication middleware');
+  assert.equal(stepSpan.hasAttribute('data-pt-tip'), false);
+  assert.equal(loadingEl.hasAttribute('data-pt-tip'), false);
+  assert.equal(i18nSpan.getAttribute('title'), '已本地化提示');
+  assert.equal(i18nSpan.getAttribute('data-agy-original-title'), 'Inspecting database schema');
+  assert.equal(externalTipSpan.getAttribute('data-pt-tip'), 'Native Powertools Tip');
+
+  // Re-enable in AI mode with 18 items to verify Hardening 5 (batch concurrency === 1) + dispose() abort & full cleanup
+  const aiItems = [];
+  const aiPlan = h('div', { 'data-testid': 'step-plan' });
+  for (let i = 1; i <= 18; i++) {
+    const sp = h('span', { title: `Checking module number ${i} now` }, `Checking module number ${i} now`);
+    aiItems.push(sp);
+    aiPlan.appendChild(h('div', { 'data-testid': 'step-plan-item' }, sp));
+  }
+  convView.appendChild(aiPlan);
+
+  const pendingBatches = [];
+  harness.setRequestHandler((method, params) => {
+    if (method === 'beta.translateBatch') {
+      return new Promise(resolve => { pendingBatches.push({ resolve, params }); });
+    }
+    return { ok: true };
+  });
+
+  harness.setOptions({
+    language: 'zh-CN',
+    betaThinkingTrigger: 'auto',
+    betaThinkingEngine: 'ai',
+    betaAiTranslateModel: 'prov_1::gpt-4o-mini'
+  });
+  controller.sync();
+  for (const sp of aiItems) io.trigger(sp, true);
+  timers.advance(60);
+  await flushMicrotasks();
+
+  // Hardening 5: AI mode MUST fire at most 1 batch at a time (16 items in first batch, remaining queued!)
+  assert.equal(pendingBatches.length, 1);
+  assert.equal(pendingBatches[0].params.texts.length, 16);
+  const inFlightBatchReqId = pendingBatches[0].params.reqId;
+
+  // Complete first batch -> second batch now fires
+  pendingBatches[0].resolve({
+    ok: true,
+    engineUsed: 'ai',
+    results: pendingBatches[0].params.texts.map(t => ({ text: `[AI] ${t}`, cached: false, skipped: false }))
+  });
+  await flushMicrotasks();
+  assert.equal(pendingBatches.length, 2);
+  const secondBatchReqId = pendingBatches[1].params.reqId;
+  assert.equal(aiItems[0].textContent, '[AI] Checking module number 1 now');
+  assert.equal(aiItems[0].getAttribute('data-pt-tip'), '[AI] Checking module number 1 now');
+
+  // Dispose while second batch is in-flight -> aborts in-flight batch and restores 100% of DOM cleanly!
+  controller.dispose();
+  assert.ok(requests.some(r => r.method === 'beta.abortTranslate' && r.params.reqId === secondBatchReqId));
+  assert.equal(requests.some(r => r.method === 'beta.abortTranslate' && r.params.reqId === inFlightBatchReqId), false);
+  assert.equal(aiItems[0].textContent, 'Checking module number 1 now');
+  assert.equal(aiItems[0].getAttribute('title'), 'Checking module number 1 now');
+  assert.equal(aiItems[0].hasAttribute('data-pt-tip'), false);
+  assert.equal(aiItems[0].hasAttribute('data-pt-tip-place'), false);
+  assert.equal(aiItems[0].hasAttribute('data-agy-inline-translate'), false);
+  assert.equal(document.querySelector('[data-agy-inline-translate]'), null);
+  assert.equal(i18nSpan.getAttribute('title'), '已本地化提示');
+  assert.equal(i18nSpan.getAttribute('data-agy-original-title'), 'Inspecting database schema');
+  assert.equal(externalTipSpan.getAttribute('data-pt-tip'), 'Native Powertools Tip');
+  assert.equal(timers.pendingCount(), 0);
 });
