@@ -7,3 +7,6 @@ included here. The bundle uses Antigravity's React instance and native
 popover/menu controls. Rebuild with npm ci && npm run build:calendar.
 
 The rest of HextaUI and its theme are not bundled.
+
+Additional community localization attributions (MIT License):
+Brazilian Portuguese dictionary portions: Copyright (c) 2026 qqxpee.
