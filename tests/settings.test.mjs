@@ -586,6 +586,63 @@ test('native-host settings.export and settings.import RPCs strip proxy credentia
   }
 });
 
+test('multi-device sync settings validate, normalize SSH hosts, and keep local-only keys out of portable exports', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-sync-settings-'));
+  try {
+    const store = createSettingsStore(dir);
+    const initial = store.get();
+    assert.equal(initial.syncEnabled, false);
+    assert.equal(initial.syncDir, '');
+    assert.equal(initial.syncDeviceName, '');
+    assert.equal(initial.syncSshHosts, '');
+    assert.equal(initial.syncPrivacyMode, false);
+
+    const updated = store.set({
+      syncEnabled: true,
+      syncDir: '  C:\\Sync\\agy-powertools  ',
+      syncDeviceName: '  PC-Perso  ',
+      syncSshHosts: 'nas, user@100.64.0.2:2222 ; nas',
+      syncPrivacyMode: true
+    });
+    assert.equal(updated.syncEnabled, true);
+    assert.equal(updated.syncDir, 'C:\\Sync\\agy-powertools');
+    assert.equal(updated.syncDeviceName, 'PC-Perso');
+    assert.equal(updated.syncSshHosts, 'nas, user@100.64.0.2:2222');
+    assert.equal(updated.syncPrivacyMode, true);
+
+    assert.throws(() => store.set({ syncSshHosts: '-oProxyCommand=calc' }), /设置选项无效/);
+    assert.throws(() => store.set({ syncSshHosts: 'nas;rm -rf /' }), /设置选项无效/);
+    assert.throws(() => store.set({ syncDir: 'bad\npath' }), /设置选项无效/);
+
+    const exported = exportSettingsPayload(store.get());
+    for (const localKey of ['syncEnabled', 'syncDir', 'syncDeviceName', 'syncSshHosts']) {
+      assert.equal(NON_PORTABLE_SETTING_KEYS.has(localKey), true);
+      assert.equal(Object.hasOwn(exported.settings, localKey), false);
+    }
+    assert.equal(exported.settings.syncPrivacyMode, true);
+
+    const sanitized = sanitizeImportedSettings({
+      format: SETTINGS_EXPORT_FORMAT,
+      schemaVersion: 1,
+      settings: {
+        syncEnabled: false,
+        syncDir: 'D:\\Other',
+        syncDeviceName: 'Other',
+        syncSshHosts: 'other-nas',
+        syncPrivacyMode: false,
+        compact: true
+      }
+    });
+    assert.equal(sanitized.patch.syncPrivacyMode, false);
+    assert.equal(Object.hasOwn(sanitized.patch, 'syncEnabled'), false);
+    assert.equal(Object.hasOwn(sanitized.patch, 'syncDir'), false);
+    assert.equal(Object.hasOwn(sanitized.patch, 'syncDeviceName'), false);
+    assert.equal(Object.hasOwn(sanitized.patch, 'syncSshHosts'), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('Beta AI settings default off, validate provider::model refs, and keep outbound toggles and model refs non-portable', () => {
   assert.deepEqual([...THINKING_TRANSLATE_ENGINES], ['free', 'ai']);
   assert.deepEqual([...THINKING_DISPLAY_MODES], ['replace', 'bilingual']);
@@ -729,4 +786,177 @@ test('Beta AI settings default off, validate provider::model refs, and keep outb
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('Issue #135 pasteCollapse settings default safely, clamp finite thresholds to 200..100000, and remain portable', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-paste-collapse-'));
+  try {
+    const store = createSettingsStore(dir);
+    assert.equal(DEFAULT_SETTINGS.pasteCollapse, false);
+    assert.equal(DEFAULT_SETTINGS.pasteCollapseThreshold, 2000);
+    assert.equal(NON_PORTABLE_SETTING_KEYS.has('pasteCollapse'), false);
+    assert.equal(NON_PORTABLE_SETTING_KEYS.has('pasteCollapseThreshold'), false);
+
+    assert.equal(store.get().pasteCollapse, false);
+    assert.equal(store.get().pasteCollapseThreshold, 2000);
+
+    // Clamping & rounding for finite numeric thresholds
+    assert.equal(store.set({ pasteCollapse: true, pasteCollapseThreshold: 50 }).pasteCollapseThreshold, 200);
+    assert.equal(store.set({ pasteCollapseThreshold: 250000 }).pasteCollapseThreshold, 100000);
+    assert.equal(store.set({ pasteCollapseThreshold: 2499.6 }).pasteCollapseThreshold, 2500);
+    assert.equal(store.set({ pasteCollapseThreshold: 1999.4 }).pasteCollapseThreshold, 1999);
+    assert.equal(store.set({ pasteCollapseThreshold: 4000 }).pasteCollapseThreshold, 4000);
+    assert.equal(createSettingsStore(dir).get().pasteCollapse, true);
+    assert.equal(createSettingsStore(dir).get().pasteCollapseThreshold, 4000);
+
+    // Reject invalid types / non-finite numbers without corrupting settings.json
+    const before = readFileSync(join(dir, 'settings.json'), 'utf8');
+    for (const bad of [
+      { pasteCollapse: 'yes' },
+      { pasteCollapse: 1 },
+      { pasteCollapseThreshold: '2000' },
+      { pasteCollapseThreshold: NaN },
+      { pasteCollapseThreshold: Infinity },
+      { pasteCollapseThreshold: -Infinity },
+      { pasteCollapseThreshold: null },
+      { pasteCollapseThreshold: true }
+    ]) {
+      assert.throws(() => store.set(bad), /设置/, `expected throw for ${JSON.stringify(bad)}`);
+    }
+    assert.equal(readFileSync(join(dir, 'settings.json'), 'utf8'), before);
+
+    // Portable export & import round-trip with clamping on import
+    const exported = exportSettingsPayload(store.get(), { pluginVersion: '2.18.0' });
+    assert.equal(exported.settings.pasteCollapse, true);
+    assert.equal(exported.settings.pasteCollapseThreshold, 4000);
+
+    const imported = sanitizeImportedSettings({
+      format: SETTINGS_EXPORT_FORMAT,
+      schemaVersion: 1,
+      settings: {
+        pasteCollapse: true,
+        pasteCollapseThreshold: 999999
+      }
+    });
+    assert.deepEqual(imported.patch, {
+      pasteCollapse: true,
+      pasteCollapseThreshold: 100000
+    });
+
+    const importedLow = sanitizeImportedSettings({
+      format: SETTINGS_EXPORT_FORMAT,
+      schemaVersion: 1,
+      settings: {
+        pasteCollapse: false,
+        pasteCollapseThreshold: 42.4
+      }
+    });
+    assert.deepEqual(importedLow.patch, {
+      pasteCollapse: false,
+      pasteCollapseThreshold: 200
+    });
+
+    const importedBad = sanitizeImportedSettings({
+      format: SETTINGS_EXPORT_FORMAT,
+      schemaVersion: 1,
+      settings: {
+        pasteCollapse: 'nope',
+        pasteCollapseThreshold: 'fast',
+        compact: false
+      }
+    });
+    assert.deepEqual(importedBad.patch, { compact: false });
+    assert.deepEqual(importedBad.skippedKeys.sort(), ['pasteCollapse', 'pasteCollapseThreshold']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('PR #155 native-host proxy.detect RPC returns detected proxies locally and SSH_UNSUPPORTED on SSH remote windows', async () => {
+  const runRpcCase = async ({ sshHost = '' }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'agy-proxy-detect-rpc-'));
+    const portFile = join(dir, 'DevToolsActivePort');
+    writeFileSync(portFile, '9222\n/devtools/browser/test\n');
+    const origFetch = globalThis.fetch;
+    let detectCalls = 0;
+    const replies = new Map();
+    let emitEvent = null;
+    try {
+      globalThis.fetch = async url => {
+        if (String(url).includes('/json/list')) {
+          return {
+            ok: true,
+            json: async () => [{
+              id: 'hub-1',
+              type: 'page',
+              title: sshHost ? `Antigravity (SSH: ${sshHost})` : 'Antigravity',
+              url: 'https://127.0.0.1:44444/c/conv-1',
+              webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/page/hub-1'
+            }]
+          };
+        }
+        throw new Error(`unexpected fetch ${url}`);
+      };
+      const stop = startNativeIntegration({
+        parseSessionData: () => ({ conversationId: 'conv-1', requests: [], turns: [], contextWindow: {}, telemetry: {} }),
+        portFile,
+        dataDir: dir,
+        onStatus: () => {},
+        wsl: false,
+        discover: async () => [],
+        detectProxies: async () => {
+          detectCalls++;
+          return {
+            ok: true,
+            candidates: [{ url: 'http://127.0.0.1:7897', protocol: 'http', host: '127.0.0.1', port: 7897, source: 'system', verified: true, needsAuth: false, latencyMs: 42 }],
+            recommended: { url: 'http://127.0.0.1:7897', protocol: 'http', host: '127.0.0.1', port: 7897, source: 'system', verified: true, needsAuth: false, latencyMs: 42 }
+          };
+        },
+        connect: async () => ({
+          socket: { addEventListener() {}, close() {} },
+          onEvent(fn) { emitEvent = fn; },
+          async send(method, params = {}) {
+            if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame-1' } } };
+            if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script-1' };
+            if (method === 'Runtime.evaluate' && String(params.expression || '').includes('navigator.userAgent')) {
+              return { result: { value: { ua: 'Antigravity/2.33.0', isHub: true, sshKind: sshHost ? 'ssh' : '', sshHost, title: sshHost ? `Antigravity (SSH: ${sshHost})` : 'Antigravity' } } };
+            }
+            if (method === 'Runtime.evaluate' && String(params.expression || '').includes('__agyPowertoolsReceive')) {
+              const m = String(params.expression).match(/__agyPowertoolsReceive\?\.\((\d+),([\s\S]+)\)$/);
+              if (m) replies.set(Number(m[1]), JSON.parse(m[2]));
+            }
+            return { result: { value: true } };
+          }
+        })
+      });
+      try {
+        await stop.ready;
+        await emitEvent({
+          method: 'Runtime.executionContextCreated',
+          params: { context: { id: 10, origin: 'https://127.0.0.1:44444', auxData: { isDefault: true, frameId: 'frame-1' } } }
+        });
+        await emitEvent({
+          method: 'Runtime.bindingCalled',
+          params: { name: '__agyPowertoolsHost', executionContextId: 10, payload: JSON.stringify({ id: 1, method: 'proxy.detect' }) }
+        });
+      } finally {
+        await stop();
+      }
+      return { reply: replies.get(1), detectCalls };
+    } finally {
+      globalThis.fetch = origFetch;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  const localRes = await runRpcCase({ sshHost: '' });
+  assert.equal(localRes.detectCalls, 1);
+  assert.equal(localRes.reply.ok, true);
+  assert.equal(localRes.reply.recommended.url, 'http://127.0.0.1:7897');
+  assert.equal(localRes.reply.candidates.length, 1);
+
+  const sshRes = await runRpcCase({ sshHost: 'prod-box' });
+  assert.equal(sshRes.detectCalls, 0);
+  assert.deepEqual(sshRes.reply, { ok: false, code: 'SSH_UNSUPPORTED' });
+  assert.equal(/[\u4e00-\u9fff]/.test(JSON.stringify(sshRes.reply)), false);
 });

@@ -224,6 +224,11 @@ sh ./install.sh
 
 ## 更新日志
 
+### v2.17.3
+- **新增输入框粘贴长文本自动转为原生 `.txt` 附件（closes #135）**：在「统计与增强 -> 会话增强」新增默认关闭的「粘贴长文本自动转为附件」开关及可配触发阈值（`1,000` / `2,000` / `4,000` / `8,000` 字符）；开启后在主/子智能体输入框粘贴超长日志或代码自动转为 Antigravity 原生 `pasted-N.txt` 附件（仅存会话私有 `.user_uploaded/` 目录，不污染项目工作区与 Git），内置超 1MB / 满 5 个附件 / 含图片文件 / SSH 受限自动回退原生粘贴与异常全文恢复兜底。
+- **新增多设备用量同步与概览设备分布（吸收并加固 PR #140，感谢 `@oxibys`）**：在「系统与维护」新增默认关闭的「多设备用量同步」，支持通过共享目录或 SSH 汇总多台设备的请求与费用统计（不传聊天正文），同步新增概览页「设备分布」圆环与设备筛选、请求表设备标以及命令行 [scripts/sync.mjs](scripts/sync.mjs)；加固关闭态零 I/O 与零 SSH 扫描、`sync.status` 全异步非阻塞防 SMB/NAS 卡死、对端 JSON 白名单校验与路径防护、`retryErrors` 与 `CHECKPOINT` 压缩兼容、接入 [atomic-fs.mjs](lib/atomic-fs.mjs) 原子写入与全 12 语种对齐。
+- **新增免 TUN 代理「一键自动检测本机代理」（参考并精简重写 PR #155，感谢 `@x1han`）**：新增纯异步 [proxy-detect.mjs](lib/proxy-detect.mjs)，仅在点击「自动检测」时按需探测系统代理（Windows 完整路径 `reg.exe`、macOS `scutil`、Linux `gsettings` 手动模式、WSL2 宿主机）、环境变量与 6 个常见代理端口（避开 `8080`/`8888` 开发服），全部经真实 TLS+HTTPS 连通校验杜绝误判；切换至不同 `host:port` 候选时强制清空旧 `authDraft` 防止凭据跨代理泄露，并完整覆盖 12 种界面语言。
+
 ### v2.17.2
 - **修复意图预测未捕获异常导致伴生进程崩溃及推理模型兼容性（closes #152）**：修复 [intent-predictor.mjs](lib/intent-predictor.mjs) 取消或请求失败时 `.finally()` 派生拒绝引发的 Node 24 伴生进程崩溃；`maxTokens` 由 `70` 提升至 `256`、禁止缓存空结果并自动剥离 `<think>`/`<thought>` 块；[ai-provider.mjs](lib/ai-provider.mjs) 支持省略 `temperature` 并在接口因 `temperature` 返回 HTTP 400 时自动无参重试一次；思维翻译手动模式下按钮自动置顶显示，无需滚动长思考块。
 - **右侧「任务进度」重构并实时解析原生 `update_steps` 清单（closes #139）**：[progress.mjs](lib/progress.mjs) 解析 `PLANNER_RESPONSE` 中的 `update_steps`（兼容 JSON 字符串与数组、映射全部 5 种状态并与 `task.md` 按最新时间共存、未完成清单跨轮续接）；[native-panels.js](lib/native-panels.js) 保留无外环纯 3D 粒子球，新增 20 点微距点阵胶囊进度条、对齐 Antigravity 原生单色清单图标（非运行态暂停步骤自动切为双竖线 `pause` 替代静止缺口圆），有步骤清单时默认将工具轨迹收纳至底部 `工具调用 N >` 点击就地展开。

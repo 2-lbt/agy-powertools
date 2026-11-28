@@ -1040,3 +1040,62 @@ test('PR #161 compaction badges and dynamic speed tooltips localize cleanly acro
     }
   }
 });
+
+test('Wave 2 proxy auto-detect (PR #155) and long paste auto-attach (Issue #135) strings localize cleanly across all 12 languages without forbidden dots', () => {
+  const forbiddenDot = /[\u00b7\u2022\u2027\u30fb]/u;
+  const source = readFileSync('lib/native-i18n.js', 'utf8');
+  const doc = { nodeType: 9, createTreeWalker: () => ({ nextNode: () => null }), querySelectorAll: () => [] };
+  const ctx = vm.createContext({
+    document: doc,
+    NodeFilter: { SHOW_TEXT: 4 },
+    MutationObserver: class { observe() {} disconnect() {} },
+    __agyToZhTw: toZhTw
+  });
+  vm.runInContext(source, ctx);
+  const uiText = ctx.__agyI18n.uiText;
+
+  const pairs = [
+    ['自动检测', '自動檢測', 'Auto-detect'],
+    ['检测中…', '檢測中…', 'Detecting…'],
+    ['SSH 远端窗口不支持检测本机代理', 'SSH 遠端視窗不支援檢測本機代理', 'Local proxy detection is unavailable in SSH remote windows'],
+    ['已填入已验证代理，请点击保存或重启生效', '已填入已驗證代理，請點擊儲存或重啟生效', 'Filled verified proxy. Click Save or Relaunch to apply.'],
+    ['检测到代理需要鉴权，请补充凭据（如 user:pass@主机）后测试并保存', '檢測到代理需要鑑權，請補充憑證（如 user:pass@主機）後測試並儲存', 'Proxy requires authentication. Add credentials (e.g. user:pass@host) before testing and saving.'],
+    ['检测到需要鉴权的本地代理，点击下方候选项填入并补充凭据', '檢測到需要鑑權的本機代理，點擊下方候選項填入並補充憑證', 'Detected local proxy requiring authentication. Click a candidate below to fill and add credentials.'],
+    ['未检测到可用本地代理', '未檢測到可用本機代理', 'No working local proxy detected'],
+    ['自动检测失败', '自動檢測失敗', 'Auto-detect failed'],
+    ['检测到的本地代理', '檢測到的本機代理', 'Detected local proxies'],
+    ['系统代理', '系統代理', 'System proxy'],
+    ['环境变量', '環境變數', 'Env var'],
+    ['本地端口', '本機端口', 'Local port'],
+    ['需鉴权', '需鑑權', 'Auth required'],
+    ['粘贴长文本自动转为附件', '貼上長文本自動轉為附件', 'Auto-attach long pasted text'],
+    ['默认关闭。在输入框粘贴超长纯文本时自动转为 .txt 附件（仅存会话私有目录，不写入工作区）。', '預設關閉。在輸入框貼上超長純文本時自動轉為 .txt 附件（僅存會話私有目錄，不寫入工作區）。', 'Disabled by default. Converts long pasted plain text in the composer into a .txt attachment stored in the private conversation directory without touching your workspace.'],
+    ['触发阈值', '觸發閾值', 'Threshold'],
+    ['粘贴纯文本达到该字符数时自动转为 .txt 附件。', '貼上純文本達到該字符數時自動轉為 .txt 附件。', 'Convert pasted plain text to a .txt attachment at or above this character count.'],
+    ['1000 字符', '1000 字符', '1,000 chars'],
+    ['2000 字符', '2000 字符', '2,000 chars'],
+    ['4000 字符', '4000 字符', '4,000 chars'],
+    ['8000 字符', '8000 字符', '8,000 chars']
+  ];
+
+  for (const [zh, tw, en] of pairs) {
+    assert.equal(uiText(zh, en, 'zh-CN'), zh);
+    assert.equal(uiText(zh, en, 'zh-TW'), tw);
+    assert.equal(uiText(zh, en, 'en'), en);
+    assert.doesNotMatch(zh, forbiddenDot);
+    assert.doesNotMatch(tw, forbiddenDot);
+    assert.doesNotMatch(en, forbiddenDot);
+  }
+
+  for (const lang of packLanguages) {
+    const pack = getLocalePack(lang);
+    ctx.__agyLocalePack = pack;
+    for (const [zh, , en] of pairs) {
+      assert.ok(Object.hasOwn(pack.uiEntries, en) && pack.uiEntries[en]?.trim(), `${lang}: missing uiEntries[${en}]`);
+      const rendered = uiText(zh, en, lang);
+      assert.equal(rendered, pack.uiEntries[en], `${lang}: uiText mismatch for ${en}`);
+      assert.notEqual(rendered, en, `${lang}: untranslated ${en}`);
+      assert.doesNotMatch(rendered, forbiddenDot, `${lang}: forbidden dot in ${en}`);
+    }
+  }
+});

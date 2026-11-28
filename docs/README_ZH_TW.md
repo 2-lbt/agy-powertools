@@ -224,6 +224,11 @@ sh ./install.sh
 
 ## 更新日誌
 
+### v2.17.3
+- **新增輸入框貼上長文本自動轉為原生 `.txt` 附件（closes #135）**：在「統計與增強 -> 會話增強」新增預設關閉的「貼上長文本自動轉為附件」開關及可設定觸發閾值（`1,000` / `2,000` / `4,000` / `8,000` 字元）；開啟後於主/子智能體輸入框貼上超長日誌或程式碼自動轉為 Antigravity 原生 `pasted-N.txt` 附件（僅存於會話私有 `.user_uploaded/` 目錄，不污染專案工作區與 Git），內建超過 1MB / 已滿 5 個附件 / 含圖片檔案 / SSH 受限時自動回退原生貼上，以及異常全文恢復保底機制。
+- **新增多裝置用量同步與概覽裝置分布（整合並加固 PR #140，感謝 `@oxibys`）**：在「系統與維護」新增預設關閉的「多裝置用量同步」，支援透過共享目錄或 SSH 彙總多台裝置的請求與費用統計（不傳輸聊天正文），同步新增概覽頁「裝置分布」圓環與裝置篩選、請求表裝置標記以及命令列 [scripts/sync.mjs](../scripts/sync.mjs)；加固關閉狀態零 I/O 與零 SSH 掃描、`sync.status` 全非同步非阻塞防 SMB/NAS 卡頓、對端 JSON 白名單校驗與路徑防護、`retryErrors` 與 `CHECKPOINT` 壓縮相容、接入 [atomic-fs.mjs](../lib/atomic-fs.mjs) 原子寫入與全 12 語種對齊。
+- **新增免 TUN 代理「一鍵自動檢測本機代理」（參考並精簡重寫 PR #155，感謝 `@x1han`）**：新增純非同步 [proxy-detect.mjs](../lib/proxy-detect.mjs)，僅在點擊「帳號與代理 -> 網路代理」中的「自動檢測」時按需探測系統代理（Windows 完整路徑 `reg.exe`、macOS `scutil`、Linux `gsettings` 手動模式、WSL2 宿主機）、環境變數與 6 個常見代理埠（避開 `8080`/`8888` 開發伺服器），全部經真實 TLS+HTTPS 連通校驗杜絕誤判；切換至不同 `host:port` 候選項時強制清空舊 `authDraft` 防止憑證跨代理外洩，並完整覆蓋 12 種介面語言。
+
 ### v2.17.2
 - **修正意圖預測未捕獲異常導致伴生程序崩潰及推理模型相容性（closes #152）**：修正 [intent-predictor.mjs](../lib/intent-predictor.mjs) 取消或請求失敗時 `.finally()` 衍生拒絕引發的 Node 24 伴生程序崩潰；`maxTokens` 由 `70` 提升至 `256`、禁止快取空結果並自動剝離 `<think>`/`<thought>` 區塊；[ai-provider.mjs](../lib/ai-provider.mjs) 支援省略 `temperature` 並在介面因 `temperature` 回傳 HTTP 400 時自動無參數重試一次；思維翻譯手動模式下按鈕自動置頂顯示，無需捲動長思考區塊。
 - **右側「任務進度」重構並即時解析原生 `update_steps` 清單（closes #139）**：[progress.mjs](../lib/progress.mjs) 解析 `PLANNER_RESPONSE` 中的 `update_steps`（相容 JSON 字串與陣列、對應全部 5 種狀態並與 `task.md` 依最新時間共存、未完成清單跨輪續接）；[native-panels.js](../lib/native-panels.js) 保留無外環純 3D 粒子球，新增 20 點微距點陣膠囊進度條、對齊 Antigravity 原生單色清單圖示（非執行態暫停步驟自動切為雙豎線 `pause` 替代靜止缺口圓），有步驟清單時預設將工具軌跡收納至底部 `工具呼叫 N >` 點擊就地展開。

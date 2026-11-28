@@ -325,6 +325,9 @@ function createPanelHarness(accountsData, opts = {}, hooks = {}) {
     loadDashboard: force => { hooks.onLoadDashboard?.(force); return Promise.resolve(typeof hooks.dashboard === 'function' ? hooks.dashboard() : hooks.dashboard); },
     loadAccounts: () => { hooks.onLoadAccounts?.(); return Promise.resolve(accountsData); },
     loadProxyStatus: () => { hooks.onLoadProxyStatus?.(); return Promise.resolve(typeof hooks.proxyStatus === 'function' ? hooks.proxyStatus() : hooks.proxyStatus); },
+    testProxy: url => (hooks.testProxy ? hooks.testProxy(url) : Promise.resolve({ ok: true, latencyMs: 35 })),
+    detectProxies: () => (hooks.detectProxies ? hooks.detectProxies() : Promise.resolve({ ok: true, candidates: [], recommended: null })),
+    isRemoteSsh: () => Boolean(typeof hooks.isRemoteSsh === 'function' ? hooks.isRemoteSsh() : hooks.isRemoteSsh),
     beamPreview: () => typeof hooks.beamPreview === 'function' ? hooks.beamPreview() : Boolean(hooks.beamPreview),
     setBeamPreview: v => hooks.onSetBeamPreview?.(v),
     openManagementTab: tab => hooks.onOpenManagementTab?.(tab),
@@ -3216,4 +3219,235 @@ test('Issues #151/#153 & #161: About localizes RATE_LIMITED errors for non-ZH UI
   assert.ok(filteredBody);
   assert.ok(enUi.find(filteredBody, 'agy-request-compaction-badge'));
   assert.equal(enUi.collectText(filteredBody).includes('Gemini 3.1 Pro'), false);
+});
+
+test('PR #155 NetworkProxySection auto-detect fills verified candidates, clears authDraft on host:port change, preserves auth on same host:port, warns on needsAuth, and guards SSH windows', async () => {
+  // 1. Verified candidate on DIFFERENT host:port MUST clear saved authDraft (security!) and stay draft-only (no auto-save)
+  const changes = [];
+  let resolveDetect;
+  const detectUi = createPanelHarness(
+    null,
+    {
+      enabled: true,
+      language: 'zh-CN',
+      proxyEnabled: true,
+      proxyUrl: 'http://alice:supersecret@127.0.0.1:7897',
+      proxyBypass: 'localhost,127.0.0.1,::1'
+    },
+    {
+      onChange: patch => changes.push({ ...patch }),
+      proxyStatus: { configured: true, mismatch: false, reason: 'active', activeDisplayUrl: 'http://***@127.0.0.1:7897', canRelaunch: true },
+      detectProxies: () => new Promise(resolve => { resolveDetect = resolve; })
+    }
+  );
+  let tree = detectUi.renderSettings();
+  detectUi.find(tree, 'agy-settings-cat-accounts').props.onClick();
+  tree = detectUi.renderSettings();
+
+  const detectBtn = detectUi.find(tree, 'agy-proxy-detect');
+  assert.ok(detectBtn, 'Expected agy-proxy-detect button');
+  assert.equal(detectBtn.props.disabled, false);
+  assert.ok(detectUi.collectText(detectBtn).includes('自动检测'));
+
+  // Clicking starts detection: button becomes disabled with spinning progress icon
+  detectBtn.props.onClick();
+  tree = detectUi.renderSettings();
+  const busyBtn = detectUi.find(tree, 'agy-proxy-detect');
+  assert.equal(busyBtn.props.disabled, true);
+  assert.ok(detectUi.collectText(busyBtn).includes('检测中…'));
+  const spinIcon = detectUi.findAll(busyBtn, n => n.type === 'icon')[0];
+  assert.equal(spinIcon?.props?.className, 'animate-spin');
+
+  // Resolve with 2 verified candidates (recommended on different port 10808, second on same saved 127.0.0.1:7897) + 1 needsAuth candidate
+  resolveDetect({
+    ok: true,
+    recommended: { url: 'http://127.0.0.1:10808', protocol: 'http', host: '127.0.0.1', port: 10808, source: 'system', verified: true, needsAuth: false, latencyMs: 38 },
+    candidates: [
+      { url: 'http://127.0.0.1:10808', protocol: 'http', host: '127.0.0.1', port: 10808, source: 'system', verified: true, needsAuth: false, latencyMs: 38 },
+      { url: 'socks5://127.0.0.1:7897', protocol: 'socks5', host: '127.0.0.1', port: 7897, source: 'env', verified: true, needsAuth: false, latencyMs: 55 },
+      { url: 'http://127.0.0.1:7890', protocol: 'http', host: '127.0.0.1', port: 7890, source: 'port', verified: false, needsAuth: true, latencyMs: 21 }
+    ]
+  });
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  tree = detectUi.renderSettings();
+
+  // Draft-only: no auto-save happened
+  assert.equal(changes.length, 0);
+  assert.equal(detectUi.find(tree, 'agy-proxy-host-input').props.value, '127.0.0.1');
+  assert.equal(detectUi.find(tree, 'agy-proxy-port-input').props.value, '10808');
+  const fbVerified = detectUi.find(tree, 'agy-proxy-feedback');
+  assert.equal(fbVerified.props['data-tone'], 'ok');
+  assert.ok(detectUi.collectText(fbVerified).includes('已填入已验证代理'));
+
+  // Candidate pills render all 3 with source labels & latency/auth tags, zero middle dots
+  const candPills = detectUi.findAll(tree, n => n.props?.['data-testid'] === 'agy-proxy-detect-candidate');
+  assert.equal(candPills.length, 3);
+  assert.ok(detectUi.collectText(candPills[0]).includes('系统代理'));
+  assert.ok(detectUi.collectText(candPills[0]).includes('38ms'));
+  assert.ok(detectUi.collectText(candPills[1]).includes('环境变量'));
+  assert.ok(detectUi.collectText(candPills[1]).includes('55ms'));
+  assert.ok(detectUi.collectText(candPills[2]).includes('本地端口'));
+  assert.ok(detectUi.collectText(candPills[2]).includes('需鉴权'));
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(detectUi.collectText(tree)), false);
+
+  // Saving the different host:port candidate MUST NOT carry over alice:supersecret@!
+  detectUi.find(tree, 'agy-proxy-save-btn').props.onClick();
+  await new Promise(r => setImmediate(r));
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].proxyUrl, 'http://127.0.0.1:10808');
+  assert.equal(changes[0].proxyUrl.includes('supersecret'), false);
+
+  // 2. Clicking a candidate with the SAME host:port as saved proxy preserves saved authDraft
+  const samePortChanges = [];
+  const samePortUi = createPanelHarness(
+    null,
+    {
+      enabled: true,
+      language: 'zh-CN',
+      proxyEnabled: true,
+      proxyUrl: 'http://alice:supersecret@127.0.0.1:7897',
+      proxyBypass: 'localhost,127.0.0.1,::1'
+    },
+    {
+      onChange: patch => samePortChanges.push({ ...patch }),
+      detectProxies: async () => ({
+        ok: true,
+        recommended: { url: 'socks5://127.0.0.1:7897', protocol: 'socks5', host: '127.0.0.1', port: 7897, source: 'env', verified: true, needsAuth: false, latencyMs: 44 },
+        candidates: [
+          { url: 'socks5://127.0.0.1:7897', protocol: 'socks5', host: '127.0.0.1', port: 7897, source: 'env', verified: true, needsAuth: false, latencyMs: 44 },
+          { url: 'http://127.0.0.1:7890', protocol: 'http', host: '127.0.0.1', port: 7890, source: 'port', verified: false, needsAuth: true, latencyMs: 18 }
+        ]
+      })
+    }
+  );
+  let spTree = samePortUi.renderSettings();
+  samePortUi.find(spTree, 'agy-settings-cat-accounts').props.onClick();
+  spTree = samePortUi.renderSettings();
+  samePortUi.find(spTree, 'agy-proxy-detect').props.onClick();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  spTree = samePortUi.renderSettings();
+  assert.equal(samePortUi.collectText(spTree).includes('socks5://***@127.0.0.1:7897'), true);
+  samePortUi.find(spTree, 'agy-proxy-save-btn').props.onClick();
+  await new Promise(r => setImmediate(r));
+  assert.equal(samePortChanges.at(-1).proxyUrl, 'socks5://alice:supersecret@127.0.0.1:7897');
+
+  // Clicking needsAuth candidate sets warning tone (NEVER ok!) and clears authDraft since host:port differs
+  spTree = samePortUi.renderSettings();
+  const spPills = samePortUi.findAll(spTree, n => n.props?.['data-testid'] === 'agy-proxy-detect-candidate');
+  spPills[1].props.onClick();
+  spTree = samePortUi.renderSettings();
+  const authFb = samePortUi.find(spTree, 'agy-proxy-feedback');
+  assert.equal(authFb.props['data-tone'], 'warning');
+  assert.notEqual(authFb.props['data-tone'], 'ok');
+  assert.ok(samePortUi.collectText(authFb).includes('鉴权'));
+  samePortUi.find(spTree, 'agy-proxy-save-btn').props.onClick();
+  await new Promise(r => setImmediate(r));
+  assert.equal(samePortChanges.at(-1).proxyUrl, 'http://127.0.0.1:7890');
+
+  // 3. SSH_UNSUPPORTED response displays localized info message (zero Chinese in English UI)
+  const sshRespUi = createPanelHarness(
+    null,
+    { enabled: true, language: 'en', proxyEnabled: true, proxyUrl: '' },
+    { detectProxies: async () => ({ ok: false, code: 'SSH_UNSUPPORTED' }) }
+  );
+  let sshRespTree = sshRespUi.renderSettings();
+  sshRespUi.find(sshRespTree, 'agy-settings-cat-accounts').props.onClick();
+  sshRespTree = sshRespUi.renderSettings();
+  sshRespUi.find(sshRespTree, 'agy-proxy-detect').props.onClick();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  sshRespTree = sshRespUi.renderSettings();
+  const sshFbText = sshRespUi.collectText(sshRespUi.find(sshRespTree, 'agy-proxy-feedback'));
+  assert.ok(sshFbText.includes('Local proxy detection is unavailable in SSH remote windows'));
+  assert.equal(/[\u4e00-\u9fff]/.test(sshFbText), false);
+
+  // 4. Known SSH remote window disables agy-proxy-detect upfront
+  const sshDisabledUi = createPanelHarness(
+    null,
+    { enabled: true, language: 'zh-CN', proxyEnabled: true, proxyUrl: '' },
+    { isRemoteSsh: true }
+  );
+  let sshDisTree = sshDisabledUi.renderSettings();
+  sshDisabledUi.find(sshDisTree, 'agy-settings-cat-accounts').props.onClick();
+  sshDisTree = sshDisabledUi.renderSettings();
+  assert.equal(sshDisabledUi.find(sshDisTree, 'agy-proxy-detect').props.disabled, true);
+
+  // 5. Empty candidates displays clean localized no-proxy message
+  const emptyUi = createPanelHarness(
+    null,
+    { enabled: true, language: 'zh-CN', proxyEnabled: true, proxyUrl: '' },
+    { detectProxies: async () => ({ ok: true, candidates: [], recommended: null }) }
+  );
+  let emptyTree = emptyUi.renderSettings();
+  emptyUi.find(emptyTree, 'agy-settings-cat-accounts').props.onClick();
+  emptyTree = emptyUi.renderSettings();
+  emptyUi.find(emptyTree, 'agy-proxy-detect').props.onClick();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  emptyTree = emptyUi.renderSettings();
+  assert.ok(emptyUi.collectText(emptyUi.find(emptyTree, 'agy-proxy-feedback')).includes('未检测到可用本地代理'));
+  assert.equal(emptyUi.find(emptyTree, 'agy-proxy-detect-candidates'), null);
+});
+
+test('Issue #135 Settings renders pasteCollapse toggle and subordinate threshold Select drawer with search coverage', () => {
+  const changes = [];
+  const ui = createPanelHarness(
+    null,
+    { enabled: true, language: 'zh-CN', pasteCollapse: false, pasteCollapseThreshold: 2000 },
+    { onChange: patch => changes.push({ ...patch }) }
+  );
+  let tree = ui.renderSettings();
+  ui.find(tree, 'agy-settings-cat-features').props.onClick();
+  tree = ui.renderSettings();
+
+  const row = ui.find(tree, 'agy-setting-row-pasteCollapse');
+  const toggleSwitch = ui.find(tree, 'agy-setting-pasteCollapse');
+  assert.ok(row && toggleSwitch, 'Expected agy-setting-row-pasteCollapse in features tab');
+  assert.equal(toggleSwitch.props.checked, false);
+  const rowText = `${ui.collectText(row)} ${row.props.description || ''}`;
+  assert.ok(rowText.includes('粘贴长文本自动转为附件'));
+  assert.ok(rowText.includes('.txt'));
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(rowText), false);
+  // Threshold drawer is hidden while OFF
+  assert.equal(ui.find(tree, 'agy-setting-pasteCollapseThreshold'), null);
+
+  // Enable pasteCollapse -> opens subordinate pt-bubble-panel drawer with 1000/2000/4000/8000 Select
+  toggleSwitch.props.onCheckedChange(true);
+  assert.deepEqual(changes.at(-1), { pasteCollapse: true });
+  tree = ui.renderSettings();
+  const drawer = ui.find(tree, 'agy-setting-row-pasteCollapseThreshold');
+  const selectBtn = ui.find(tree, 'agy-setting-pasteCollapseThreshold');
+  assert.ok(drawer && selectBtn);
+  assert.equal(drawer.props.className, 'pt-bubble-panel');
+  assert.ok(ui.find(tree, 'agy-setting-pasteCollapseThreshold-1000'));
+  assert.ok(ui.find(tree, 'agy-setting-pasteCollapseThreshold-2000'));
+  assert.ok(ui.find(tree, 'agy-setting-pasteCollapseThreshold-4000'));
+  assert.ok(ui.find(tree, 'agy-setting-pasteCollapseThreshold-8000'));
+  ui.find(tree, 'agy-setting-pasteCollapseThreshold-4000').props.onClick();
+  assert.deepEqual(changes.at(-1), { pasteCollapseThreshold: 4000 });
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(ui.collectText(drawer)), false);
+
+  // English UI renders clean labels with zero Chinese leaks
+  const enUi = createPanelHarness(null, { enabled: true, language: 'en', pasteCollapse: true, pasteCollapseThreshold: 2000 });
+  let enTree = enUi.renderSettings();
+  enUi.find(enTree, 'agy-settings-cat-features').props.onClick();
+  enTree = enUi.renderSettings();
+  const enRow = enUi.find(enTree, 'agy-setting-row-pasteCollapse');
+  const enRowText = `${enUi.collectText(enRow)} ${enRow.props.description || ''}`;
+  const enDrawerText = enUi.collectText(enUi.find(enTree, 'agy-setting-row-pasteCollapseThreshold'));
+  assert.ok(enRowText.includes('Auto-attach long pasted text'));
+  assert.ok(enRowText.includes('private conversation directory'));
+  assert.ok(enDrawerText.includes('Threshold'));
+  assert.ok(enDrawerText.includes('2,000 chars'));
+  assert.equal(/[\u4e00-\u9fff]/.test(enRowText + enDrawerText), false);
+
+  // Cross-category Settings search discovers pasteCollapse from General tab
+  enUi.find(enTree, 'agy-settings-cat-general').props.onClick();
+  enTree = enUi.renderSettings();
+  enUi.find(enTree, 'agy-settings-search').props.onChange({ target: { value: 'paste' } });
+  enTree = enUi.renderSettings();
+  assert.ok(enUi.find(enTree, 'agy-setting-row-pasteCollapse'));
+  assert.ok(enUi.find(enTree, 'agy-setting-pasteCollapseThreshold'));
 });

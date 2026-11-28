@@ -7014,6 +7014,334 @@ test('Settings Advanced 6th category tab renders inline Beta tags, dropdowns, cu
   panels.dispose();
 });
 
+test('MultiDeviceSyncSection skips loadSyncStatus while disabled, loads on demand when enabled, runs sync, and Overview/EventTable filter by device', async () => {
+  const i18nSrc = readFileSync('lib/native-i18n.js', 'utf8');
+  const dashboardSrc = readFileSync('lib/dashboard.mjs', 'utf8').replaceAll('export function', 'function');
+  const panelsSrc = readFileSync('lib/native-panels.js', 'utf8');
+
+  const findByTestId = (node, tid) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) { for (const c of node) { const hit = findByTestId(c, tid); if (hit) return hit; } return null; }
+    if (node.props?.['data-testid'] === tid) return node;
+    return findByTestId(node.children, tid);
+  };
+  const collectAllByTestId = (node, tid, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { for (const c of node) collectAllByTestId(c, tid, out); return out; }
+    if (node.props?.['data-testid'] === tid) out.push(node);
+    collectAllByTestId(node.children, tid, out);
+    return out;
+  };
+  const collectText = node => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (!node || typeof node !== 'object') return '';
+    if (Array.isArray(node)) return node.map(collectText).join(' ');
+    return collectText(node.children);
+  };
+
+  const states = new Map();
+  const effects = new Map();
+  let currentComp = null;
+  let slotIdx = 0;
+  let effIdx = 0;
+  let opts = {
+    enabled: true,
+    language: 'fr',
+    syncEnabled: false,
+    syncDeviceName: '',
+    syncDir: '',
+    syncSshHosts: '',
+    syncPrivacyMode: false,
+    overviewRange: 'all',
+    pricingMode: 'standard',
+    tokenUnit: 'compact',
+    currency: 'USD'
+  };
+  const changeCalls = [];
+  let loadSyncStatusCalls = 0;
+  let runSyncCalls = 0;
+  let syncStatus = {
+    enabled: true,
+    deviceId: 'dev-1',
+    deviceName: 'PC-Perso',
+    defaultDeviceName: 'PC-Perso',
+    syncDir: '',
+    resolvedSyncDir: '',
+    sshHosts: [],
+    discoveredSshHosts: ['nas', 'vps'],
+    privacyMode: false,
+    peers: [],
+    lastError: ''
+  };
+  const copiedTexts = [];
+  const now = Date.now();
+  const dashboardData = {
+    activeAccountEmail: 'user@example.com',
+    accountEmails: ['user@example.com'],
+    devices: [
+      { deviceId: 'dev-1', deviceName: 'PC-Perso', kind: 'local', isLocal: true, requestCount: 1, updatedAtMs: now },
+      { deviceId: 'dev-2', deviceName: 'PC-Boulot', kind: 'device', isLocal: false, requestCount: 1, updatedAtMs: now - 5000 }
+    ],
+    syncStatus: null,
+    requests: [
+      {
+        id: 'req-1',
+        conversationId: 'conv-1',
+        deviceId: 'dev-1',
+        deviceName: 'PC-Perso',
+        isRemotePeer: false,
+        accountEmail: 'user@example.com',
+        model: 'Gemini 4 Carbon (High)',
+        timestampMs: now - 1000,
+        inputTokens: 100,
+        cacheReadTokens: 200,
+        outputTokens: 50,
+        cacheHitPercent: 66.7,
+        status: 'success',
+        tps: 80,
+        ttftMs: 500,
+        costUsd: 0.01
+      },
+      {
+        id: 'req-2',
+        conversationId: 'conv-2',
+        deviceId: 'dev-2',
+        deviceName: 'PC-Boulot',
+        isRemotePeer: true,
+        accountEmail: 'user@example.com',
+        model: 'Gemini 4 Neon (High)',
+        timestampMs: now - 2000,
+        inputTokens: 300,
+        cacheReadTokens: 100,
+        outputTokens: 80,
+        cacheHitPercent: 25,
+        status: 'success',
+        tps: 90,
+        ttftMs: 400,
+        costUsd: 0.02
+      }
+    ],
+    errors: []
+  };
+
+  const ctx = vm.createContext({
+    document: {
+      head: { append() {} },
+      createElement: () => ({ dataset: {}, textContent: '', remove() {} }),
+      createTreeWalker: () => ({ nextNode: () => null }),
+      querySelectorAll: () => []
+    },
+    NodeFilter: { SHOW_TEXT: 4 },
+    MutationObserver: class { observe() {} disconnect() {} },
+    URL,
+    window: { addEventListener() {}, removeEventListener() {} },
+    navigator: {
+      platform: 'Win32',
+      userAgent: '',
+      clipboard: { writeText: async txt => { copiedTexts.push(txt); } }
+    },
+    location: { pathname: '/powertools' },
+    setTimeout: () => 1,
+    clearTimeout() {},
+    __agyToZhTw: toZhTw,
+    React: {
+      Fragment: Symbol('Fragment'),
+      createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+      useId: () => 'id-sync',
+      useState: init => {
+        const key = `${currentComp}:${slotIdx++}`;
+        if (!states.has(key)) states.set(key, typeof init === 'function' ? init() : init);
+        return [states.get(key), next => { states.set(key, typeof next === 'function' ? next(states.get(key)) : next); }];
+      },
+      useEffect: (fn, deps) => {
+        const key = `${currentComp}:eff:${effIdx++}`;
+        const prev = effects.get(key);
+        const changed = !prev || !Array.isArray(deps) || deps.length !== prev.length || deps.some((d, i) => !Object.is(d, prev[i]));
+        if (changed) {
+          effects.set(key, Array.isArray(deps) ? [...deps] : null);
+          fn();
+        }
+      },
+      useRef: v => ({ current: v }),
+      useMemo: fn => fn(),
+      useCallback: fn => fn,
+      useSyncExternalStore: (_, g) => g()
+    },
+    HC: ({ children }) => children,
+    IC: ({ children }) => children,
+    JC: ({ children }) => children,
+    KC: ({ children }) => children,
+    GC: ({ children }) => children,
+    kT: ({ children }) => children,
+    lT: ({ children }) => children,
+    mT: ({ children }) => children,
+    nT: props => ({ type: 'menu-item', props, children: props.children || [] }),
+    Uy: props => ({ type: 'button', props, children: props.children || [] }),
+    XP: props => ({ type: 'switch', props, children: [] }),
+    UP: props => ({ type: 'row', props, children: [props.label, props.description, props.rightElement, props.extraContent] }),
+    TP: ({ children }) => ({ type: 'card', props: {}, children }),
+    VP: ({ children }) => ({ type: 'section', props: {}, children }),
+    dq: props => ({ type: 'icon', props, children: [] }),
+    Sy: ({ children }) => children,
+    Wz: ({ children }) => children
+  });
+  vm.runInContext(`(() => { ${dashboardSrc}; globalThis.__agyDashboard = { modelIdentity, timestampToMs, resolveWeeklyQuotaWindow, dateRange, summarizeRequests, subscriptionIdentity, distributionModels, summarizeDevices, distributionDevices, annotateCacheAnomalies, isBufferedTailFlush, resolveRequestSpeed, robustPeakTps }; })();`, ctx);
+  vm.runInContext(i18nSrc, ctx);
+  vm.runInContext(panelsSrc, ctx);
+
+  const expandStateful = node => {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(expandStateful);
+    if (typeof node.type === 'function') {
+      const prevComp = currentComp, prevSlot = slotIdx, prevEff = effIdx;
+      currentComp = node.type.name || 'anon';
+      slotIdx = 0;
+      effIdx = 0;
+      const out = node.type({ ...(node.props || {}), children: node.children });
+      const res = expandStateful(out);
+      currentComp = prevComp;
+      slotIdx = prevSlot;
+      effIdx = prevEff;
+      return res;
+    }
+    return { ...node, children: Array.isArray(node.children) ? node.children.map(expandStateful) : node.children };
+  };
+
+  const panels = ctx.__agyPanels({
+    adapter: { router: () => ({ navigate() {} }) },
+    t: s => s,
+    version: '2.17.2',
+    platform: 'win32',
+    defaults: { enabled: true, language: 'fr' },
+    project: { name: 'Agy Powertools', githubUrl: '', subscriptionUrl: '' },
+    options: () => opts,
+    dashboard: () => dashboardData,
+    state: () => ({ contextWindow: { maxTokens: 1000000 } }),
+    capabilities: () => ({ email: 'user@example.com', models: [] }),
+    settingsError: () => '',
+    proxyStatus: () => null,
+    loadProxyStatus: async () => null,
+    loadSyncStatus: async () => { loadSyncStatusCalls++; return syncStatus; },
+    runUsageSync: async () => {
+      runSyncCalls++;
+      syncStatus = {
+        ...syncStatus,
+        enabled: true,
+        peers: [{ deviceId: 'dev-2', deviceName: 'PC-Boulot', kind: 'device', requestCount: 1 }]
+      };
+      return { ok: true, status: syncStatus };
+    },
+    change: async patch => {
+      changeCalls.push(patch);
+      opts = { ...opts, ...patch };
+    },
+    subscribe: () => () => {},
+    revision: () => 0
+  });
+
+  const renderSettings = () => expandStateful({ type: panels.Settings, props: {}, children: [] });
+  let tree = renderSettings();
+  findByTestId(tree, 'agy-settings-cat-system').props.onClick();
+  tree = renderSettings();
+
+  const masterSwitch = findByTestId(tree, 'agy-setting-syncEnabled');
+  assert.ok(masterSwitch);
+  assert.equal(findByTestId(tree, 'agy-sync-dir-input'), null);
+  assert.equal(loadSyncStatusCalls, 0, 'MultiDeviceSyncSection must not call loadSyncStatus while syncEnabled is false');
+
+  // Enabling syncEnabled triggers loadSyncStatus on demand and renders controls cleanly
+  await masterSwitch.props.onCheckedChange(true);
+  tree = renderSettings();
+  await new Promise(r => setImmediate(r));
+  tree = renderSettings();
+  assert.equal(loadSyncStatusCalls, 1, 'MultiDeviceSyncSection must call loadSyncStatus once when syncEnabled becomes true');
+  assert.ok(findByTestId(tree, 'agy-sync-device-name-input'));
+  assert.ok(findByTestId(tree, 'agy-sync-dir-input'));
+  assert.ok(findByTestId(tree, 'agy-sync-ssh-hosts-input'));
+  assert.ok(findByTestId(tree, 'agy-sync-save-btn'));
+  const syncNowBtn = findByTestId(tree, 'agy-sync-now-btn');
+  const privacySwitch = findByTestId(tree, 'agy-setting-syncPrivacyMode');
+  assert.ok(syncNowBtn && privacySwitch);
+
+  await privacySwitch.props.onCheckedChange(true);
+  assert.equal(changeCalls.at(-1)?.syncPrivacyMode, true);
+
+  // 1-click SSH host chips toggle host in input and Copy Agent setup prompt copies prompt
+  assert.ok(findByTestId(tree, 'agy-sync-ssh-suggestions'));
+  const nasChip = findByTestId(tree, 'agy-sync-ssh-chip-nas');
+  assert.ok(nasChip);
+  assert.equal(nasChip.props['aria-pressed'], false);
+  nasChip.props.onClick();
+  tree = renderSettings();
+  assert.equal(findByTestId(tree, 'agy-sync-ssh-hosts-input').props.value, 'nas');
+  assert.equal(findByTestId(tree, 'agy-sync-ssh-chip-nas').props['aria-pressed'], true);
+
+  const copyPromptBtn = findByTestId(tree, 'agy-sync-copy-prompt-btn');
+  assert.ok(copyPromptBtn);
+  await copyPromptBtn.props.onClick();
+  await new Promise(r => setImmediate(r));
+  tree = renderSettings();
+  assert.equal(copiedTexts.length, 1);
+  assert.match(copiedTexts[0], /SYNC_AGENT\.md/);
+  assert.match(copiedTexts[0], /--ssh "nas"/);
+  assert.doesNotMatch(copiedTexts[0], /[\u00b7\u2022\u2027\u30fb]/);
+  const copyFeedback = findByTestId(tree, 'agy-sync-feedback');
+  assert.ok(copyFeedback);
+  assert.equal(copyFeedback.props['data-tone'], 'ok');
+  assert.doesNotMatch(collectText(copyFeedback), /[\u00b7\u2022\u2027\u30fb]/);
+
+  // Toggle chip off removes host cleanly
+  findByTestId(tree, 'agy-sync-ssh-chip-nas').props.onClick();
+  tree = renderSettings();
+  assert.equal(findByTestId(tree, 'agy-sync-ssh-hosts-input').props.value, '');
+
+  await syncNowBtn.props.onClick();
+  await new Promise(r => setImmediate(r));
+  tree = renderSettings();
+  assert.equal(runSyncCalls, 1);
+  const feedback = findByTestId(tree, 'agy-sync-feedback');
+  assert.ok(feedback);
+  assert.equal(feedback.props['data-tone'], 'ok');
+  assert.doesNotMatch(collectText(feedback), /[\u00b7\u2022\u2027\u30fb]/);
+
+  // Overview and EventTable device filter
+  const renderOverview = () => expandStateful({ type: panels.Overview, props: { dashboard: dashboardData }, children: [] });
+  const renderRequests = () => expandStateful({ type: panels.EventTable, props: { dashboard: dashboardData }, children: [] });
+
+  let ovTree = renderOverview();
+  assert.ok(findByTestId(ovTree, 'agy-overview-device-filter'));
+  assert.ok(findByTestId(ovTree, 'agy-overview-device-filter-all'));
+  assert.ok(findByTestId(ovTree, 'agy-overview-device-filter-dev-1'));
+  assert.ok(findByTestId(ovTree, 'agy-device-distribution'));
+  assert.ok(findByTestId(ovTree, 'agy-device-usage-donut'));
+  assert.ok(findByTestId(ovTree, 'agy-device-cost-donut'));
+  const devLegend = findByTestId(ovTree, 'agy-device-distribution-legend');
+  assert.ok(devLegend);
+  const ovRowDev2 = findByTestId(ovTree, 'agy-device-distribution-row-dev-2');
+  assert.ok(ovRowDev2);
+  assert.match(collectText(ovRowDev2), /PC-Boulot/);
+  ovRowDev2.props.onClick();
+  ovTree = renderOverview();
+  assert.equal(findByTestId(ovTree, 'agy-overview-device-filter-dev-2').props.selected, true);
+  assert.equal(findByTestId(ovTree, 'agy-device-distribution'), null);
+
+  findByTestId(ovTree, 'agy-overview-device-filter-all').props.onClick();
+  ovTree = renderOverview();
+  assert.ok(findByTestId(ovTree, 'agy-device-distribution'));
+
+  let reqTree = renderRequests();
+  assert.ok(findByTestId(reqTree, 'agy-device-filter'));
+  assert.equal(collectAllByTestId(reqTree, 'agy-request-device').length, 2);
+  findByTestId(reqTree, 'agy-device-filter-dev-2').props.onClick();
+  reqTree = renderRequests();
+  assert.equal(findByTestId(reqTree, 'agy-device-filter-dev-2').props.selected, true);
+  assert.equal(collectAllByTestId(reqTree, 'agy-request-device').length, 0);
+  assert.match(collectText(findByTestId(reqTree, 'agy-requests-table')), /Gemini 4 Neon/);
+  assert.doesNotMatch(collectText(findByTestId(reqTree, 'agy-requests-table')), /Gemini 4 Carbon/);
+
+  panels.dispose();
+});
+
 test('Issue #136 dual composerQuotaWindow="both" renders exactly 1 trigger for a single-bucket model (no duplicate)', async () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-single-bucket';
@@ -7683,4 +8011,225 @@ test('PR #149 cherry-picks: ContextDetails hover-linked segments + 2-color step 
   assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-spark-crosshair').length, 0);
 
   p.context.__agyPowertools.dispose();
+});
+
+test('Issue #135 long paste auto-attaches unique .txt files with strict safety guards and rejection recovery, and env exposes detectProxies', async () => {
+  const setup = (initialSettings = {}, { attachImpl, existingAttachments = () => [], supportedMimeTypes, sshRemote = null, execCommandImpl } = {}) => {
+    const p = page(true);
+    let env = null;
+    const hostCalls = [];
+    const attachedBatches = [];
+    const dispatchedEvents = [];
+    const execCalls = [];
+    p.document.execCommand = (cmd, ui, val) => {
+      execCalls.push({ cmd, ui, val });
+      return typeof execCommandImpl === 'function' ? execCommandImpl(cmd, ui, val) : true;
+    };
+    p.context.File = File;
+    p.context.Blob = Blob;
+    p.context.TextEncoder = TextEncoder;
+    if (sshRemote) p.context.sshRemote = sshRemote;
+    const composerEditable = {
+      nodeType: 1,
+      focused: false,
+      focus() { this.focused = true; },
+      dispatchEvent(evt) { dispatchedEvents.push(evt); return true; },
+      closest(sel) {
+        if (sel.includes('[contenteditable="true"]')) return composerEditable;
+        if (sel.includes('.surface-composer-card') || sel.includes('agent-input-box')) return { className: 'surface-composer-card' };
+        return null;
+      }
+    };
+    const box = {
+      supportedMimeTypes,
+      getMediaAttachments: () => existingAttachments(),
+      attachFiles: files => {
+        attachedBatches.push(files);
+        if (typeof attachImpl === 'function') return attachImpl(files);
+        return Promise.resolve();
+      }
+    };
+    const lexicalEditor = { focused: false, focus() { this.focused = true; } };
+    p.context.__agyNativeAdapter.findComposer = el => (el === composerEditable ? { box, editor: lexicalEditor } : null);
+    p.context.__agyPanels = value => { env = value; return { dispose() {} }; };
+    p.context.__agyNativeAdapter.installPage = () => true;
+    p.context.__agyInitialSettings = { enabled: true, pasteCollapse: true, pasteCollapseThreshold: 2000, ...initialSettings };
+    p.context.__agyPowertoolsHost = raw => {
+      const req = JSON.parse(raw);
+      hostCalls.push(req);
+      queueMicrotask(() => {
+        if (req.method === 'settings.get') {
+          p.context.__agyPowertoolsReceive?.(req.id, p.context.__agyInitialSettings);
+        } else if (req.method === 'proxy.detect') {
+          p.context.__agyPowertoolsReceive?.(req.id, { ok: true, candidates: [], recommended: null });
+        } else {
+          p.context.__agyPowertoolsReceive?.(req.id, { ok: true });
+        }
+      });
+    };
+    vm.runInContext(source, p.context);
+    const firePaste = ({ target = composerEditable, text = '', files = [], items = [], defaultPrevented = false } = {}) => {
+      const evt = {
+        target,
+        defaultPrevented,
+        prevented: false,
+        stopped: false,
+        clipboardData: {
+          files,
+          items,
+          getData: type => (type === 'text/plain' ? text : '')
+        },
+        preventDefault() { this.prevented = true; this.defaultPrevented = true; },
+        stopImmediatePropagation() { this.stopped = true; }
+      };
+      for (const cb of p.callbacks.get('paste') || []) cb(evt);
+      return evt;
+    };
+    return { p, env, hostCalls, attachedBatches, dispatchedEvents, execCalls, composerEditable, lexicalEditor, firePaste };
+  };
+
+  // 1. env.detectProxies calls proxy.detect RPC
+  {
+    const s = setup();
+    const res = await s.env.detectProxies();
+    assert.equal(res.ok, true);
+    assert.ok(s.hostCalls.some(c => c.method === 'proxy.detect'));
+    s.p.context.__agyPowertools.dispose();
+  }
+
+  // 2. pasteCollapse: false is a strict zero-op
+  {
+    const s = setup({ pasteCollapse: false });
+    const evt = s.firePaste({ text: 'a'.repeat(5000) });
+    assert.equal(evt.prevented, false);
+    assert.equal(evt.stopped, false);
+    assert.equal(s.attachedBatches.length, 0);
+    s.p.context.__agyPowertools.dispose();
+  }
+
+  // 3. Below threshold (1999 < 2000) passes through untouched
+  {
+    const s = setup({ pasteCollapse: true, pasteCollapseThreshold: 2000 });
+    const evt = s.firePaste({ text: 'b'.repeat(1999) });
+    assert.equal(evt.prevented, false);
+    assert.equal(s.attachedBatches.length, 0);
+    s.p.context.__agyPowertools.dispose();
+  }
+
+  // 4. >= threshold attaches pasted-1.txt and avoids collision with existing pasted-1.txt -> pasted-2.txt
+  {
+    const currentMedia = [];
+    const s = setup({ pasteCollapse: true, pasteCollapseThreshold: 2000 }, { existingAttachments: () => currentMedia });
+    const longText1 = 'x'.repeat(2000);
+    const evt1 = s.firePaste({ text: longText1 });
+    assert.equal(evt1.prevented, true);
+    assert.equal(evt1.stopped, true);
+    assert.equal(s.attachedBatches.length, 1);
+    assert.equal(s.attachedBatches[0][0].name, 'pasted-1.txt');
+    assert.equal(s.attachedBatches[0][0].type, 'text/plain');
+    assert.equal(await s.attachedBatches[0][0].text(), longText1);
+
+    currentMedia.push({ description: 'pasted-1.txt' });
+    const longText2 = 'y'.repeat(2500);
+    const evt2 = s.firePaste({ text: longText2 });
+    assert.equal(evt2.prevented, true);
+    assert.equal(s.attachedBatches.length, 2);
+    assert.equal(s.attachedBatches[1][0].name, 'pasted-2.txt');
+    assert.equal(await s.attachedBatches[1][0].text(), longText2);
+    s.p.context.__agyPowertools.dispose();
+  }
+
+  // 5. > 1MB UTF-8 byte cap (e.g. 400k CJK chars = 1.2MB) falls back to native paste
+  {
+    const s = setup({ pasteCollapse: true, pasteCollapseThreshold: 2000 });
+    const hugeUtf8 = '汉'.repeat(400_000);
+    assert.ok(new Blob([hugeUtf8]).size > 1048576);
+    const evt = s.firePaste({ text: hugeUtf8 });
+    assert.equal(evt.prevented, false);
+    assert.equal(s.attachedBatches.length, 0);
+    s.p.context.__agyPowertools.dispose();
+  }
+
+  // 6. >= 5 existing attachments falls back to native paste
+  {
+    const fiveMedia = Array.from({ length: 5 }, (_, i) => ({ description: `file-${i}.png` }));
+    const s = setup({ pasteCollapse: true, pasteCollapseThreshold: 2000 }, { existingAttachments: () => fiveMedia });
+    const evt = s.firePaste({ text: 'z'.repeat(3000) });
+    assert.equal(evt.prevented, false);
+    assert.equal(s.attachedBatches.length, 0);
+    s.p.context.__agyPowertools.dispose();
+  }
+
+  // 7. Clipboard image/file passthrough (both clipboardData.files and clipboardData.items kind==='file')
+  {
+    const s = setup({ pasteCollapse: true, pasteCollapseThreshold: 2000 });
+    const evtFiles = s.firePaste({ text: 'i'.repeat(3000), files: [new File(['png'], 'shot.png', { type: 'image/png' })] });
+    assert.equal(evtFiles.prevented, false);
+    const evtItems = s.firePaste({ text: 'i'.repeat(3000), items: [{ kind: 'file', type: 'image/png' }] });
+    assert.equal(evtItems.prevented, false);
+    assert.equal(s.attachedBatches.length, 0);
+    s.p.context.__agyPowertools.dispose();
+  }
+
+  // 8. Non-composer targets (Settings input, Monaco, terminal, non-composer contenteditable) pass through untouched
+  {
+    const s = setup({ pasteCollapse: true, pasteCollapseThreshold: 2000 });
+    const nonComposerTargets = [
+      { nodeType: 1, closest: sel => (sel.includes('input') ? {} : null) },
+      { nodeType: 1, closest: sel => (sel.includes('.monaco-editor') ? {} : null) },
+      { nodeType: 1, closest: sel => (sel.includes('.xterm') ? {} : null) },
+      { nodeType: 1, closest: sel => (sel.includes('[data-agy-powertools-root]') ? {} : null) },
+      { nodeType: 1, closest: sel => (sel.includes('[contenteditable="true"]') ? { closest: () => null } : null) }
+    ];
+    for (const target of nonComposerTargets) {
+      const evt = s.firePaste({ target, text: 'n'.repeat(3000) });
+      assert.equal(evt.prevented, false);
+    }
+    assert.equal(s.attachedBatches.length, 0);
+    s.p.context.__agyPowertools.dispose();
+  }
+
+  // 9. SSH remote window or supportedMimeTypes rejecting text/plain falls back to native paste
+  {
+    const sshSetup = setup({ pasteCollapse: true, pasteCollapseThreshold: 2000 }, { sshRemote: { kind: 'ssh' } });
+    assert.equal(sshSetup.firePaste({ text: 'r'.repeat(3000) }).prevented, false);
+    assert.equal(sshSetup.attachedBatches.length, 0);
+    sshSetup.p.context.__agyPowertools.dispose();
+
+    const noTextMime = setup({ pasteCollapse: true, pasteCollapseThreshold: 2000 }, { supportedMimeTypes: new Map([['text/plain', false]]) });
+    assert.equal(noTextMime.firePaste({ text: 'm'.repeat(3000) }).prevented, false);
+    assert.equal(noTextMime.attachedBatches.length, 0);
+    noTextMime.p.context.__agyPowertools.dispose();
+  }
+
+  // 10. attachFiles rejection recovers full pasted text via execCommand, and via beforeinput fallback when execCommand returns false
+  {
+    const textBody = 'recover-me-'.repeat(220);
+    const s1 = setup(
+      { pasteCollapse: true, pasteCollapseThreshold: 2000 },
+      { attachImpl: () => Promise.reject(new Error('upload failed')), execCommandImpl: () => true }
+    );
+    const evt1 = s1.firePaste({ text: textBody });
+    assert.equal(evt1.prevented, true);
+    await new Promise(r => setImmediate(r));
+    await new Promise(r => setImmediate(r));
+    assert.equal(s1.execCalls.length, 1);
+    assert.equal(s1.execCalls[0].cmd, 'insertText');
+    assert.equal(s1.execCalls[0].val, textBody);
+    s1.p.context.__agyPowertools.dispose();
+
+    const s2 = setup(
+      { pasteCollapse: true, pasteCollapseThreshold: 2000 },
+      { attachImpl: () => Promise.reject(new Error('upload failed')), execCommandImpl: () => false }
+    );
+    const evt2 = s2.firePaste({ text: textBody });
+    assert.equal(evt2.prevented, true);
+    await new Promise(r => setImmediate(r));
+    await new Promise(r => setImmediate(r));
+    assert.equal(s2.dispatchedEvents.length, 1);
+    assert.equal(s2.dispatchedEvents[0].type, 'beforeinput');
+    assert.equal(s2.dispatchedEvents[0].inputType, 'insertText');
+    assert.equal(s2.dispatchedEvents[0].data, textBody);
+    s2.p.context.__agyPowertools.dispose();
+  }
 });
