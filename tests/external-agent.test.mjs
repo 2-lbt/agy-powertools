@@ -467,15 +467,40 @@ test('Direct-API worker gates disabled setting, executes parallel read-only tool
     const slowService = createExternalAgentService({
       dataDir,
       providerStore,
+      listCodexModelsFn: async () => ({
+        available: false,
+        path: '',
+        version: '',
+        source: '',
+        fromPath: false,
+        hasCodexHome: false,
+        defaultModel: '',
+        defaultEffort: '',
+        defaultContextWindow: null,
+        models: []
+      }),
       completeAgentTurnFn: async ({ signal }) => new Promise((resolvePromise, rejectPromise) => {
+        // Keep a ref'd handle while this simulated network turn is in flight so Node 22's
+        // test runner does not trigger beforeExit while waiting for the unref'd abort poller.
+        const keepAlive = setTimeout(() => {
+          resolvePromise({ ok: true, text: 'timeout-fallback', thinking: '', toolCalls: [] });
+        }, 15_000);
         const onAbort = () => {
+          clearTimeout(keepAlive);
           const err = new Error('Aborted');
           err.name = 'AbortError';
           err.code = 'ABORT_ERR';
           rejectPromise(err);
         };
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
         signal.addEventListener('abort', onAbort, { once: true });
-        releaseTurn = () => resolvePromise({ ok: true, text: 'done', thinking: '', toolCalls: [] });
+        releaseTurn = () => {
+          clearTimeout(keepAlive);
+          resolvePromise({ ok: true, text: 'done', thinking: '', toolCalls: [] });
+        };
       })
     });
 
