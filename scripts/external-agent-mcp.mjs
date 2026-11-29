@@ -1,0 +1,333 @@
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createExternalAgentService } from '../lib/external-agent.mjs';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const PLUGIN_ROOT = join(__dirname, '..');
+
+function readPluginVersion() {
+  try {
+    const pkg = JSON.parse(readFileSync(join(PLUGIN_ROOT, 'package.json'), 'utf8'));
+    if (typeof pkg?.version === 'string' && pkg.version.trim()) return pkg.version.trim();
+  } catch {}
+  return '2.18.0';
+}
+
+function resolveDataDir() {
+  const fromEnv = (process.env.PLUGIN_DATA || process.env.AGY_POWERTOOLS_DATA_DIR || '').trim();
+  if (fromEnv) return fromEnv;
+  return join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'agy-powertools');
+}
+
+const SERVER_INFO = {
+  name: 'agy-powertools_external',
+  version: readPluginVersion()
+};
+
+const TOOLS = [
+  {
+    name: 'external_list_workers',
+    description: 'Inspect whether Powertools external subagents (子智能体 (Powertools)) are enabled in Settings, view the user configured default target and permission ceiling, inspect local OpenAI Codex binary and dynamic model catalog, list Direct-API providers, and check active/recent subagent sessions.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        forceCodexCatalog: {
+          type: 'boolean',
+          description: 'Optional flag to bypass the 60s cache and force-refresh local OpenAI Codex binary detection and model discovery.'
+        }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'external_ask',
+    description: 'Send a fast single-turn question, code explanation, or second-opinion request to the user configured Direct-API model or Native OpenAI Codex target (子智能体 (Powertools)). Returns a disabled notice when external subagents are turned off in Settings.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        target: {
+          type: 'string',
+          description: 'Optional target reference in <providerId>::<model>, codex::default, or codex::<exact_slug> format. Defaults to the user configured externalWorkerTarget.'
+        },
+        prompt: {
+          type: 'string',
+          description: 'Question or prompt to send.'
+        },
+        systemPrompt: {
+          type: 'string',
+          description: 'Optional system instruction.'
+        },
+        reasoningEffort: {
+          type: 'string',
+          description: 'Optional reasoning effort override for Native Codex targets (must match a supported effort for the selected Codex model, e.g. none, minimal, low, medium, high, xhigh, max, ultra).'
+        },
+        timeoutMs: {
+          type: 'integer',
+          description: 'Optional request timeout in milliseconds.'
+        }
+      },
+      required: ['prompt'],
+      additionalProperties: false
+    }
+  },
+  {
+    name: 'external_worker_run',
+    description: 'Delegate a local-codebase task (reading, searching, editing, refactoring, testing, or code review) to an autonomous Direct-API or Native OpenAI Codex external subagent (子智能体 (Powertools)). Pass sessionId to continue an existing session with full history (auto-routes Direct-API vs Codex exec resume). Permission is strictly clamped to the user configured ceiling, and returns a disabled notice when external subagents are turned off in Settings.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        target: {
+          type: 'string',
+          description: 'Optional target reference in <providerId>::<model>, codex::default, or codex::<exact_slug> format. Defaults to the user configured externalWorkerTarget.'
+        },
+        prompt: {
+          type: 'string',
+          description: 'Clear task prompt or follow-up instructions for the external subagent.'
+        },
+        sessionId: {
+          type: 'string',
+          description: 'Optional sessionId returned by a previous external_worker_run call to continue that existing session with full conversation history.'
+        },
+        role: {
+          type: 'string',
+          description: 'Short role title displayed in the Powertools subagent header and overview.'
+        },
+        cwd: {
+          type: 'string',
+          description: 'Workspace root directory path.'
+        },
+        permission: {
+          type: 'string',
+          enum: ['read-only', 'workspace-write', 'workspace-exec'],
+          description: 'Requested permission tier (cannot exceed user settings ceiling).'
+        },
+        reasoningEffort: {
+          type: 'string',
+          description: 'Optional reasoning effort override for Native Codex targets (e.g. none, minimal, low, medium, high, xhigh, max, ultra).'
+        },
+        maxSteps: {
+          type: 'integer',
+          description: 'Maximum multi-turn tool steps for Direct-API targets (default 12, max 32).'
+        },
+        timeoutMs: {
+          type: 'integer',
+          description: 'Optional timeout in milliseconds.'
+        }
+      },
+      required: ['prompt'],
+      additionalProperties: false
+    }
+  }
+];
+
+const service = createExternalAgentService({
+  dataDir: resolveDataDir()
+});
+
+const inFlightRequests = new Map();
+
+function writeMessage(msg) {
+  try {
+    process.stdout.write(JSON.stringify(msg) + '\n');
+  } catch {}
+}
+
+function sendResult(id, result) {
+  writeMessage({ jsonrpc: '2.0', id, result });
+}
+
+function sendError(id, code, message, data) {
+  const err = { code, message };
+  if (data !== undefined) err.data = data;
+  writeMessage({ jsonrpc: '2.0', id, error: err });
+}
+
+function sendProgressNotification(progressToken, progress, total, message) {
+  if (progressToken === undefined || progressToken === null) return;
+  const params = {
+    progressToken,
+    progress,
+    ...(Number.isFinite(total) && total > 0 ? { total } : {}),
+    ...(message ? { message: String(message).slice(0, 240) } : {})
+  };
+  writeMessage({
+    jsonrpc: '2.0',
+    method: 'notifications/progress',
+    params
+  });
+}
+
+async function handleToolCall(params, signal) {
+  const name = typeof params?.name === 'string' ? params.name : '';
+  const args = (params?.arguments && typeof params.arguments === 'object' && !Array.isArray(params.arguments))
+    ? params.arguments
+    : {};
+  const progressToken = params?._meta?.progressToken;
+
+  let progressStep = 0;
+  const onProgress = evt => {
+    progressStep += 1;
+    const phase = evt?.phase ? `[${evt.phase}] ` : '';
+    const detail = evt?.detail || '';
+    const total = Number.isFinite(evt?.maxSteps) && evt.maxSteps > 0 ? evt.maxSteps : undefined;
+    const current = Number.isFinite(evt?.step) && evt.step > 0 ? evt.step : progressStep;
+    sendProgressNotification(progressToken, current, total, `${phase}${detail}`.trim());
+  };
+
+  try {
+    let payload;
+    if (name === 'external_list_workers') {
+      payload = await service.listWorkers({
+        forceCodexCatalog: Boolean(args.forceCodexCatalog)
+      });
+    } else if (name === 'external_ask') {
+      payload = await service.ask({
+        target: args.target,
+        prompt: args.prompt,
+        systemPrompt: args.systemPrompt,
+        reasoningEffort: args.reasoningEffort,
+        timeoutMs: args.timeoutMs,
+        signal
+      });
+    } else if (name === 'external_worker_run') {
+      payload = await service.runWorker({
+        target: args.target,
+        prompt: args.prompt,
+        sessionId: args.sessionId,
+        role: args.role,
+        cwd: args.cwd,
+        permission: args.permission,
+        reasoningEffort: args.reasoningEffort,
+        maxSteps: args.maxSteps,
+        timeoutMs: args.timeoutMs,
+        signal,
+        onProgress
+      });
+    } else {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: JSON.stringify({ ok: false, code: 'unknown-tool', error: `Unknown tool: ${name}` }) }]
+      };
+    }
+
+    return {
+      isError: payload?.ok === false,
+      content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }]
+    };
+  } catch (err) {
+    return {
+      isError: true,
+      content: [{
+        type: 'text',
+        text: JSON.stringify({
+          ok: false,
+          code: err?.code || 'tool-exception',
+          error: err?.message || String(err)
+        }, null, 2)
+      }]
+    };
+  }
+}
+
+async function dispatchMessage(msg) {
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) {
+    sendError(null, -32600, 'Invalid Request');
+    return;
+  }
+
+  const hasId = Object.hasOwn(msg, 'id') && msg.id !== undefined;
+  const id = hasId ? msg.id : null;
+  const method = typeof msg.method === 'string' ? msg.method : '';
+  const params = msg.params && typeof msg.params === 'object' ? msg.params : {};
+
+  if (!hasId) {
+    if (method === 'notifications/cancelled') {
+      const reqId = params.requestId;
+      const controller = inFlightRequests.get(reqId);
+      if (controller) {
+        try { controller.abort(new Error(params.reason || 'Cancelled by client')); } catch {}
+      }
+    }
+    return;
+  }
+
+  if (method === 'initialize') {
+    const requestedVersion = typeof params.protocolVersion === 'string' && params.protocolVersion.trim()
+      ? params.protocolVersion.trim()
+      : '2024-11-05';
+    sendResult(id, {
+      protocolVersion: requestedVersion,
+      capabilities: {
+        tools: {}
+      },
+      serverInfo: SERVER_INFO
+    });
+    return;
+  }
+
+  if (method === 'ping') {
+    sendResult(id, {});
+    return;
+  }
+
+  if (method === 'tools/list') {
+    sendResult(id, { tools: TOOLS });
+    return;
+  }
+
+  if (method === 'tools/call') {
+    const controller = new AbortController();
+    inFlightRequests.set(id, controller);
+    try {
+      const toolResult = await handleToolCall(params, controller.signal);
+      sendResult(id, toolResult);
+    } catch (err) {
+      sendResult(id, {
+        isError: true,
+        content: [{ type: 'text', text: JSON.stringify({ ok: false, error: err?.message || String(err) }) }]
+      });
+    } finally {
+      inFlightRequests.delete(id);
+    }
+    return;
+  }
+
+  sendError(id, -32601, `Method not found: ${method}`);
+}
+
+let buffer = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', chunk => {
+  buffer += chunk;
+  const lines = buffer.split(/\r?\n/);
+  buffer = lines.pop() ?? '';
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    let parsed;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      sendError(null, -32700, 'Parse error');
+      continue;
+    }
+    dispatchMessage(parsed).catch(err => {
+      if (parsed && Object.hasOwn(parsed, 'id')) {
+        sendError(parsed.id, -32603, err?.message || 'Internal error');
+      }
+    });
+  }
+});
+
+process.stdin.on('end', () => {
+  const trailing = buffer.trim();
+  if (!trailing) return;
+  try {
+    const parsed = JSON.parse(trailing);
+    dispatchMessage(parsed).catch(() => {});
+  } catch {
+    sendError(null, -32700, 'Parse error');
+  }
+});

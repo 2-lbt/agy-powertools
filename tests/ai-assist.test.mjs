@@ -9,6 +9,8 @@ import {
   AI_PROTOCOLS,
   AI_PROVIDERS,
   DEFAULT_BASE_URLS,
+  clearProviderWebSearchCache,
+  completeAgentTurn,
   completeText,
   isLoopbackHost,
   listModels,
@@ -90,6 +92,7 @@ test('AI_PROTOCOLS, AI_PROVIDERS alias, DEFAULT_BASE_URLS, and isLoopbackHost en
   assert.equal(DEFAULT_BASE_URLS['openai-responses'], 'https://api.openai.com/v1');
   assert.equal(DEFAULT_BASE_URLS.anthropic, 'https://api.anthropic.com/v1');
   assert.equal(DEFAULT_BASE_URLS.gemini, 'https://generativelanguage.googleapis.com/v1beta');
+  assert.equal(Object.hasOwn(DEFAULT_BASE_URLS, 'chatgpt-siwc'), false);
   assert.equal(Object.hasOwn(DEFAULT_BASE_URLS, 'ollama'), false);
   assert.equal(Object.isFrozen(DEFAULT_BASE_URLS), true);
 
@@ -133,6 +136,9 @@ test('validateAiEndpoint supports all 4 protocols, accepts protocol or provider,
     assert.equal(res.ok, false);
     assert.equal(res.code, 'api-key-required');
   }
+
+  // Removed chatgpt-siwc protocol is rejected cleanly
+  assert.equal(validateAiEndpoint({ protocol: 'chatgpt-siwc', apiKey: 'sk-1' }).code, 'invalid-provider');
 
   // Opt-out flag permits keyless remote URL validation (used when saving provider drafts)
   const optOut = validateAiEndpoint({
@@ -828,6 +834,56 @@ test('parseModelRef, formatModelRef, and createAiProvidersStore manage CRUD, val
     const removeMissing = store.remove('prov_doesnotexist');
     assert.equal(removeMissing.ok, true);
     assert.equal(removeMissing.removed, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('createAiProvidersStore.resolveModelAsync resolves API-key providers, rejects chatgpt-siwc, and strips legacy SIWC records on load', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-providers-async-'));
+  try {
+    const store = createAiProvidersStore(dir);
+    const apiProv = store.upsert({
+      name: 'OpenAI Key',
+      protocol: 'openai',
+      apiKey: 'sk-async-key',
+      models: ['gpt-4o-mini']
+    });
+    assert.equal(apiProv.ok, true);
+
+    const resolvedApi = await store.resolveModelAsync(formatModelRef(apiProv.provider.id, 'gpt-4o-mini'));
+    assert.equal(resolvedApi.ok, true);
+    assert.equal(resolvedApi.protocol, 'openai');
+    assert.equal(resolvedApi.apiKey, 'sk-async-key');
+
+    const rejectedSiwc = store.upsert({
+      name: 'Legacy SIWC',
+      protocol: 'chatgpt-siwc',
+      models: ['gpt-5']
+    });
+    assert.equal(rejectedSiwc.ok, false);
+    assert.equal(rejectedSiwc.code, 'invalid-protocol');
+
+    // Legacy ai-providers.json containing a chatgpt-siwc entry loads cleanly and ignores it
+    writeFileSync(join(dir, 'ai-providers.json'), JSON.stringify({
+      version: 1,
+      providers: [
+        apiProv.provider,
+        {
+          id: 'prov_legacy_siwc',
+          name: 'Old ChatGPT',
+          protocol: 'chatgpt-siwc',
+          baseUrl: 'https://api.openai.com/v1',
+          apiKey: '',
+          models: ['gpt-5'],
+          createdAt: 1,
+          updatedAt: 1
+        }
+      ]
+    }), 'utf8');
+    const reloaded = createAiProvidersStore(dir).list();
+    assert.equal(reloaded.length, 1);
+    assert.equal(reloaded[0].id, apiProv.provider.id);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1834,6 +1890,712 @@ test('Issue #152: completeText/streamText make temperature optional across all 4
   assert.equal(connRes.ok, true);
   assert.equal(connRes.model, 'gpt-5');
   assert.equal(testConnCalls, 1);
+});
+
+test('completeAgentTurn works across all 4 protocols, extracts thinking separately from text, parses toolCalls, and omits hardcoded reasoning params', async () => {
+  const sampleTools = [{
+    name: 'read_file',
+    description: 'Read a file',
+    parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] }
+  }];
+
+  // 1. OpenAI: extracts reasoning_content + inline <think> separately from text, parses tool_calls, sends no reasoning_effort
+  let oaPayload = null;
+  const oaTurn = await completeAgentTurn({
+    protocol: 'openai',
+    model: 'deepseek-reasoner',
+    apiKey: 'sk-oa',
+    systemPrompt: 'Inspect carefully.',
+    messages: [{ role: 'user', content: 'Check package.json' }],
+    tools: sampleTools,
+    fetcher: async (_url, init) => {
+      oaPayload = JSON.parse(init.body);
+      return makeJsonResponse({
+        id: 'cmpl_think_1',
+        choices: [{
+          message: {
+            reasoning_content: 'First check the file.',
+            content: '<think>Verify path first.</think>\nReading package.json now.',
+            tool_calls: [{
+              id: 'call_oa_1',
+              type: 'function',
+              function: { name: 'read_file', arguments: '{"path":"package.json"}' }
+            }]
+          }
+        }],
+        usage: {
+          prompt_tokens: 100,
+          completion_tokens: 40,
+          prompt_tokens_details: { cached_tokens: 25 }
+        }
+      });
+    }
+  });
+  assert.equal(oaTurn.ok, true);
+  assert.equal(Object.hasOwn(oaPayload, 'reasoning_effort'), false);
+  assert.equal(oaTurn.text, 'Reading package.json now.');
+  assert.equal(oaTurn.thinking, 'First check the file.\n\nVerify path first.');
+  assert.deepEqual(oaTurn.toolCalls, [{ id: 'call_oa_1', name: 'read_file', arguments: { path: 'package.json' } }]);
+  assert.deepEqual(oaTurn.usage, { inputTokens: 100, outputTokens: 40, cachedInputTokens: 25 });
+  assert.equal(oaTurn.rawAssistantMessage.content, 'Reading package.json now.');
+
+  // 2. OpenAI Responses: extracts reasoning item summary + function_call, sends no reasoning param
+  let respPayload = null;
+  const respTurn = await completeAgentTurn({
+    protocol: 'openai-responses',
+    model: 'o4-mini',
+    apiKey: 'sk-resp',
+    messages: [{ role: 'user', content: 'Analyze carefully' }],
+    tools: sampleTools,
+    fetcher: async (_url, init) => {
+      respPayload = JSON.parse(init.body);
+      return makeJsonResponse({
+        id: 'resp_think_1',
+        output: [
+          { type: 'reasoning', summary: [{ type: 'summary_text', text: 'Plan: read the file.' }] },
+          { type: 'message', content: [{ type: 'output_text', text: 'Inspecting workspace.' }] },
+          { type: 'function_call', call_id: 'fc_1', name: 'read_file', arguments: '{"path":"lib/settings.mjs"}' }
+        ],
+        usage: { input_tokens: 60, output_tokens: 20, input_tokens_details: { cached_tokens: 10 } }
+      });
+    }
+  });
+  assert.equal(respTurn.ok, true);
+  assert.equal(Object.hasOwn(respPayload, 'reasoning'), false);
+  assert.equal(respTurn.text, 'Inspecting workspace.');
+  assert.equal(respTurn.thinking, 'Plan: read the file.');
+  assert.deepEqual(respTurn.toolCalls, [{ id: 'fc_1', name: 'read_file', arguments: { path: 'lib/settings.mjs' } }]);
+  assert.deepEqual(respTurn.usage, { inputTokens: 60, outputTokens: 20, cachedInputTokens: 10 });
+
+  // 3. Anthropic: extracts thinking blocks + text + tool_use, sends no hardcoded thinking budget
+  let antPayload = null;
+  const antTurn = await completeAgentTurn({
+    protocol: 'anthropic',
+    model: 'claude-3-7-sonnet-20250219',
+    apiKey: 'sk-ant',
+    maxTokens: 4096,
+    messages: [{ role: 'user', content: 'Review code' }],
+    tools: sampleTools,
+    fetcher: async (_url, init) => {
+      antPayload = JSON.parse(init.body);
+      return makeJsonResponse({
+        id: 'msg_think_1',
+        content: [
+          { type: 'thinking', thinking: 'Checking edge cases in parser.' },
+          { type: 'text', text: 'Let me inspect the file.' },
+          { type: 'tool_use', id: 'toolu_1', name: 'read_file', input: { path: 'README.md' } }
+        ],
+        usage: { input_tokens: 75, output_tokens: 30, cache_read_input_tokens: 15 }
+      });
+    }
+  });
+  assert.equal(antTurn.ok, true);
+  assert.equal(Object.hasOwn(antPayload, 'thinking'), false);
+  assert.equal(antPayload.max_tokens, 4096);
+  assert.equal(antTurn.thinking, 'Checking edge cases in parser.');
+  assert.equal(antTurn.text, 'Let me inspect the file.');
+  assert.deepEqual(antTurn.toolCalls, [{ id: 'toolu_1', name: 'read_file', arguments: { path: 'README.md' } }]);
+  assert.deepEqual(antTurn.usage, { inputTokens: 75, outputTokens: 30, cachedInputTokens: 15 });
+
+  // 4. Gemini: extracts part.thought === true separately from text + functionCall, sends no thinkingConfig
+  let gemPayload = null;
+  const gemTurn = await completeAgentTurn({
+    protocol: 'gemini',
+    model: 'gemini-2.5-pro',
+    apiKey: 'AIza-test',
+    messages: [{ role: 'user', content: 'Inspect module' }],
+    tools: sampleTools,
+    fetcher: async (_url, init) => {
+      gemPayload = JSON.parse(init.body);
+      return makeJsonResponse({
+        responseId: 'gem_think_1',
+        candidates: [{
+          content: {
+            parts: [
+              { text: 'Thinking about dependencies.', thought: true },
+              { text: 'Opening the file.' },
+              { functionCall: { id: 'gem_c1', name: 'read_file', args: { path: 'hooks.json' } } }
+            ]
+          }
+        }],
+        usageMetadata: { promptTokenCount: 55, candidatesTokenCount: 18, cachedContentTokenCount: 5 }
+      });
+    }
+  });
+  assert.equal(gemTurn.ok, true);
+  assert.equal(gemPayload.generationConfig, undefined);
+  assert.equal(gemTurn.thinking, 'Thinking about dependencies.');
+  assert.equal(gemTurn.text, 'Opening the file.');
+  assert.deepEqual(gemTurn.toolCalls, [{ id: 'gem_c1', name: 'read_file', arguments: { path: 'hooks.json' } }]);
+  assert.deepEqual(gemTurn.usage, { inputTokens: 55, outputTokens: 18, cachedInputTokens: 5 });
+
+  // 5. Inline <thought>...</thought> is extracted cleanly even without protocol-level reasoning fields
+  const inlineTurn = await completeAgentTurn({
+    protocol: 'openai',
+    model: 'qwen-3',
+    apiKey: 'sk-qwen',
+    messages: [{ role: 'user', content: 'Say hello' }],
+    fetcher: async () => makeJsonResponse({
+      id: 'cmpl_inline',
+      choices: [{ message: { content: '<thought>Greet politely.</thought>\n\nHello there!' } }]
+    })
+  });
+  assert.equal(inlineTurn.ok, true);
+  assert.equal(inlineTurn.thinking, 'Greet politely.');
+  assert.equal(inlineTurn.text, 'Hello there!');
+  assert.deepEqual(inlineTurn.serverToolCalls, []);
+});
+
+test('completeAgentTurn attaches provider-native web search across all 4 protocols and parses serverToolCalls separately from client toolCalls', async () => {
+  clearProviderWebSearchCache();
+  const sampleTools = [{
+    name: 'read_file',
+    description: 'Read a file',
+    parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] }
+  }];
+
+  try {
+    // 1. openai-responses: appends web_search_preview alongside function tools, parses web_search_call + url_citation annotations
+    let respPayload = null;
+    const respTurn = await completeAgentTurn({
+      protocol: 'openai-responses',
+      model: 'gpt-4.1',
+      apiKey: 'sk-resp-ws',
+      messages: [{ role: 'user', content: 'Check Node LTS and inspect package.json' }],
+      tools: sampleTools,
+      enableProviderWebSearch: true,
+      fetcher: async (_url, init) => {
+        respPayload = JSON.parse(init.body);
+        return makeJsonResponse({
+          id: 'resp_ws_1',
+          output: [
+            {
+              id: 'ws_call_1',
+              type: 'web_search_call',
+              status: 'completed',
+              action: { type: 'search', query: 'Node.js latest LTS version' }
+            },
+            {
+              id: 'ws_call_2',
+              type: 'web_search_call',
+              status: 'failed',
+              query: 'broken query'
+            },
+            {
+              type: 'message',
+              content: [{
+                type: 'output_text',
+                text: 'Node 22 is active LTS. Reading package.json next.',
+                annotations: [
+                  { type: 'url_citation', url: 'https://nodejs.org/en/about/previous-releases', title: 'Node.js Releases' },
+                  { type: 'url_citation', url: 'https://nodejs.org/en', title: 'Node.js' }
+                ]
+              }]
+            },
+            {
+              type: 'function_call',
+              call_id: 'fc_read_1',
+              name: 'read_file',
+              arguments: '{"path":"package.json"}'
+            }
+          ],
+          usage: { input_tokens: 120, output_tokens: 45 }
+        });
+      }
+    });
+    assert.equal(respTurn.ok, true);
+    assert.equal(respPayload.tools.length, 2);
+    assert.equal(respPayload.tools[0].type, 'function');
+    assert.deepEqual(respPayload.tools[1], { type: 'web_search_preview' });
+    assert.deepEqual(respTurn.toolCalls, [{ id: 'fc_read_1', name: 'read_file', arguments: { path: 'package.json' } }]);
+    assert.equal(respTurn.serverToolCalls.length, 2);
+    assert.deepEqual(respTurn.serverToolCalls[0], {
+      id: 'ws_call_1',
+      name: 'web_search',
+      args: { query: 'Node.js latest LTS version' },
+      ok: true,
+      summary: 'Node.js latest LTS version',
+      output: 'Node.js Releases - https://nodejs.org/en/about/previous-releases\nNode.js - https://nodejs.org/en'
+    });
+    assert.equal(respTurn.serverToolCalls[1].id, 'ws_call_2');
+    assert.equal(respTurn.serverToolCalls[1].ok, false);
+    assert.equal(respTurn.serverToolCalls[1].summary, 'broken query');
+
+    // 1b. openai-responses solo (no function tools) + url_citation-only fallback when relay omits web_search_call
+    let respSoloPayload = null;
+    const respCiteOnly = await completeAgentTurn({
+      protocol: 'openai-responses',
+      model: 'gpt-4.1',
+      apiKey: 'sk-resp-ws',
+      messages: [{ role: 'user', content: 'Quick lookup' }],
+      tools: [],
+      enableProviderWebSearch: true,
+      fetcher: async (_url, init) => {
+        respSoloPayload = JSON.parse(init.body);
+        return makeJsonResponse({
+          id: 'resp_ws_2',
+          output: [{
+            type: 'message',
+            content: [{
+              type: 'output_text',
+              text: 'Found docs.',
+              annotations: [{ type: 'url_citation', url: 'https://docs.example.com/guide', title: 'Guide' }]
+            }]
+          }]
+        });
+      }
+    });
+    assert.equal(respCiteOnly.ok, true);
+    assert.deepEqual(respSoloPayload.tools, [{ type: 'web_search_preview' }]);
+    assert.equal(respCiteOnly.serverToolCalls.length, 1);
+    assert.equal(respCiteOnly.serverToolCalls[0].name, 'web_search');
+    assert.equal(respCiteOnly.serverToolCalls[0].output, 'Guide - https://docs.example.com/guide');
+
+    // 2. anthropic: appends web_search_20250305 alongside custom tools, pairs server_tool_use + web_search_tool_result
+    let antPayload = null;
+    const antTurn = await completeAgentTurn({
+      protocol: 'anthropic',
+      model: 'claude-sonnet-4-20250514',
+      apiKey: 'sk-ant-ws',
+      messages: [{ role: 'user', content: 'Look up RFC 9110 and check README.md' }],
+      tools: sampleTools,
+      enableProviderWebSearch: true,
+      fetcher: async (_url, init) => {
+        antPayload = JSON.parse(init.body);
+        return makeJsonResponse({
+          id: 'msg_ws_1',
+          content: [
+            { type: 'server_tool_use', id: 'srvtoolu_1', name: 'web_search', input: { query: 'RFC 9110 HTTP semantics' } },
+            {
+              type: 'web_search_tool_result',
+              tool_use_id: 'srvtoolu_1',
+              content: [
+                { type: 'web_search_result', title: 'RFC 9110: HTTP Semantics', url: 'https://www.rfc-editor.org/rfc/rfc9110' },
+                { type: 'web_search_result', title: 'MDN HTTP', url: 'https://developer.mozilla.org/en-US/docs/Web/HTTP' }
+              ]
+            },
+            { type: 'server_tool_use', id: 'srvtoolu_2', name: 'web_search', input: { query: 'rate limited query' } },
+            {
+              type: 'web_search_tool_result',
+              tool_use_id: 'srvtoolu_2',
+              content: { type: 'web_search_tool_result_error', error_code: 'max_uses_exceeded' }
+            },
+            { type: 'text', text: 'Found RFC 9110. Now reading README.md.' },
+            { type: 'tool_use', id: 'toolu_read_1', name: 'read_file', input: { path: 'README.md' } }
+          ],
+          usage: { input_tokens: 200, output_tokens: 80 }
+        });
+      }
+    });
+    assert.equal(antTurn.ok, true);
+    assert.equal(antPayload.tools.length, 2);
+    assert.equal(antPayload.tools[0].name, 'read_file');
+    assert.deepEqual(antPayload.tools[1], { type: 'web_search_20250305', name: 'web_search', max_uses: 5 });
+    assert.deepEqual(antTurn.toolCalls, [{ id: 'toolu_read_1', name: 'read_file', arguments: { path: 'README.md' } }]);
+    assert.deepEqual(antTurn.serverToolCalls, [
+      {
+        id: 'srvtoolu_1',
+        name: 'web_search',
+        args: { query: 'RFC 9110 HTTP semantics' },
+        ok: true,
+        summary: 'RFC 9110 HTTP semantics',
+        output: 'RFC 9110: HTTP Semantics - https://www.rfc-editor.org/rfc/rfc9110\nMDN HTTP - https://developer.mozilla.org/en-US/docs/Web/HTTP'
+      },
+      {
+        id: 'srvtoolu_2',
+        name: 'web_search',
+        args: { query: 'rate limited query' },
+        ok: false,
+        summary: 'rate limited query',
+        output: 'max_uses_exceeded'
+      }
+    ]);
+
+    // 3. gemini: includes { google_search: {} } alongside functionDeclarations AND solo when no function declarations
+    let gemCombinedPayload = null;
+    const gemTurn = await completeAgentTurn({
+      protocol: 'gemini',
+      model: 'gemini-2.5-pro',
+      apiKey: 'AIza-ws',
+      messages: [{ role: 'user', content: 'Check Vite 6 release and read config' }],
+      tools: sampleTools,
+      enableProviderWebSearch: true,
+      fetcher: async (_url, init) => {
+        gemCombinedPayload = JSON.parse(init.body);
+        return makeJsonResponse({
+          responseId: 'gem_ws_1',
+          candidates: [{
+            content: {
+              parts: [
+                { text: 'Checked Vite 6 docs.' },
+                { functionCall: { id: 'gc_1', name: 'read_file', args: { path: 'vite.config.js' } } }
+              ]
+            },
+            groundingMetadata: {
+              webSearchQueries: ['Vite 6 release notes', 'Vite environment API'],
+              groundingChunks: [
+                { web: { title: 'Vite 6.0 is out!', uri: 'https://vite.dev/blog/announcing-vite6' } },
+                { web: { title: 'Vite Docs', uri: 'https://vite.dev/guide/' } }
+              ]
+            }
+          }],
+          usageMetadata: { promptTokenCount: 90, candidatesTokenCount: 30 }
+        });
+      }
+    });
+    assert.equal(gemTurn.ok, true);
+    assert.equal(gemCombinedPayload.tools.length, 2);
+    assert.ok(Array.isArray(gemCombinedPayload.tools[0].functionDeclarations));
+    assert.deepEqual(gemCombinedPayload.tools[1], { google_search: {} });
+    assert.deepEqual(gemTurn.toolCalls, [{ id: 'gc_1', name: 'read_file', arguments: { path: 'vite.config.js' } }]);
+    assert.deepEqual(gemTurn.serverToolCalls, [
+      {
+        id: 'gemini_web_search_1',
+        name: 'web_search',
+        args: { query: 'Vite 6 release notes' },
+        ok: true,
+        summary: 'Vite 6 release notes',
+        output: 'Vite 6.0 is out! - https://vite.dev/blog/announcing-vite6\nVite Docs - https://vite.dev/guide/'
+      },
+      {
+        id: 'gemini_web_search_2',
+        name: 'web_search',
+        args: { query: 'Vite environment API' },
+        ok: true,
+        summary: 'Vite environment API',
+        output: 'Vite 6.0 is out! - https://vite.dev/blog/announcing-vite6\nVite Docs - https://vite.dev/guide/'
+      }
+    ]);
+
+    let gemSoloPayload = null;
+    await completeAgentTurn({
+      protocol: 'gemini',
+      model: 'gemini-2.5-flash',
+      apiKey: 'AIza-ws',
+      messages: [{ role: 'user', content: 'Solo web search' }],
+      tools: [],
+      enableProviderWebSearch: true,
+      fetcher: async (_url, init) => {
+        gemSoloPayload = JSON.parse(init.body);
+        return makeJsonResponse({ candidates: [{ content: { parts: [{ text: 'Done.' }] } }] });
+      }
+    });
+    assert.deepEqual(gemSoloPayload.tools, [{ google_search: {} }]);
+
+    // 4. openai (Chat Completions): only sends web_search_options for search-capable model names,
+    //    omits for standard models, and still parses url_citation annotations and Perplexity citations
+    let oaStdPayload = null;
+    const oaStdTurn = await completeAgentTurn({
+      protocol: 'openai',
+      model: 'gpt-4o',
+      apiKey: 'sk-oa-ws',
+      messages: [{ role: 'user', content: 'Summarize with citations if any' }],
+      tools: sampleTools,
+      enableProviderWebSearch: true,
+      fetcher: async (_url, init) => {
+        oaStdPayload = JSON.parse(init.body);
+        return makeJsonResponse({
+          id: 'cmpl_std_1',
+          choices: [{
+            message: {
+              content: 'Cited answer.',
+              annotations: [{
+                type: 'url_citation',
+                url_citation: { url: 'https://example.com/article', title: 'Example Article' }
+              }]
+            }
+          }]
+        });
+      }
+    });
+    assert.equal(oaStdTurn.ok, true);
+    assert.equal(Object.hasOwn(oaStdPayload, 'web_search_options'), false);
+    assert.deepEqual(oaStdTurn.serverToolCalls, [{
+      id: 'openai_web_search_1',
+      name: 'web_search',
+      args: {},
+      ok: true,
+      summary: '1 cited source',
+      output: 'Example Article - https://example.com/article'
+    }]);
+
+    // Standard model containing substring "research" must NOT match search-capable regex
+    let oaResearchPayload = null;
+    await completeAgentTurn({
+      protocol: 'openai',
+      model: 'deep-research-alpha',
+      apiKey: 'sk-oa-ws',
+      messages: [{ role: 'user', content: 'Test regex boundary' }],
+      enableProviderWebSearch: true,
+      fetcher: async (_url, init) => {
+        oaResearchPayload = JSON.parse(init.body);
+        return makeJsonResponse({ choices: [{ message: { content: 'OK' } }] });
+      }
+    });
+    assert.equal(Object.hasOwn(oaResearchPayload, 'web_search_options'), false);
+
+    // Search-capable models include web_search_options: {} and parse Perplexity citations array
+    for (const searchModel of ['gpt-4o-search-preview', 'openai/gpt-4o:online', 'perplexity/sonar-pro']) {
+      let seenPayload = null;
+      const turn = await completeAgentTurn({
+        protocol: 'openai',
+        model: searchModel,
+        apiKey: 'sk-oa-ws',
+        messages: [{ role: 'user', content: 'Latest news' }],
+        enableProviderWebSearch: true,
+        fetcher: async (_url, init) => {
+          seenPayload = JSON.parse(init.body);
+          return makeJsonResponse({
+            id: 'cmpl_search_1',
+            choices: [{ message: { content: 'Latest summary.' } }],
+            citations: ['https://example.com/a', 'https://example.com/b']
+          });
+        }
+      });
+      assert.equal(turn.ok, true);
+      assert.deepEqual(seenPayload.web_search_options, {});
+      assert.equal(turn.serverToolCalls.length, 1);
+      assert.equal(turn.serverToolCalls[0].summary, '2 cited sources');
+      assert.equal(turn.serverToolCalls[0].output, 'https://example.com/a\nhttps://example.com/b');
+    }
+  } finally {
+    clearProviderWebSearchCache();
+  }
+});
+
+test('completeAgentTurn falls back automatically on HTTP 400/422/501 or payload status error, caches negative result, and preserves AbortSignal and key redaction', async () => {
+  clearProviderWebSearchCache();
+  const sampleTools = [{
+    name: 'read_file',
+    description: 'Read a file',
+    parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] }
+  }];
+
+  try {
+    // 1. openai-responses HTTP 400 fallback + negative cache avoids 400 on second call
+    const respBodies = [];
+    const respFetcher = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      respBodies.push(body);
+      if (body.tools?.some(t => t.type === 'web_search_preview')) {
+        return makeJsonResponse({ error: { message: 'Unsupported tool type web_search_preview' } }, { status: 400 });
+      }
+      return makeJsonResponse({ id: 'resp_ok', output_text: 'Fallback succeeded' });
+    };
+
+    const first = await completeAgentTurn({
+      protocol: 'openai-responses',
+      baseUrl: 'https://relay.example.com/v1',
+      model: 'relay-gpt-5',
+      apiKey: 'sk-relay-secret',
+      messages: [{ role: 'user', content: 'Hello' }],
+      tools: sampleTools,
+      enableProviderWebSearch: true,
+      fetcher: respFetcher
+    });
+    assert.equal(first.ok, true);
+    assert.equal(first.text, 'Fallback succeeded');
+    assert.equal(respBodies.length, 2);
+    assert.equal(respBodies[0].tools.some(t => t.type === 'web_search_preview'), true);
+    assert.equal(respBodies[1].tools.some(t => t.type === 'web_search_preview'), false);
+    assert.equal(respBodies[1].tools.some(t => t.type === 'function' && t.name === 'read_file'), true);
+
+    // Second call hits negative cache: skips web_search_preview directly in 1 request
+    const second = await completeAgentTurn({
+      protocol: 'openai-responses',
+      baseUrl: 'https://relay.example.com/v1',
+      model: 'relay-gpt-5',
+      apiKey: 'sk-relay-secret',
+      messages: [{ role: 'user', content: 'Second call' }],
+      tools: sampleTools,
+      enableProviderWebSearch: true,
+      fetcher: respFetcher
+    });
+    assert.equal(second.ok, true);
+    assert.equal(respBodies.length, 3);
+    assert.equal(respBodies[2].tools.some(t => t.type === 'web_search_preview'), false);
+
+    // Different model on same baseUrl is NOT negatively cached
+    let otherModelSawWebSearch = false;
+    await completeAgentTurn({
+      protocol: 'openai-responses',
+      baseUrl: 'https://relay.example.com/v1',
+      model: 'relay-gpt-5-other',
+      apiKey: 'sk-relay-secret',
+      messages: [{ role: 'user', content: 'Other model' }],
+      tools: sampleTools,
+      enableProviderWebSearch: true,
+      fetcher: async (_url, init) => {
+        const body = JSON.parse(init.body);
+        otherModelSawWebSearch = body.tools.some(t => t.type === 'web_search_preview');
+        return makeJsonResponse({ output_text: 'OK' });
+      }
+    });
+    assert.equal(otherModelSawWebSearch, true);
+
+    // clearProviderWebSearchCache resets cache deterministically
+    clearProviderWebSearchCache();
+    let sawAfterClear = false;
+    await completeAgentTurn({
+      protocol: 'openai-responses',
+      baseUrl: 'https://relay.example.com/v1',
+      model: 'relay-gpt-5',
+      apiKey: 'sk-relay-secret',
+      messages: [{ role: 'user', content: 'After clear' }],
+      enableProviderWebSearch: true,
+      fetcher: async (_url, init) => {
+        const body = JSON.parse(init.body);
+        sawAfterClear = body.tools?.some(t => t.type === 'web_search_preview') === true;
+        return makeJsonResponse({ output_text: 'Restored' });
+      }
+    });
+    assert.equal(sawAfterClear, true);
+
+    // 2. anthropic HTTP 422 fallback retry
+    const antBodies = [];
+    const antRes = await completeAgentTurn({
+      protocol: 'anthropic',
+      baseUrl: 'https://relay.example.com/anthropic',
+      model: 'claude-relay',
+      apiKey: 'sk-ant-relay',
+      messages: [{ role: 'user', content: 'Test 422' }],
+      tools: sampleTools,
+      enableProviderWebSearch: true,
+      fetcher: async (_url, init) => {
+        const body = JSON.parse(init.body);
+        antBodies.push(body);
+        if (body.tools?.some(t => t.type === 'web_search_20250305')) {
+          return makeJsonResponse({ error: { message: 'Unprocessable tool schema' } }, { status: 422 });
+        }
+        return makeJsonResponse({ id: 'msg_ok', content: [{ type: 'text', text: 'Anthropic fallback ok' }] });
+      }
+    });
+    assert.equal(antRes.ok, true);
+    assert.equal(antRes.text, 'Anthropic fallback ok');
+    assert.equal(antBodies.length, 2);
+    assert.equal(antBodies[0].tools.some(t => t.type === 'web_search_20250305'), true);
+    assert.equal(antBodies[1].tools.some(t => t.type === 'web_search_20250305'), false);
+
+    // 3. gemini HTTP 501 AND HTTP 200 JSON payload error with status 400 both fall back cleanly
+    const gemBodies501 = [];
+    const gemRes501 = await completeAgentTurn({
+      protocol: 'gemini',
+      baseUrl: 'https://relay.example.com/gemini/v1beta',
+      model: 'gemini-relay-501',
+      apiKey: 'AIza-relay',
+      messages: [{ role: 'user', content: 'Test 501' }],
+      tools: sampleTools,
+      enableProviderWebSearch: true,
+      fetcher: async (_url, init) => {
+        const body = JSON.parse(init.body);
+        gemBodies501.push(body);
+        if (body.tools?.some(t => Object.hasOwn(t, 'google_search'))) {
+          return makeJsonResponse({ error: { message: 'google_search not implemented' } }, { status: 501 });
+        }
+        return makeJsonResponse({ candidates: [{ content: { parts: [{ text: 'Gemini 501 fallback ok' }] } }] });
+      }
+    });
+    assert.equal(gemRes501.ok, true);
+    assert.equal(gemRes501.text, 'Gemini 501 fallback ok');
+    assert.equal(gemBodies501.length, 2);
+    assert.equal(gemBodies501[1].tools.some(t => Object.hasOwn(t, 'google_search')), false);
+
+    const gemBodiesPayloadErr = [];
+    const gemResPayloadErr = await completeAgentTurn({
+      protocol: 'gemini',
+      baseUrl: 'https://relay.example.com/gemini/v1beta',
+      model: 'gemini-relay-payload400',
+      apiKey: 'AIza-relay',
+      messages: [{ role: 'user', content: 'Test payload 400' }],
+      enableProviderWebSearch: true,
+      fetcher: async (_url, init) => {
+        const body = JSON.parse(init.body);
+        gemBodiesPayloadErr.push(body);
+        if (body.tools?.some(t => Object.hasOwn(t, 'google_search'))) {
+          return makeJsonResponse({ error: { code: 400, message: 'google_search not supported' } }, { status: 200 });
+        }
+        return makeJsonResponse({ candidates: [{ content: { parts: [{ text: 'Gemini payload fallback ok' }] } }] });
+      }
+    });
+    assert.equal(gemResPayloadErr.ok, true);
+    assert.equal(gemResPayloadErr.text, 'Gemini payload fallback ok');
+    assert.equal(gemBodiesPayloadErr.length, 2);
+    assert.equal(gemBodiesPayloadErr[1].tools, undefined);
+
+    // 4. Standard openai model without web_search_options does NOT retry on 400 and redacts API key
+    let std400Count = 0;
+    const std400 = await completeAgentTurn({
+      protocol: 'openai',
+      model: 'gpt-4o',
+      apiKey: 'sk-never-leak-me',
+      messages: [{ role: 'user', content: 'Bad req' }],
+      enableProviderWebSearch: true,
+      fetcher: async () => {
+        std400Count += 1;
+        return makeJsonResponse({ error: { message: 'Invalid request for key sk-never-leak-me' } }, { status: 400 });
+      }
+    });
+    assert.equal(std400.ok, false);
+    assert.equal(std400.status, 400);
+    assert.equal(std400Count, 1);
+    assert.deepEqual(std400.serverToolCalls, []);
+    assert.equal(std400.error.includes('sk-never-leak-me'), false);
+    assert.ok(std400.error.includes('[REDACTED]'));
+
+    // 5. AbortSignal aborted during first 400 prevents retry cleanly
+    const ac = new AbortController();
+    let abortAttempts = 0;
+    const abortRes = await completeAgentTurn({
+      protocol: 'openai-responses',
+      baseUrl: 'https://relay.example.com/v1',
+      model: 'abort-check-model',
+      apiKey: 'sk-abort',
+      messages: [{ role: 'user', content: 'Abort test' }],
+      enableProviderWebSearch: true,
+      signal: ac.signal,
+      fetcher: async () => {
+        abortAttempts += 1;
+        ac.abort('cancelled');
+        return makeJsonResponse({ error: { message: 'Unsupported tool' } }, { status: 400 });
+      }
+    });
+    assert.equal(abortRes.ok, false);
+    assert.equal(abortRes.code, 'ABORT_ERR');
+    assert.equal(abortAttempts, 1);
+
+    // 6. Combined temperature 400 + web_search 400 omits temperature without re-sending it on web search retry
+    const comboPayloads = [];
+    const comboRes = await completeAgentTurn({
+      protocol: 'anthropic',
+      baseUrl: 'https://relay.example.com/anthropic',
+      model: 'claude-temp-ws-combo',
+      apiKey: 'sk-combo',
+      temperature: 0.2,
+      messages: [{ role: 'user', content: 'Combo test' }],
+      enableProviderWebSearch: true,
+      fetcher: async (_url, init) => {
+        const body = JSON.parse(init.body);
+        comboPayloads.push(body);
+        if (Object.hasOwn(body, 'temperature')) {
+          return makeJsonResponse({ error: { message: 'Unsupported parameter: temperature' } }, { status: 400 });
+        }
+        if (body.tools?.some(t => t.type === 'web_search_20250305')) {
+          return makeJsonResponse({ error: { message: 'web_search not enabled' } }, { status: 400 });
+        }
+        return makeJsonResponse({ id: 'msg_combo', content: [{ type: 'text', text: 'Combo ok' }] });
+      }
+    });
+    assert.equal(comboRes.ok, true);
+    assert.equal(comboRes.text, 'Combo ok');
+    assert.equal(comboPayloads.length, 3);
+    assert.equal(Object.hasOwn(comboPayloads[0], 'temperature'), true);
+    assert.equal(Object.hasOwn(comboPayloads[1], 'temperature'), false);
+    assert.equal(comboPayloads[1].tools.some(t => t.type === 'web_search_20250305'), true);
+    assert.equal(Object.hasOwn(comboPayloads[2], 'temperature'), false);
+    assert.equal(comboPayloads[2].tools, undefined);
+  } finally {
+    clearProviderWebSearchCache();
+  }
 });
 
 // ============================================================================

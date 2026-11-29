@@ -113,7 +113,7 @@
 - **Overview progress and taskbar unread badges**: Parses native step checklists in Overview with a 3D particle orb, 20-dot progress bar, collapsible quotas, narrow-window pinning, and single-line subagent stats; shows `(N)` unread counts in the window title when background chats finish.
 - **Multi-account switching and no-TUN proxy (off by default)**: Isolates multiple Google accounts locally via Windows Credential Manager, macOS Keychain, or Linux Secret Service (with optional auto-switch on depletion); routes only Antigravity through HTTP/SOCKS5 with one-click proxy auto-detection, connectivity testing, and Force HTTP/1.1.
 - **SSH remote and WSL2 support**: Reads remote session and dashboard telemetry in desktop `SSH` windows over local OpenSSH without installing anything on the server; handles Windows + WSL2 cross-system CDP bridging (NAT and Mirrored), credential isolation, and relaunches.
-- **Experimental AI features (off by default)**: Includes Thinking translation (built-in login-free translation or custom AI streaming, bilingual view, optional step summary translation), composer `Tab` intent prediction, and multi-protocol custom providers (OpenAI, OpenAI Responses, Anthropic, Gemini).
+- **Experimental AI features (off by default)**: Includes **Subagents (Powertools)** (delegate local repository tasks via official MCP to local OpenAI Codex or custom provider models with a docked side pane, full-screen workspace, context ring, speed telemetry, and provider-native web search), Thinking translation (built-in login-free translation or custom AI streaming, bilingual view, optional step summary translation), composer `Tab` intent prediction, and multi-protocol custom providers (OpenAI, OpenAI Responses, Anthropic, Gemini).
 
 ---
 
@@ -235,6 +235,7 @@ Every option applies live across the 6 categorized tabs in **Powertools -> Setti
 | --- | --- | --- |
 | Thinking translation | Off | Translates thinking blocks via built-in free engine or custom AI model (translated-only or bilingual, optional step summary translation) |
 | Composer intent prediction | Off | Shows inline `Tab` follow-up suggestions in idle empty composers (requires a custom AI model) |
+| Subagents (Powertools) | Off | Delegates local repository tasks via official MCP to local OpenAI Codex (dynamic models & per-model reasoning effort) or custom providers, with docked pane, native tab, and full-screen workspace |
 | Custom providers & model selection | - | Manage OpenAI, OpenAI Responses, Anthropic, and Gemini providers and assign models per task |
 
 ### Environment variables & paths
@@ -252,6 +253,11 @@ Every option applies live across the 6 categorized tabs in **Powertools -> Setti
 ---
 
 ## Changelog
+
+### v2.18.0
+- **Subagents (Powertools) (Beta, off by default)**: Delegates local repository read/write, test, and review tasks via official MCP (`agy-powertools_external`) and a progressive Skill to local OpenAI Codex (auto-detecting standalone `codex` CLI and Windows Store / macOS `Codex Desktop` binaries with exact-case dynamic model discovery and per-model reasoning effort) or 4-protocol custom providers, with zero `PreInvocation` hook overhead.
+- **Native docked side pane, tabs, and full-screen workspace**: Adds a compact 32px `Subagents (Powertools)` section in Overview with context rings and exact model pills; clicking opens a docked pane integrated with the native aux-pane tab bar or expands to a full-screen workspace reusing native Markdown, collapsibles, and user bubbles for thinking, tool calls, `+X -Y` file diffs, context/speed popovers, follow-up messaging, and copyable Codex terminal resume commands.
+- **Upgraded Direct-API workspace tools & provider-native web search**: Direct-API subagents feature line-numbered reads, glob/grep search, LCS line-diff accounting, parallel read-only tool calls, atomic per-step session persistence, and provider-native web search across OpenAI, OpenAI Responses, Anthropic, and Gemini with automatic fallback caching.
 
 ### v2.17.3
 - **Auto-attach long pasted text (#135)**: Off by default; configurable threshold (`1,000`–`8,000` chars) under **Stats & Chat**. Converts long pasted logs or code into private `.txt` attachments without touching the workspace, falling back to native paste on oversized or restricted inputs.

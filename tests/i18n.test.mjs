@@ -1099,3 +1099,106 @@ test('Wave 2 proxy auto-detect (PR #155) and long paste auto-attach (Issue #135)
     }
   }
 });
+
+test('v2.18.0 Powertools Subagents and Full-Screen Workspace strings localize cleanly across all 12 languages without forbidden dots', () => {
+  const source = readFileSync('lib/native-i18n.js', 'utf8');
+  const doc = { nodeType: 9, createTreeWalker: () => ({ nextNode: () => null }), querySelectorAll: () => [] };
+  const ctx = vm.createContext({
+    document: doc,
+    NodeFilter: { SHOW_TEXT: 4 },
+    MutationObserver: class { observe() {} disconnect() {} },
+    __agyToZhTw: toZhTw
+  });
+  vm.runInContext(source, ctx);
+  const { uiText } = ctx.__agyI18n;
+  const forbiddenDot = /[\u00b7\u2022\u2027\u30fb]/u;
+
+  const pairs = [
+    ['子智能体 (Powertools)', '子智能體 (Powertools)', 'Subagents (Powertools)'],
+    ['开启后允许通过官方 MCP 将本地代码库读写、测试与审查任务委派给本机 Codex 或自定义供应商模型，默认关闭。', '開啟後允許透過官方 MCP 將本機程式碼庫讀寫、測試與審查任務委派給本機 Codex 或自訂供應商模型，預設關閉。', 'Allow delegating local repository read/write, test, and review tasks to local Codex or custom provider models via official MCP; disabled by default.'],
+    ['执行模型', '執行模型', 'Execution model'],
+    ['工作区权限', '工作區權限', 'Workspace permission'],
+    ['仅读取、搜索与审查，不修改文件。', '僅讀取、搜尋與審查，不修改檔案。', 'Read, search, and review only; never modifies files.'],
+    ['允许在工作区内读写文件，不运行命令。', '允許在工作區內讀寫檔案，不執行命令。', 'Allow reading and editing workspace files without running commands.'],
+    ['允许修改工作区代码并运行终端命令。', '允許修改工作區程式碼並執行終端命令。', 'Allow editing workspace code and running terminal commands.'],
+    ['收起子智能体', '收起子智能體', 'Show fewer subagents'],
+    ['返回对话', '返回對話', 'Back to chat'],
+    ['完整管理页', '完整管理頁', 'Full dashboard'],
+    ['清空已完成', '清空已完成', 'Clear completed'],
+    ['只读', '唯讀', 'Read-only'],
+    ['编辑代码', '編輯程式碼', 'Edit code'],
+    ['编辑与命令', '編輯與命令', 'Edit & run'],
+    ['切换子智能体', '切換子智能體', 'Switch subagent'],
+    ['展开全屏', '展開全螢幕', 'Expand full screen'],
+    ['收起到侧栏', '收起到側邊欄', 'Dock to side pane'],
+    ['关闭面板', '關閉面板', 'Close pane'],
+    ['拖动调整宽度', '拖曳調整寬度', 'Drag to resize'],
+    ['参数', '參數', 'Arguments'],
+    ['正在执行…', '正在執行…', 'Running…'],
+    ['向子智能体发消息…', '向子智能體發訊息…', 'Message subagent…'],
+    ['发送中…', '傳送中…', 'Sending…'],
+    ['发送失败', '傳送失敗', 'Failed to send message'],
+    ['暂无子智能体运行记录', '暫無子智能體執行記錄', 'No subagent runs yet'],
+    ['在对话中委派外部子智能体任务后，进度、思考过程与文件更改将在此实时展示。', '在對話中委派外部子智能體任務後，進度、思考過程與檔案更改將在此實時展示。', 'Once a subagent task is delegated from a conversation, live progress, thinking, and file changes will appear here.'],
+    ['推理强度', '推理強度', 'Reasoning effort'],
+    ['模型默认', '模型預設', 'Model default'],
+    ['本机 Codex', '本機 Codex', 'Local Codex'],
+    ['Codex 默认', 'Codex 預設', 'Codex default'],
+    ['复制终端接管命令', '複製終端接管命令', 'Copy resume command'],
+    ['刷新模型目录', '重新整理模型目錄', 'Refresh model catalog'],
+    ['缓存复用', '快取複用', 'Cache reuse'],
+    ['累计输入', '累計輸入', 'Total input'],
+    ['累计输出', '累計輸出', 'Total output'],
+    ['生成速度', '生成速度', 'Generation speed'],
+    ['总用时', '總用時', 'Total time']
+  ];
+
+  for (const [zh, tw, en] of pairs) {
+    assert.equal(uiText(zh, en, 'zh-CN'), zh);
+    assert.equal(uiText(zh, en, 'zh-TW'), tw);
+    assert.equal(uiText(zh, en, 'en'), en);
+    assert.doesNotMatch(zh, forbiddenDot);
+    assert.doesNotMatch(tw, forbiddenDot);
+    assert.doesNotMatch(en, forbiddenDot);
+  }
+
+  const obsoleteKeys = [
+    'ChatGPT Plan',
+    'ChatGPT subscription sign-in',
+    'Sign in with ChatGPT',
+    'External subagent collaboration',
+    'On demand',
+    'Prefer external',
+    'Local CLIs',
+    'Re-detect local CLIs',
+    'Low effort',
+    'Medium effort',
+    'High effort',
+    'XHigh effort',
+    'Codex model override (optional)',
+    'Leave blank to follow config.toml',
+    'External Runs',
+    'Clear history',
+    'Default worker target',
+    'Blind parallel review targets',
+    'Live external workers',
+    'Read-only research & review',
+    'Allow editing workspace code',
+    'Allow code edits & running commands'
+  ];
+
+  for (const lang of packLanguages) {
+    const pack = getLocalePack(lang);
+    ctx.__agyLocalePack = pack;
+    for (const [zh, , en] of pairs) {
+      assert.ok(Object.hasOwn(pack.uiEntries, en) && pack.uiEntries[en]?.trim(), `${lang}: missing uiEntries[${en}]`);
+      const rendered = uiText(zh, en, lang);
+      assert.equal(rendered, pack.uiEntries[en], `${lang}: uiText mismatch for ${en}`);
+      assert.notEqual(rendered, en, `${lang}: untranslated ${en}`);
+      assert.doesNotMatch(rendered, forbiddenDot, `${lang}: forbidden dot in ${en}`);
+    }
+    for (const obsolete of obsoleteKeys) {
+      assert.equal(Object.hasOwn(pack.uiEntries, obsolete), false, `${lang}: obsolete key ${obsolete} must be removed`);
+    }
+  }
+});

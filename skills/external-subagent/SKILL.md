@@ -1,0 +1,50 @@
+---
+name: external-subagent
+description: Delegate local-codebase coding, refactoring, debugging, testing, or second-opinion review directly to the user's configured Direct-API model or Native OpenAI Codex engine via the zero-hook agy-powertools_external MCP server.
+---
+
+# External Subagent Delegation (Zero-Hook MCP)
+
+Use this skill to delegate local-codebase subtasks or second-opinion reviews directly to the user's configured Direct-API custom provider model or Native OpenAI Codex engine (`子智能体 (Powertools)`) through `call_mcp_tool` on server `agy-powertools_external`. No PreInvocation hooks or wrapper subagents are required.
+
+## 1. When to Delegate vs Keep on Parent Agent
+
+- **Delegate to `agy-powertools_external`**:
+  - Local codebase exploration, reading, searching, coding, refactoring, debugging, test execution, and independent code reviews.
+  - Parallel independent slices across separate files or modules.
+- **Keep on the parent agent**:
+  - Browser automation, `search_web`, and third-party MCP servers or external SaaS integrations.
+  - Direct-API external subagents use local workspace tools (`list_dir`, `glob_files`, `search_files`, `read_file`, `edit_file`, `write_file`, `run_command`), while Native Codex workers run inside Codex's own sandbox (`read-only` or `workspace-write`).
+
+## 2. Available MCP Tools (`agy-powertools_external`)
+
+Call these 3 tools directly with `call_mcp_tool`:
+
+1. `external_list_workers`
+   - Checks whether external subagents are enabled (`enabled: true/false`), inspects the user's configured default target and permission ceiling, reports local OpenAI Codex availability plus its dynamic `codex.models` catalog (with exact case-sensitive slugs and per-model `supportedReasoningEfforts`), lists Direct-API providers, and returns live `activeWorkers` and `recentWorkers` (with context window occupancy and output speed telemetry).
+   - Optional argument: `forceCodexCatalog` (boolean, bypasses the 60s Codex catalog cache).
+2. `external_ask`
+   - Fast single-turn question, architecture check, or second-opinion request across Direct-API or Native Codex targets.
+   - Arguments: `prompt` (required), plus optional `target`, `systemPrompt`, `reasoningEffort` (for Codex targets), `timeoutMs`.
+3. `external_worker_run`
+   - Full autonomous workspace subagent with live session persistence, diff tracking, and context window / tok/s telemetry.
+   - Arguments: `prompt` (required), plus optional `target`, `sessionId` (to continue an existing Direct-API or Codex session with full history), `role`, `cwd`, `permission`, `reasoningEffort` (for Codex targets), `maxSteps`, `timeoutMs`.
+
+## 3. Target Formats and Exact Model Slugs
+
+- **Direct-API target**: `<providerId>::<model>` across the 4 Direct-API protocols (`openai`, `openai-responses`, `anthropic`, `gemini`).
+- **Native OpenAI Codex targets**:
+  - `codex::default` uses the user's local Codex CLI/Desktop default model from `~/.codex/config.toml`.
+  - `codex::<exact_slug>` targets a specific Codex model. Always preserve the **exact case-sensitive slug** returned by `external_list_workers` (for example `codex::cpa/gpt-6.2-astra` or `codex::cpa/GPT-6.2-Astra`); never lowercase or rewrite model IDs.
+  - Pass `reasoningEffort` only with an effort value listed in that model's `supportedReasoningEfforts` (for example `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`). Omit it to use the user's configured `externalCodexEffort` or the model default.
+
+## 4. Parallel Tasks and Multi-Turn Follow-Ups
+
+- **Fresh task**: call `external_worker_run({ prompt, cwd, role, permission })` (omit `target` to use the user's configured default target).
+- **Parallel tasks**: issue multiple `call_mcp_tool` calls to `external_worker_run` or `external_ask` in the same turn to run independent workers concurrently.
+- **Follow-up on an existing session**: pass the returned `sessionId` back into `external_worker_run({ sessionId, prompt })` to continue that session automatically (Direct-API replays persisted messages; Native Codex runs `codex exec resume` on the stored thread ID).
+
+## 5. Permission Ceiling and Disabled State
+
+- External subagents run only when enabled in Powertools Settings (`externalSubagents: true`). When turned off, `external_ask` and `external_worker_run` return `{ ok: false, code: "disabled", error: "Powertools external subagents are disabled in Settings." }`.
+- Permission tiers are strictly clamped downward to the user's configured `externalPermission` ceiling (`read-only`, `workspace-write`, `workspace-exec`). Native Codex maps `read-only` to `-s read-only` and `workspace-write`/`workspace-exec` to `-s workspace-write`, never bypassing approvals or sandboxing. Request only the minimum tier needed for the task.

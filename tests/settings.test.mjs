@@ -11,6 +11,7 @@ import {
   DEFAULT_SETTINGS,
   detectSystemLanguage,
   exportSettingsPayload,
+  EXTERNAL_PERMISSIONS,
   NON_PORTABLE_SETTING_KEYS,
   sanitizeImportedSettings,
   SETTINGS_EXPORT_FORMAT,
@@ -959,4 +960,128 @@ test('PR #155 native-host proxy.detect RPC returns detected proxies locally and 
   assert.equal(sshRes.detectCalls, 0);
   assert.deepEqual(sshRes.reply, { ok: false, code: 'SSH_UNSUPPORTED' });
   assert.equal(/[\u4e00-\u9fff]/.test(JSON.stringify(sshRes.reply)), false);
+});
+
+test('External subagent settings default safely, validate externalCodexEffort, strip legacy collab/effort/review keys, and stay non-portable', () => {
+  assert.deepEqual([...EXTERNAL_PERMISSIONS], ['read-only', 'workspace-write', 'workspace-exec']);
+  assert.equal(DEFAULT_SETTINGS.externalSubagents, false);
+  assert.equal(DEFAULT_SETTINGS.externalWorkerTarget, '');
+  assert.equal(DEFAULT_SETTINGS.externalPermission, 'read-only');
+  assert.equal(DEFAULT_SETTINGS.externalCodexEffort, '');
+  assert.equal(Object.hasOwn(DEFAULT_SETTINGS, 'externalCollabMode'), false);
+  assert.equal(Object.hasOwn(DEFAULT_SETTINGS, 'externalReasoningEffort'), false);
+  assert.equal(Object.hasOwn(DEFAULT_SETTINGS, 'externalReviewTargets'), false);
+
+  for (const key of ['externalSubagents', 'externalWorkerTarget', 'externalPermission', 'externalCodexEffort']) {
+    assert.equal(NON_PORTABLE_SETTING_KEYS.has(key), true, `${key} must be non-portable`);
+  }
+  for (const legacyKey of ['externalCollabMode', 'externalReasoningEffort', 'externalReviewTargets']) {
+    assert.equal(NON_PORTABLE_SETTING_KEYS.has(legacyKey), false, `legacy ${legacyKey} must not remain in NON_PORTABLE_SETTING_KEYS`);
+  }
+
+  const dir = mkdtempSync(join(tmpdir(), 'agy-ext-settings-'));
+  try {
+    const store = createSettingsStore(dir);
+    assert.equal(store.get().externalSubagents, false);
+    assert.equal(store.get().externalWorkerTarget, '');
+    assert.equal(store.get().externalPermission, 'read-only');
+    assert.equal(store.get().externalCodexEffort, '');
+
+    const maxTarget = `prov_${'a'.repeat(195)}`;
+    assert.equal(maxTarget.length, 200);
+    const updated = store.set({
+      externalSubagents: true,
+      externalWorkerTarget: `  ${maxTarget}  `,
+      externalPermission: 'workspace-write',
+      externalCodexEffort: '  xhigh  '
+    });
+    assert.equal(updated.externalSubagents, true);
+    assert.equal(updated.externalWorkerTarget, maxTarget);
+    assert.equal(updated.externalPermission, 'workspace-write');
+    assert.equal(updated.externalCodexEffort, 'xhigh');
+
+    for (const effort of ['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']) {
+      assert.equal(store.set({ externalCodexEffort: effort }).externalCodexEffort, effort);
+    }
+
+    store.set({
+      externalSubagents: true,
+      externalWorkerTarget: 'codex::cpa/GPT-6.2-Astra',
+      externalPermission: 'workspace-exec',
+      externalCodexEffort: 'ultra'
+    });
+    const reloaded = createSettingsStore(dir).get();
+    assert.equal(reloaded.externalSubagents, true);
+    assert.equal(reloaded.externalWorkerTarget, 'codex::cpa/GPT-6.2-Astra');
+    assert.equal(reloaded.externalPermission, 'workspace-exec');
+    assert.equal(reloaded.externalCodexEffort, 'ultra');
+
+    // Legacy settings.json containing externalCollabMode / externalReasoningEffort / externalReviewTargets loads cleanly and strips removed keys
+    writeFileSync(
+      join(dir, 'settings.json'),
+      JSON.stringify({
+        ...reloaded,
+        externalCollabMode: 'prefer_external',
+        externalReasoningEffort: 'xhigh',
+        externalReviewTargets: ['cli::codex', 'cli::claude']
+      }, null, 2)
+    );
+    const legacyLoaded = createSettingsStore(dir).get();
+    assert.equal(Object.hasOwn(legacyLoaded, 'externalCollabMode'), false);
+    assert.equal(Object.hasOwn(legacyLoaded, 'externalReasoningEffort'), false);
+    assert.equal(Object.hasOwn(legacyLoaded, 'externalReviewTargets'), false);
+    assert.equal(legacyLoaded.externalSubagents, true);
+    assert.equal(legacyLoaded.externalWorkerTarget, 'codex::cpa/GPT-6.2-Astra');
+    assert.equal(legacyLoaded.externalPermission, 'workspace-exec');
+    assert.equal(legacyLoaded.externalCodexEffort, 'ultra');
+
+    const before = readFileSync(join(dir, 'settings.json'), 'utf8');
+    for (const bad of [
+      { externalSubagents: 'yes' },
+      { externalSubagents: 1 },
+      { externalPermission: 'root' },
+      { externalPermission: 2 },
+      { externalWorkerTarget: 'x'.repeat(201) },
+      { externalWorkerTarget: 'prov_1::model\nrm' },
+      { externalWorkerTarget: 123 },
+      { externalCodexEffort: 'a'.repeat(33) },
+      { externalCodexEffort: 'high;rm' },
+      { externalCodexEffort: 'low medium' },
+      { externalCodexEffort: 'high\n' },
+      { externalCodexEffort: 42 },
+      { externalCollabMode: 'on_demand' },
+      { externalReasoningEffort: 'high' },
+      { externalReviewTargets: ['cli::codex'] }
+    ]) {
+      assert.throws(() => store.set(bad), /设置/, `expected rejection for ${JSON.stringify(bad)}`);
+    }
+    assert.equal(readFileSync(join(dir, 'settings.json'), 'utf8'), before);
+
+    // Non-portable exclusion on export & import prevents imported settings from silently enabling subagents/permissions
+    const exported = exportSettingsPayload(store.get());
+    for (const key of ['externalSubagents', 'externalWorkerTarget', 'externalPermission', 'externalCodexEffort', 'externalCollabMode', 'externalReasoningEffort', 'externalReviewTargets']) {
+      assert.equal(Object.hasOwn(exported.settings, key), false, `exported settings must exclude ${key}`);
+    }
+    const sanitized = sanitizeImportedSettings({
+      format: SETTINGS_EXPORT_FORMAT,
+      schemaVersion: 1,
+      settings: {
+        externalSubagents: true,
+        externalWorkerTarget: 'codex::cpa/GPT-6.2-Astra',
+        externalPermission: 'workspace-exec',
+        externalCodexEffort: 'ultra',
+        externalCollabMode: 'prefer_external',
+        externalReasoningEffort: 'high',
+        externalReviewTargets: ['cli::codex'],
+        compact: false
+      }
+    });
+    assert.deepEqual(sanitized.patch, { compact: false });
+    assert.deepEqual(
+      sanitized.skippedKeys.sort(),
+      ['externalCodexEffort', 'externalCollabMode', 'externalPermission', 'externalReasoningEffort', 'externalReviewTargets', 'externalSubagents', 'externalWorkerTarget']
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
