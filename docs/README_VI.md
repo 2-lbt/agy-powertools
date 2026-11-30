@@ -229,6 +229,18 @@ Mọi thiết lập áp dụng trực tiếp trong **Powertools -> Cài đặt**
 <a id="lich-su-phien-ban"></a>
 ## Lịch sử phiên bản
 
+### v2.19.2
+
+**Tính năng mới**
+- `updates` Bổ sung kênh cập nhật kép "Ổn định (Stable)" / "Beta" trong **Cài đặt -> Giới thiệu** với so sánh phiên bản phát hành trước theo SemVer 2.0, cô lập bộ nhớ đệm theo từng kênh, không hạ phiên bản khi chuyển về Ổn định và huy hiệu Beta gọn nhẹ
+- `progress` Bổ sung công tắc phụ "Hiển thị quả cầu trạng thái 3D" (`progressOrb`) bên dưới mục "Tiến độ tác vụ" để tắt canvas quả cầu 3D và dừng gọn vòng lặp hoạt ảnh mà không gây xô lệch bố cục (#205, cảm ơn @lkw0831)
+
+**Sửa lỗi**
+- `updates` Tự động dự phòng sang proxy hệ thống của hệ điều hành (Windows/macOS/Linux) khi proxy không cần TUN của Powertools và các biến môi trường proxy đều chưa được thiết lập, đồng thời tự động chuyển sang kết nối trực tiếp nếu không thể truy cập proxy hệ thống (#203, cảm ơn @notsoabstract)
+- `sidebar` Sửa lỗi thẻ xem trước phản hồi khi di chuột trên thanh bên bị kẹt mở khi rời chuột trong vòng 150ms hoặc di chuyển qua phần tử không phải dòng hội thoại, bổ sung lớp kiểm tra ranh giới khi di chuyển con trỏ và cơ chế dọn dẹp thẻ mồ côi (#207, cảm ơn @Hibioru421)
+- `sidebar` Sửa lỗi tùy chọn "Ẩn vòng xoay 4 chấm mặc định" không ẩn được vòng xoay của nhóm theo dõi và vòng xoay trên các dòng tác vụ con/tác nhân phụ đang chạy (#202, cảm ơn @foreverchen9)
+- `host` Bổ sung dấu vân tay nội dung `bundleHash` cho cơ chế tiêm trực tiếp để các lần cài đặt ghi đè cùng phiên bản tự nạp lại giao diện ngay lập tức mà không cần khởi động lại
+
 ### v2.19.1
 
 **Tính năng mới**

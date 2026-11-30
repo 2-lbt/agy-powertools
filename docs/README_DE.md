@@ -224,6 +224,18 @@ Alle Einstellungen greifen sofort unter **Powertools -> Einstellungen** und werd
 
 ## Changelog
 
+### v2.19.2
+
+**Neue Funktionen**
+- `updates` Fügt unter **Einstellungen -> Über** die beiden Update-Kanäle „Stabil“ und „Beta“ mit Vorabversionsvergleich nach SemVer 2.0, kanalgetrennter Cache-Isolierung, Wechsel zurück zu „Stabil“ ohne Downgrade und kompakten Beta-Abzeichen hinzu
+- `progress` Ergänzt unter „Aufgabenfortschritt“ den Unter-Umschalter „3D-Statuskugel anzeigen“ (`progressOrb`), um den 3D-Kugel-Canvas zu deaktivieren und seine Animationsschleife sauber ohne Layout-Verschiebungen zu stoppen (#205, danke an @lkw0831)
+
+**Fehlerbehebungen**
+- `updates` Greift automatisch auf den Betriebssystem-Systemproxy (Windows/macOS/Linux) zurück, wenn der Powertools-Proxy ohne TUN und Umgebungs-Proxys nicht gesetzt sind, und fällt automatisch auf direkte Verbindungen zurück, falls der Systemproxy nicht erreichbar ist (#203, danke an @notsoabstract)
+- `sidebar` Behebt, dass Hover-Antwortvorschaukarten in der Seitenleiste offen hängen bleiben, wenn der Mauszeiger innerhalb von 150ms oder über Nicht-Zeilen-Ziele wegbewegt wird, und ergänzt Pointer-Move-Bereichsprüfungen sowie eine Bereinigung verwaister Karten (#207, danke an @Hibioru421)
+- `sidebar` Behebt, dass „Nativen Vier-Punkte-Spinner ausblenden“ den Spinner der Überwachungsgruppe sowie die Spinner aktiver Unteraufgaben- und Subagenten-Zeilen nicht ausblendete (#202, danke an @foreverchen9)
+- `host` Ergänzt `bundleHash`-Inhalts-Fingerprinting für die Live-Injektion, damit Überschreib-Installationen derselben Version die Benutzeroberfläche sofort ohne Neustart im laufenden Betrieb neu laden
+
 ### v2.19.1
 
 **Neue Funktionen**

@@ -215,6 +215,18 @@ Her ayar **Powertools -> Ayarlar** altında canlı olarak uygulanır ve otomatik
 <a id="surum-notlari"></a>
 ## Sürüm Notları
 
+### v2.19.2
+
+**Yeni Özellikler**
+- `updates` **Ayarlar -> Hakkında** bölümüne SemVer 2.0 ön sürüm karşılaştırması, kanala göre önbellek yalıtımı, Kararlı kanala dönerken sürüm düşürmeme davranışı ve kompakt Beta rozetleriyle "Kararlı (Stable)" / "Beta" çift güncelleme kanalı eklendi
+- `progress` "Görev ilerlemesi" altına, düzen kaymasına yol açmadan 3D küre tuvalini devre dışı bırakıp animasyon döngüsünü temiz biçimde durduran "3D durum küresini göster" (`progressOrb`) alt anahtarı eklendi (#205, teşekkürler @lkw0831)
+
+**Hata Düzeltmeleri**
+- `updates` Powertools TUN'suz proxy ve ortam değişkeni proxy'leri ayarlanmadığında işletim sistemi proxy'sine (Windows/macOS/Linux) otomatik geri dönüş, sistem proxy'sine ulaşılamadığında ise doğrudan bağlantıya otomatik geçiş sağlandı (#203, teşekkürler @notsoabstract)
+- `sidebar` 150ms içinde ayrılma veya satır dışı hedeflere geçiş sırasında kenar çubuğu üzerine gelince yanıt önizleme kartlarının açık takılı kalması düzeltildi; işaretçi hareketi sınır korumaları ve sahipsiz kart temizliği eklendi (#207, teşekkürler @Hibioru421)
+- `sidebar` "Yerel dört nokta döndürücüyü gizle" seçeneğinin izleme grubu döndürücüsü ile etkin alt görev ve alt ajan satırı döndürücülerini gizleyememesi düzeltildi (#202, teşekkürler @foreverchen9)
+- `host` Aynı sürümün üzerine yazarak yapılan kurulumların yeniden başlatma gerekmeden arayüzü anında yeniden yüklemesi için canlı enjeksiyona `bundleHash` içerik parmak izi eklendi
+
 ### v2.19.1
 
 **Yeni Özellikler**

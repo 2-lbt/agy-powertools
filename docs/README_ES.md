@@ -224,6 +224,18 @@ Cada ajuste se aplica al instante en **Powertools -> Configuración** y se guard
 
 ## Registro de cambios
 
+### v2.19.2
+
+**Novedades**
+- `updates` Añade en **Configuración -> Acerca de** los dos canales de actualización «Estable» y «Beta» con comparación de versiones preliminares SemVer 2.0, aislamiento de caché por canal, regreso a «Estable» sin degradar versión e insignias compactas de Beta
+- `progress` Añade el subinterruptor «Mostrar esfera de estado 3D» (`progressOrb`) bajo «Progreso de tareas» para desactivar el lienzo de la esfera 3D y detener limpiamente su bucle de animación sin desplazamientos de diseño (#205, gracias a @lkw0831)
+
+**Correcciones**
+- `updates` Recurre automáticamente al proxy del sistema operativo (Windows/macOS/Linux) cuando el proxy sin TUN de Powertools y los proxies de entorno no están configurados, con respaldo automático a conexión directa si el proxy del sistema no es accesible (#203, gracias a @notsoabstract)
+- `sidebar` Corrige las tarjetas de vista previa de respuestas al pasar el cursor en la barra lateral que quedaban bloqueadas abiertas al salir en menos de 150ms o sobre elementos ajenos a la fila, añadiendo comprobaciones de límites en el movimiento del puntero y limpieza de tarjetas huérfanas (#207, gracias a @Hibioru421)
+- `sidebar` Corrige que «Ocultar indicador nativo de cuatro puntos» no ocultara el indicador del grupo de monitoreo ni los indicadores de filas activas de subtareas y subagentes (#202, gracias a @foreverchen9)
+- `host` Añade huella digital de contenido `bundleHash` a la inyección en vivo para que las instalaciones por sobrescritura de la misma versión recarguen la interfaz al instante sin reiniciar
+
 ### v2.19.1
 
 **Novedades**

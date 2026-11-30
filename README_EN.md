@@ -215,7 +215,7 @@ Every option applies live across the 6 categorized tabs in **Powertools -> Setti
 | Cost basis / Token unit / Currency | Standard / `K/M/B` / `USD` | Switch standard/promo rates, international/Chinese units, and USD/CNY with live exchange rates |
 | Context ring / Speed & statistics | On | Context breakdown ring and speed dial (with throughput sparkline), supporting muted and icon-only modes |
 | Composer quota indicator | Off | Displays active model quota beside the context ring (`Auto`, `5h`, `Weekly`, or concentric `5h + Weekly`) |
-| Task progress / Show quota in Overview | On / Off | 3D particle orb, 20-dot bar, live step checklist, and collapsible quota section in Overview |
+| Task progress / Show quota in Overview | On / Off | 3D particle orb (individually toggleable), 20-dot bar, live step checklist, and collapsible quota section in Overview |
 | Subagent stats / Turn duration / Footer | On / On / Off | Per-subagent telemetry, turn duration headers (click for tools), and optional reply footer stats |
 | Stage updates / Parallel search & read | On / Off | Short progress updates folded on completion; optional guidance to batch file searches and reads |
 | Full-text search in native picker | On | Searches message bodies, code blocks, and terminal commands inside the native search modal |
@@ -238,6 +238,7 @@ Every option applies live across the 6 categorized tabs in **Powertools -> Setti
 | Context target (Experimental) | `Default` | Choose `Default`, `256K`, `500K`, or `1M` (`Default` leaves native settings unchanged) |
 | Multi-device usage sync | Off | Aggregates usage across devices via shared folder or SSH (no chat bodies) with privacy-safe export |
 | Settings backup & reset | - | Export/import portable JSON settings (excluding proxy credentials and account secrets) or reset |
+| Update channel | `Stable` | Switch between Stable and Beta pre-release channels in About without downgrading when returning to Stable |
 
 ### Advanced (Beta)
 
@@ -264,6 +265,18 @@ Every option applies live across the 6 categorized tabs in **Powertools -> Setti
 ---
 
 ## Changelog
+
+### v2.19.2
+
+**Features**
+- `updates` Add Stable / Beta dual update channels in Settings -> About with full SemVer 2.0 pre-release comparison, per-channel update cache isolation, non-downgrading switch back to Stable, and compact Beta badges in About and floating update banners
+- `progress` Add a `Show 3D status orb` (`progressOrb`) sub-toggle under Task Progress to unmount the 3D particle orb canvas and stop its animation loop cleanly without layout shifts (#205, thanks @lkw0831)
+
+**Bug Fixes**
+- `updates` Automatically fall back to the OS system proxy (Windows/macOS/Linux) for update checks and downloads when Powertools No-TUN proxy and env proxies are unset, falling back to direct connections if the system proxy is unreachable (#203, thanks @notsoabstract)
+- `sidebar` Fix sidebar hover reply preview cards getting stuck open when leaving within 150ms or across non-row targets, adding pointer-move bounds guards and orphan cleanup (#207, thanks @Hibioru421)
+- `sidebar` Fix `Hide native 4-dot spinner` failing to hide the monitoring group spinner and active subtask/subagent row spinners (#202, thanks @foreverchen9)
+- `host` Add `bundleHash` content fingerprinting to live injection so same-version overwrite installs hot-reload the UI immediately without restarting
 
 ### v2.19.1
 
