@@ -7226,17 +7226,60 @@ test('Settings Advanced 6th category tab renders inline Beta tags, dropdowns, cu
   ]);
   assert.equal(collectText(tabBtns[5]).trim(), '高级功能');
 
-  // 2. Click Advanced tab -> verify NO notice banner, inline (Beta) tags, updated prediction copy, custom providers section
+  // 2. Click Advanced tab -> verify NO notice banner, deduplicated section headings, inline (Beta) tags, updated prediction copy, custom providers section
   findById(tree, 'agy-settings-cat-beta').props.onClick();
   tree = renderTree(React.createElement(panels.Settings));
   await new Promise(r => setImmediate(r));
   tree = renderTree(React.createElement(panels.Settings));
   assert.equal(findById(tree, 'agy-beta-notice'), null, 'experimental notice banner must be removed');
+  const collectBetaSectionHeadings = root => findAll(root, n => (n.type === 'section' && typeof n.props?.title === 'string') || (n.type === 'h2' && n.props?.className === 'pt-section-title'))
+    .map(n => (n.type === 'section' ? n.props.title : collectText(n)).trim());
+  const zhHeadings = collectBetaSectionHeadings(tree);
+  assert.deepEqual(zhHeadings, ['翻译', '辅助与代理', '自定义供应商', '模型分配', '关于']);
+  assert.equal(new Set(zhHeadings).size, zhHeadings.length, 'Beta tab must not have duplicate section headings');
+  const betaVpSections = findAll(tree, n => n.type === 'section' && typeof n.props?.title === 'string');
+  const translateSec = betaVpSections.find(n => n.props.title === '翻译');
+  const assistSec = betaVpSections.find(n => n.props.title === '辅助与代理');
+  assert.ok(translateSec && assistSec, 'Translation and Assistance & agents groups must render');
+  assert.ok(findById(translateSec, 'agy-setting-row-betaThinkingTranslate'));
+  assert.ok(findById(translateSec, 'agy-setting-row-betaSidebarTitleTranslate'));
+  assert.ok(findById(assistSec, 'agy-setting-row-betaComposerPredict'));
+  assert.ok(findById(assistSec, 'agy-setting-row-externalSubagents'));
+  assert.equal(findAll(assistSec, n => n !== assistSec && n.type === 'section').length, 0, 'ExternalSubagentsSection must not render a redundant inner section heading');
+  for (const rowId of ['agy-setting-row-betaThinkingTranslate', 'agy-setting-row-betaSidebarTitleTranslate', 'agy-setting-row-betaComposerPredict', 'agy-setting-row-externalSubagents']) {
+    const row = findById(tree, rowId);
+    assert.ok(row, `${rowId} must render`);
+    const labelText = collectText(row.props.label).replace(/\(Beta\)/g, '').trim();
+    assert.equal(zhHeadings.includes(labelText), false, `Section heading must not duplicate toggle title "${labelText}"`);
+  }
   assert.match(collectText(findById(tree, 'agy-setting-row-betaThinkingTranslate')), /思维过程翻译.*\(Beta\)/);
+  assert.match(collectText(findById(tree, 'agy-setting-row-betaSidebarTitleTranslate')), /新会话标题自动翻译.*\(Beta\)/);
   assert.match(collectText(findById(tree, 'agy-setting-row-betaComposerPredict')), /输入框意图预测.*\(Beta\)/);
+  assert.match(collectText(findById(tree, 'agy-setting-row-externalSubagents')), /子智能体 \(Powertools\).*\(Beta\)/);
   assert.match(collectText(findById(tree, 'agy-setting-row-betaComposerPredict')), /空闲且输入框为空时在行内显示续写建议，按 Tab 采纳；需在下方配置自定义 AI 模型。/);
   assert.ok(findById(tree, 'agy-ai-providers-section'));
   assert.ok(findById(tree, 'agy-ai-provider-add'));
+
+  // Toggle externalSubagents ON -> expandable options stay inside Assistance & agents without adding an extra heading
+  findById(tree, 'agy-setting-externalSubagents').props.onCheckedChange(true);
+  await new Promise(r => setImmediate(r));
+  tree = renderTree(React.createElement(panels.Settings));
+  const assistSecExpanded = findAll(tree, n => n.type === 'section' && n.props?.title === '辅助与代理')[0];
+  assert.ok(findById(assistSecExpanded, 'agy-setting-row-externalSubagentsOptions'));
+  assert.deepEqual(collectBetaSectionHeadings(tree), ['翻译', '辅助与代理', '自定义供应商', '模型分配', '关于']);
+  findById(tree, 'agy-setting-externalSubagents').props.onCheckedChange(false);
+  await new Promise(r => setImmediate(r));
+  tree = renderTree(React.createElement(panels.Settings));
+
+  // Verify English & zh-TW group headings have no duplicates either
+  opts = { ...opts, language: 'en' };
+  const enTree = renderTree(React.createElement(panels.Settings));
+  assert.deepEqual(collectBetaSectionHeadings(enTree).slice(0, 4), ['Translation', 'Assistance & agents', 'Custom providers', 'Model selection']);
+  opts = { ...opts, language: 'zh-TW' };
+  const twTree = renderTree(React.createElement(panels.Settings));
+  assert.deepEqual(collectBetaSectionHeadings(twTree).slice(0, 4), ['翻譯', '輔助與代理', '自訂供應商', '模型分配']);
+  opts = { ...opts, language: 'zh-CN' };
+  tree = renderTree(React.createElement(panels.Settings));
 
   // 3. Turn ON betaThinkingTranslate -> sub-drawer uses uniform Select dropdowns
   findById(tree, 'agy-setting-betaThinkingTranslate').props.onCheckedChange(true);
@@ -7289,9 +7332,13 @@ test('Settings Advanced 6th category tab renders inline Beta tags, dropdowns, cu
   const searchInput = findById(tree, 'agy-settings-search');
   for (const [q, expectedId] of [
     ['翻译', 'agy-setting-row-betaThinkingTranslate'],
+    ['Translation', 'agy-setting-row-betaSidebarTitleTranslate'],
     ['thinking', 'agy-setting-row-betaThinkingTranslate'],
     ['ghost', 'agy-setting-row-betaComposerPredict'],
     ['预测', 'agy-setting-row-betaComposerPredict'],
+    ['辅助', 'agy-setting-row-betaComposerPredict'],
+    ['Assistance', 'agy-setting-row-externalSubagents'],
+    ['codex', 'agy-setting-row-externalSubagents'],
     ['anthropic', 'agy-ai-providers-section'],
     ['gemini', 'agy-ai-providers-section']
   ]) {
