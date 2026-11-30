@@ -783,6 +783,20 @@ test('About renders updateChannel selector, displays Beta badge for prerelease u
   currentVersion = '2.20.0-beta.1';
   tree = render();
   assert.equal(find(tree, 'agy-install-status'), null, 'running 2.20.0-beta.1 must treat completed 2.20.0-beta.1 as stale');
+
+  // 7. Idle snapshot returned from update.check (e.g. channel switch race) must not render an error status
+  statusReply = { status: 'idle' };
+  effects[0]?.();
+  await tick();
+  find(render(), 'agy-update-channel-select-beta').props.onClick();
+  await tick();
+  checkReply = { status: 'idle', channel: 'beta', version: '' };
+  tree = render();
+  find(tree, 'agy-check-update').props.onClick();
+  await tick();
+  tree = render();
+  assert.equal(find(tree, 'agy-update-status'), null, 'idle snapshot reply must not render Check failed error status');
+  assert.ok(find(tree, 'agy-check-update'));
 });
 
 test('floating update banner shows Beta tag for prerelease updates, supports prerelease semver, and clears on channel switch', async () => {

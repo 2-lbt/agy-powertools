@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import vm from 'node:vm';
 import { startNativeIntegration } from '../lib/native-host.mjs';
 import { createSettingsStore } from '../lib/settings.mjs';
+import { renderAuxPaneHtml } from '../lib/sidecar-ui.mjs';
 import { checkForUpdates, compareVersions, createUpdateCheckStore } from '../lib/updates.mjs';
 
 const project = { githubUrl: 'https://github.com/example/project' };
@@ -196,6 +197,94 @@ test('native host uses the saved channel for startup, manual checks, localizatio
     assert.equal(switched.prerelease, false);
     assert.equal(urls.filter(url => url.endsWith('?per_page=10')).length, 2);
     assert.equal(urls.at(-1).endsWith('/releases/latest'), true);
+  } finally {
+    await host();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('beta marks SemVer prerelease tags as prerelease even if release.prerelease is false, and sidecar main/UI stay prerelease-safe', async () => {
+  const untickedBeta = await check('beta', [{ tag_name: 'v2.20.0-beta.2', prerelease: false }]);
+  assert.equal(untickedBeta.status, 'available');
+  assert.equal(untickedBeta.prerelease, true);
+
+  const mainSrc = readFileSync(new URL('../sidecars/inspector/main.mjs', import.meta.url), 'utf8');
+  assert.match(mainSrc, /checkForUpdates\(\{[^}]*channel:\s*current\.updateChannel/);
+  assert.match(mainSrc, /startUpdate\(\{[^}]*channel:\s*settings\.get\(\)\.updateChannel/);
+
+  const sidecarHtml = renderAuxPaneHtml({ version: '2.20.0-beta.1', language: 'en' });
+  const fnMatch = sidecarHtml.match(/function isVersionAtLeast\(cur, target\)\s*\{[\s\S]*?\n      \}/);
+  assert.ok(fnMatch, 'expected isVersionAtLeast in rendered sidecar HTML');
+  const isVersionAtLeast = vm.runInNewContext(`(${fnMatch[0]})`);
+  assert.equal(isVersionAtLeast('2.20.0-beta.1', '2.20.0-beta.2'), false);
+  assert.equal(isVersionAtLeast('2.20.0-beta.1', '2.20.0'), false);
+  assert.equal(isVersionAtLeast('2.20.0-beta.10', '2.20.0-beta.2'), true);
+  assert.equal(isVersionAtLeast('2.20.0', '2.20.0-beta.1'), true);
+  assert.equal(isVersionAtLeast('2.20.0-beta.1', '2.20.0-beta.1'), true);
+});
+
+test('real createSettingsStore persists updateChannel end-to-end across settings.set, settings.reset, and settings.import', async t => {
+  const prevNoProxy = process.env.NO_PROXY;
+  process.env.NO_PROXY = '*';
+  t.after(() => {
+    if (prevNoProxy === undefined) delete process.env.NO_PROXY;
+    else process.env.NO_PROXY = prevNoProxy;
+  });
+  const home = mkdtempSync(join(tmpdir(), 'agy-native-channel-real-'));
+  const dataDir = join(home, '.gemini', 'antigravity', 'plugin_data', 'agy-powertools');
+  mkdirSync(dataDir, { recursive: true });
+  const file = join(dataDir, 'update-check.json'), portFile = join(home, 'port');
+  writeFileSync(portFile, '12368\n');
+  const stored = createSettingsStore(dataDir);
+  stored.set({ language: 'en' });
+  const origin = 'https://127.0.0.1:5132';
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.startsWith('http://127.0.0.1:12368/')) return Response.json([{
+      id: 'w', type: 'page', title: 'Antigravity', url: origin + '/c/a',
+      webSocketDebuggerUrl: 'ws://127.0.0.1:12368/devtools/page/a'
+    }]);
+    if (url.endsWith('/releases?per_page=10')) return Response.json([{ tag_name: 'v99.2.0-beta.1', prerelease: true }]);
+    if (url.endsWith('/releases/latest')) return Response.json({ tag_name: 'v99.1.0' });
+    assert.fail(url);
+  });
+  let receive, reply;
+  const host = startNativeIntegration({
+    portFile, home, dataDir, onStatus() {}, parseSessionData: () => ({}), discover: async () => [],
+    connect: async () => ({
+      socket: { addEventListener() {}, close() {} }, onEvent(cb) { receive = cb; },
+      async send(method, params) {
+        if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame' } } };
+        if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script' };
+        if (params?.expression?.startsWith('globalThis.__agyPowertoolsReceive?.(')) {
+          vm.runInNewContext(params.expression, { __agyPowertoolsReceive: (_id, value) => { reply = value; } });
+        }
+        return { result: { value: false } };
+      }
+    })
+  });
+  try {
+    await host.ready;
+    await receive({ method: 'Runtime.executionContextCreated', params: { context: { id: 1, origin, auxData: { isDefault: true, frameId: 'frame' } } } });
+    const request = async (method, fields = {}) => {
+      reply = null;
+      await receive({ method: 'Runtime.bindingCalled', params: {
+        name: '__agyPowertoolsHost', executionContextId: 1, payload: JSON.stringify({ id: 1, method, ...fields })
+      } });
+      assert.ok(reply && !reply.error, reply?.error);
+      return reply;
+    };
+    const setBeta = await request('settings.set', { settings: { updateChannel: 'beta' } });
+    assert.equal(setBeta.updateChannel, 'beta');
+    assert.equal((await request('update.autoCheck')).version, '99.2.0-beta.1');
+    const resetRes = await request('settings.reset');
+    assert.equal(resetRes.updateChannel, 'stable');
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).latest, null);
+    assert.equal((await request('update.autoCheck')).version, '99.1.0');
+    const importRes = await request('settings.import', {
+      payload: { format: 'agy-powertools-settings', schemaVersion: 1, settings: { updateChannel: 'beta' } }
+    });
+    assert.equal(importRes.settings.updateChannel, 'beta');
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).latest, null);
   } finally {
     await host();
     rmSync(home, { recursive: true, force: true });

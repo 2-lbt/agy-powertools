@@ -27,7 +27,7 @@ const isDirectRun = (() => {
 
 if (isDirectRun) {
   const paths = installationPaths();
-  const settings = createSettingsStore();
+  const settings = createSettingsStore(paths.data);
   const fxStore = createExchangeRateStore(paths.data, { home: paths.home, env: process.env });
   if (settings.get().currency === 'CNY') void fxStore.refresh().catch(() => {});
   const remoteSsh = isRemoteSshEnvironment();
@@ -183,8 +183,11 @@ if (isDirectRun) {
       if (next.currency === 'CNY') void fxStore.refresh().catch(() => {});
       return next;
     },
-    onCheckUpdate: () => checkForUpdates({ currentVersion: version, home: paths.home }),
-    onInstallUpdate: ({ version: expectedVersion } = {}) => startUpdate({ currentVersion: version, expectedVersion, home: paths.home }),
+    onCheckUpdate: () => {
+      const current = settings.get();
+      return checkForUpdates({ currentVersion: version, channel: current.updateChannel, language: current.language, home: paths.home });
+    },
+    onInstallUpdate: ({ version: expectedVersion } = {}) => startUpdate({ currentVersion: version, expectedVersion, channel: settings.get().updateChannel, home: paths.home }),
     onUpdateStatus: () => updateStatus(paths.home, version)
   }).catch(() => async () => {});
   const close = await serveRuntime({ directory: join(paths.data, 'runtime'), version, stop, health: stop.health });
