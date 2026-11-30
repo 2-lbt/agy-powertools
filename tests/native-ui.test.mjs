@@ -10440,3 +10440,380 @@ test('SubagentWorkspaceView user prompt bubble uses crisp self-contained rounded
   assert.doesNotMatch(panelsSrc, /className:'agy-user-bubble-frame[^']*pt-ext-user-bubble-frame'/);
   assert.match(panelsSrc, /className:'pt-ext-user-bubble-frame','data-testid':`agy-subws-prompt-frame-\$\{ti\}`/);
 });
+
+test('SubagentWorkspaceView selection quote renders clamped floating pill, attaches/removes composer chips, serializes blockquotes on send, and clears on session switch', async () => {
+  const panelsSrc = readFileSync('lib/native-panels.js', 'utf8');
+  assert.match(panelsSrc, /\.pt-subws-page\{[^}]*position:relative;/);
+  assert.match(panelsSrc, /\.pt-subws-quote-pop\{[^}]*position:absolute;[^}]*border-radius:9999px/);
+  assert.match(panelsSrc, /\.pt-subws-quote-chip-text\{[^}]*overflow:hidden;text-overflow:ellipsis;white-space:nowrap/);
+
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const addListener = (map, evt, fn) => {
+    if (!map.has(evt)) map.set(evt, new Set());
+    map.get(evt).add(fn);
+  };
+  const removeListener = (map, evt, fn) => { map.get(evt)?.delete(fn); };
+  const emitEvent = (map, evt, payload = {}) => {
+    for (const fn of [...(map.get(evt) || [])]) fn(payload);
+  };
+
+  let activeSelection = null;
+  let removedRanges = 0;
+  let focusCount = 0;
+  let closeCount = 0;
+  let language = 'zh-CN';
+  const sentPayloads = [];
+  let sendBehavior = async (sid, prompt) => {
+    sentPayloads.push({ sid, prompt });
+    return { ok: true };
+  };
+
+  const mockFeedEl = {
+    tagName: 'DIV',
+    contains(node) {
+      let cur = node;
+      while (cur) {
+        if (cur === mockFeedEl) return true;
+        cur = cur.parentNode || cur.parentElement || null;
+      }
+      return false;
+    }
+  };
+  const mockStepBodyEl = {
+    nodeType: 1,
+    tagName: 'DIV',
+    parentNode: mockFeedEl,
+    parentElement: mockFeedEl,
+    closest: () => null
+  };
+  const mockStepTextNode = {
+    nodeType: 3,
+    parentNode: mockStepBodyEl,
+    parentElement: mockStepBodyEl
+  };
+  const mockButtonInsideFeed = {
+    nodeType: 1,
+    tagName: 'BUTTON',
+    parentNode: mockFeedEl,
+    parentElement: mockFeedEl,
+    closest: sel => sel.includes('button') ? {} : null
+  };
+  const mockComposerTextarea = {
+    nodeType: 1,
+    tagName: 'TEXTAREA',
+    parentNode: null,
+    parentElement: null,
+    style: {},
+    focus() { focusCount += 1; },
+    closest: sel => sel.includes('textarea') ? {} : null
+  };
+  const mockPageEl = {
+    getBoundingClientRect: () => ({ left: 100, top: 50, width: 520, height: 460 })
+  };
+
+  const makeSelection = ({ text, node = mockStepTextNode, rect = { left: 260, top: 210, bottom: 230, width: 120, height: 20 }, collapsed = false } = {}) => ({
+    isCollapsed: collapsed,
+    rangeCount: collapsed ? 0 : 1,
+    anchorNode: node,
+    focusNode: node,
+    toString: () => text,
+    getRangeAt: () => ({
+      startContainer: node,
+      endContainer: node,
+      commonAncestorContainer: node,
+      getBoundingClientRect: () => rect
+    }),
+    removeAllRanges() {
+      removedRanges += 1;
+      activeSelection = null;
+    }
+  });
+
+  const hookSlots = [];
+  let hookIdx = 0;
+  const effectSlots = [];
+  let queuedEffects = [];
+
+  const React = {
+    Fragment: Symbol('Fragment'),
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+    useState(init) {
+      const idx = hookIdx++;
+      if (idx >= hookSlots.length) hookSlots.push(typeof init === 'function' ? init() : init);
+      return [hookSlots[idx], next => { hookSlots[idx] = typeof next === 'function' ? next(hookSlots[idx]) : next; }];
+    },
+    useRef(init) {
+      const idx = hookIdx++;
+      if (idx >= hookSlots.length) hookSlots.push({ current: init });
+      return hookSlots[idx];
+    },
+    useEffect(effect, deps) { queuedEffects.push({ effect, deps }); },
+    useSyncExternalStore(_sub, getSnap) { return getSnap(); }
+  };
+
+  const passThrough = ({ children }) => children;
+  const ctx = vm.createContext({
+    document: {
+      head: { append() {} },
+      createElement: () => ({ dataset: {}, textContent: '', remove() {} }),
+      addEventListener: (evt, fn) => addListener(docListeners, evt, fn),
+      removeEventListener: (evt, fn) => removeListener(docListeners, evt, fn),
+      getSelection: () => activeSelection,
+      querySelector: () => null,
+      activeElement: null
+    },
+    window: {
+      innerWidth: 800,
+      innerHeight: 600,
+      addEventListener: (evt, fn) => addListener(winListeners, evt, fn),
+      removeEventListener: (evt, fn) => removeListener(winListeners, evt, fn),
+      getSelection: () => activeSelection
+    },
+    React,
+    Uy: props => ({ type: 'button', props, children: props.children || [] }),
+    dq: props => ({ type: 'icon', props, children: [] }),
+    HC: passThrough, IC: passThrough, JC: passThrough, KC: passThrough, GC: passThrough,
+    XP: passThrough, UP: passThrough, TP: passThrough, VP: passThrough,
+    kT: passThrough, lT: passThrough, mT: passThrough, nT: passThrough,
+    setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {}
+  });
+  vm.runInContext(panelsSrc, ctx);
+
+  const sessionA = {
+    sessionId: 'sub_q_a',
+    parentConversationId: 'conv-q',
+    role: 'Quote Auditor',
+    model: 'gpt-5',
+    status: 'completed',
+    turns: [{ id: 't1', prompt: 'Check module', steps: [{ text: 'Line 1 bug in parser\nLine 2 detail' }] }]
+  };
+  const sessionB = {
+    sessionId: 'sub_q_b',
+    parentConversationId: 'conv-q',
+    role: 'Second Auditor',
+    model: 'gpt-5',
+    status: 'completed',
+    turns: [{ id: 't2', prompt: 'Inspect other file', steps: [{ text: 'All clean' }] }]
+  };
+
+  const panels = ctx.__agyPanels({
+    t: s => (s === 'Quote' ? (language === 'en' ? 'Quote' : '引用') : s),
+    options: () => ({ enabled: true, language, externalSubagents: true }),
+    state: () => ({ conversationId: 'conv-q' }),
+    capabilities: () => ({}),
+    externalWorkers: () => ({ active: [], recent: [sessionA, sessionB], totalActiveCount: 0, totalRecentCount: 2 }),
+    externalWorkerDetail: id => (id === 'sub_q_a' ? sessionA : id === 'sub_q_b' ? sessionB : null),
+    getExternalWorkerStatus: async () => ({ ok: true, active: [], recent: [sessionA, sessionB], totalActiveCount: 0, totalRecentCount: 2 }),
+    getExternalWorkerDetail: async id => ({ ok: true, session: id === 'sub_q_a' ? sessionA : sessionB }),
+    sendExternalWorkerMessage: (sid, prompt) => sendBehavior(sid, prompt),
+    subscribe: () => () => {},
+    revision: () => 0
+  });
+
+  const expand = node => {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(expand);
+    if (typeof node.type === 'function') return expand(node.type({ ...(node.props || {}), children: node.children }));
+    const children = Array.isArray(node.children) ? node.children.map(expand) : expand(node.children);
+    return { ...node, children };
+  };
+  const findByTestId = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) return node.reduce((hit, n) => hit || findByTestId(n, id), null);
+    if (node.props?.['data-testid'] === id) return node;
+    return findByTestId(node.children, id);
+  };
+  const findByClass = (node, cls) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) return node.reduce((hit, n) => hit || findByClass(n, cls), null);
+    if (typeof node.props?.className === 'string' && node.props.className.includes(cls)) return node;
+    return findByClass(node.children, cls);
+  };
+  const collectText = node => {
+    if (node == null || typeof node === 'boolean') return '';
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(collectText).join('');
+    return collectText(node.children);
+  };
+
+  let curProps = { initialSessionId: 'sub_q_a', conversationId: 'conv-q', mode: 'docked', onClose: () => { closeCount += 1; } };
+  const flushEffects = () => {
+    queuedEffects.forEach(({ effect, deps }, i) => {
+      const prev = effectSlots[i];
+      if (deps && prev?.deps?.length === deps.length && deps.every((d, j) => Object.is(d, prev.deps[j]))) return;
+      prev?.cleanup?.();
+      effectSlots[i] = { deps, cleanup: effect() };
+    });
+    queuedEffects = [];
+  };
+  const render = (nextProps = curProps) => {
+    curProps = nextProps;
+    hookIdx = 0;
+    queuedEffects = [];
+    const tree = expand(panels.SubagentWorkspaceView(curProps));
+    const pageNode = findByTestId(tree, 'agy-subagent-workspace');
+    if (pageNode?.props?.ref) pageNode.props.ref.current = mockPageEl;
+    const feedNode = findByClass(tree, 'pt-subws-feed-inner');
+    if (feedNode?.props?.ref) feedNode.props.ref.current = mockFeedEl;
+    const inputNode = findByTestId(tree, 'agy-ext-subagent-input');
+    if (inputNode?.props?.ref) inputNode.props.ref.current = mockComposerTextarea;
+    flushEffects();
+    return tree;
+  };
+
+  try {
+    let tree = render();
+    assert.equal(findByTestId(tree, 'agy-subws-quote-btn'), null, 'No floating quote button without selection');
+
+    // 1. Selection inside composer textarea or button inside feed must be ignored
+    activeSelection = makeSelection({ text: 'composer text', node: mockComposerTextarea });
+    emitEvent(docListeners, 'mouseup');
+    tree = render();
+    assert.equal(findByTestId(tree, 'agy-subws-quote-btn'), null, 'Selection in composer textarea must be ignored');
+
+    activeSelection = makeSelection({ text: 'button label', node: mockButtonInsideFeed });
+    emitEvent(docListeners, 'mouseup');
+    tree = render();
+    assert.equal(findByTestId(tree, 'agy-subws-quote-btn'), null, 'Selection inside button must be ignored');
+
+    // 2. Valid selection inside message body shows clamped floating "引用" pill
+    activeSelection = makeSelection({
+      text: '  Line 1 bug in parser\nLine 2 detail  ',
+      node: mockStepTextNode,
+      rect: { left: 60, top: 65, bottom: 85, width: 30, height: 20 }
+    });
+    emitEvent(docListeners, 'mouseup');
+    tree = render();
+    let quoteBtn = findByTestId(tree, 'agy-subws-quote-btn');
+    assert.ok(quoteBtn, 'Floating quote pill must render on valid message-body selection');
+    assert.equal(collectText(quoteBtn), '引用');
+    assert.equal(quoteBtn.props.style.left, '48px', 'Left coordinate clamps cleanly inside pane bounds');
+    assert.equal(quoteBtn.props.style.top, '43px', 'Top flips below selection when above would clip header');
+
+    // Escape dismisses floating quote pill WITHOUT closing docked pane
+    let escPrevented = false;
+    emitEvent(winListeners, 'keydown', { key: 'Escape', defaultPrevented: false, preventDefault() { escPrevented = true; this.defaultPrevented = true; } });
+    tree = render();
+    assert.equal(escPrevented, true);
+    assert.equal(closeCount, 0, 'Escape while quote pill is open must not close docked pane');
+    assert.equal(findByTestId(tree, 'agy-subws-quote-btn'), null, 'Escape must hide floating quote pill');
+
+    // Re-show pill, verify scroll hides it
+    emitEvent(docListeners, 'selectionchange');
+    tree = render();
+    assert.ok(findByTestId(tree, 'agy-subws-quote-btn'));
+    findByClass(tree, 'pt-subws-scroll').props.onScroll({ currentTarget: { scrollHeight: 500, scrollTop: 10, clientHeight: 400 } });
+    tree = render();
+    assert.equal(findByTestId(tree, 'agy-subws-quote-btn'), null, 'Scroll must hide floating quote pill');
+
+    // Re-show pill, verify outside mousedown hides it, while mousedown on pill prevents selection collapse
+    emitEvent(docListeners, 'mouseup');
+    tree = render();
+    assert.ok(findByTestId(tree, 'agy-subws-quote-btn'));
+    emitEvent(docListeners, 'mousedown', { target: { closest: () => null } });
+    tree = render();
+    assert.equal(findByTestId(tree, 'agy-subws-quote-btn'), null, 'Outside mousedown must hide floating quote pill');
+
+    emitEvent(docListeners, 'mouseup');
+    tree = render();
+    quoteBtn = findByTestId(tree, 'agy-subws-quote-btn');
+    let mdPrevented = false;
+    quoteBtn.props.onMouseDown({ preventDefault() { mdPrevented = true; }, stopPropagation() {} });
+    assert.equal(mdPrevented, true, 'Quote pill mousedown must prevent collapsing selection');
+
+    // 3. Clicking floating quote pill attaches chip, clears selection, hides pill, focuses textarea, and enables Send even with empty draft
+    quoteBtn.props.onClick({ preventDefault() {}, stopPropagation() {} });
+    tree = render();
+    assert.equal(findByTestId(tree, 'agy-subws-quote-btn'), null);
+    assert.equal(removedRanges, 1);
+    assert.equal(focusCount, 1, 'Attaching quote must focus follow-up textarea');
+    assert.equal(collectText(findByTestId(tree, 'agy-subws-quote-chip-text-0')), 'Line 1 bug in parser Line 2 detail');
+    assert.equal(findByTestId(tree, 'agy-ext-subagent-send').props.disabled, false, 'Send button enables with attached quote');
+
+    // Attach a second quote and verify English label too
+    language = 'en';
+    activeSelection = makeSelection({ text: 'Second snippet to check', node: mockStepTextNode });
+    emitEvent(docListeners, 'mouseup');
+    tree = render();
+    quoteBtn = findByTestId(tree, 'agy-subws-quote-btn');
+    assert.equal(collectText(quoteBtn), 'Quote');
+    quoteBtn.props.onClick({ preventDefault() {}, stopPropagation() {} });
+    tree = render();
+    assert.ok(findByTestId(tree, 'agy-subws-quote-chip-0'));
+    assert.ok(findByTestId(tree, 'agy-subws-quote-chip-1'));
+
+    // Attach a third quote and remove the middle chip
+    activeSelection = makeSelection({ text: 'Third snippet', node: mockStepTextNode });
+    emitEvent(docListeners, 'mouseup');
+    tree = render();
+    findByTestId(tree, 'agy-subws-quote-btn').props.onClick({ preventDefault() {}, stopPropagation() {} });
+    tree = render();
+    findByTestId(tree, 'agy-subws-quote-remove-1').props.onClick();
+    tree = render();
+    assert.equal(collectText(findByTestId(tree, 'agy-subws-quote-chip-text-0')), 'Line 1 bug in parser Line 2 detail');
+    assert.equal(collectText(findByTestId(tree, 'agy-subws-quote-chip-text-1')), 'Third snippet');
+    assert.equal(findByTestId(tree, 'agy-subws-quote-chip-2'), null);
+
+    // 4. Failed send restores both quotes and draft; successful send serializes Markdown blockquotes + user text and clears composer
+    findByTestId(tree, 'agy-ext-subagent-input').props.onChange({ target: { value: '修复这个' } });
+    tree = render();
+    sendBehavior = async () => ({ ok: false, error: 'temporary error' });
+    findByTestId(tree, 'agy-ext-subagent-send').props.onClick();
+    await new Promise(r => setImmediate(r));
+    tree = render();
+    assert.ok(findByTestId(tree, 'agy-ext-subagent-error'));
+    assert.equal(findByTestId(tree, 'agy-ext-subagent-input').props.value, '修复这个', 'Failed send restores draft');
+    assert.ok(findByTestId(tree, 'agy-subws-quote-chip-1'), 'Failed send restores attached quotes');
+
+    sendBehavior = async (sid, prompt) => {
+      sentPayloads.push({ sid, prompt });
+      return { ok: true };
+    };
+    findByTestId(tree, 'agy-ext-subagent-send').props.onClick();
+    await new Promise(r => setImmediate(r));
+    await new Promise(r => setImmediate(r));
+    tree = render();
+    assert.equal(sentPayloads.length, 1);
+    assert.equal(sentPayloads[0].sid, 'sub_q_a');
+    assert.equal(
+      sentPayloads[0].prompt,
+      '> Line 1 bug in parser\n> Line 2 detail\n\n> Third snippet\n\n修复这个'
+    );
+    assert.equal(findByTestId(tree, 'agy-subws-quotes'), null, 'Successful send clears attached quotes');
+    assert.equal(findByTestId(tree, 'agy-ext-subagent-input').props.value, '');
+
+    // 5. Quote-only send (without additional draft text) submits clean blockquote
+    activeSelection = makeSelection({ text: 'Quote only line', node: mockStepTextNode });
+    emitEvent(docListeners, 'mouseup');
+    tree = render();
+    findByTestId(tree, 'agy-subws-quote-btn').props.onClick({ preventDefault() {}, stopPropagation() {} });
+    tree = render();
+    findByTestId(tree, 'agy-ext-subagent-send').props.onClick();
+    await new Promise(r => setImmediate(r));
+    await new Promise(r => setImmediate(r));
+    tree = render();
+    assert.equal(sentPayloads.at(-1).prompt, '> Quote only line');
+
+    // 6. Session switch clears attached quotes and floating quote pill
+    activeSelection = makeSelection({ text: 'Pending quote before switch', node: mockStepTextNode });
+    emitEvent(docListeners, 'mouseup');
+    tree = render();
+    findByTestId(tree, 'agy-subws-quote-btn').props.onClick({ preventDefault() {}, stopPropagation() {} });
+    tree = render();
+    activeSelection = makeSelection({ text: 'Open pill before switch', node: mockStepTextNode });
+    emitEvent(docListeners, 'mouseup');
+    tree = render();
+    assert.ok(findByTestId(tree, 'agy-subws-quote-chip-0'));
+    assert.ok(findByTestId(tree, 'agy-subws-quote-btn'));
+
+    findByTestId(tree, 'agy-subws-side-row-sub_q_b').props.onClick();
+    tree = render();
+    assert.equal(findByTestId(tree, 'agy-subws-quotes'), null, 'Switching session via sidebar must clear attached quotes');
+    assert.equal(findByTestId(tree, 'agy-subws-quote-btn'), null, 'Switching session via sidebar must hide floating quote pill');
+    assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(collectText(tree)), false);
+  } finally {
+    effectSlots.forEach(e => e?.cleanup?.());
+    panels.dispose();
+  }
+});
