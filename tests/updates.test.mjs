@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkForUpdates, compareVersions, createUpdateCheckStore, githubRepository, isSameMajorVersion } from '../lib/updates.mjs';
+import { checkForUpdates, compareVersions, createUpdateCheckStore, extractChangelogSection, extractReleaseNotesForLanguage, fetchLocalizedReleaseNotes, githubRepository, isSameMajorVersion } from '../lib/updates.mjs';
 
 test('release comparison uses version numbers and stable/prerelease ordering',()=>{
   assert.equal(compareVersions('v2.11.0','2.9.9'),1);assert.equal(compareVersions('2.11.0','2.11.0'),0);
@@ -295,6 +295,230 @@ test('createUpdateCheckStore preserves cached release notes when web fallback re
     }, { currentVersion: '2.17.1' });
     assert.equal(newerEmpty.version, '2.17.3');
     assert.equal(newerEmpty.notes, '');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('extractReleaseNotesForLanguage filters bilingual release bodies and preserves single-language notes', () => {
+  const bilingual = [
+    '## 中文更新说明',
+    '- **新增功能**：支持子智能体',
+    '',
+    '---',
+    '',
+    '## English Release Notes',
+    '- **Subagents**: Delegates tasks cleanly'
+  ].join('\n');
+
+  const zhCn = extractReleaseNotesForLanguage(bilingual, 'zh-CN');
+  assert.match(zhCn, /^## 中文更新说明/);
+  assert.doesNotMatch(zhCn, /English Release Notes/);
+
+  const zhTw = extractReleaseNotesForLanguage(bilingual, 'zh-TW');
+  assert.match(zhTw, /說明/);
+  assert.doesNotMatch(zhTw, /English Release Notes/);
+
+  for (const lang of ['en', 'vi', 'fr']) {
+    const en = extractReleaseNotesForLanguage(bilingual, lang);
+    assert.match(en, /^## English Release Notes/);
+    assert.doesNotMatch(en, /中文更新说明/);
+  }
+
+  const single = '## 中文说明\n- 新增功能';
+  assert.equal(extractReleaseNotesForLanguage(single, 'en'), single);
+});
+
+test('extractChangelogSection extracts exact stable and prerelease sections without bleeding or unsafe tag injection', () => {
+  const guideVi = readFileSync(new URL('../docs/README_VI.md', import.meta.url), 'utf8');
+  const section = extractChangelogSection(guideVi, '2.18.0');
+  assert.match(section, /Tác nhân phụ \(Powertools\)/);
+  assert.doesNotMatch(section, /###\s*v?2\.17\./);
+  assert.equal(extractChangelogSection(guideVi, '2.99.99'), '');
+  assert.equal(extractChangelogSection('### v2.18.01\n- Other', '2.18.0'), '');
+
+  // Prerelease semver tags are supported without falsely matching stable versions
+  const mixed = [
+    '### v2.19.0-beta.1',
+    '- Beta preview notes',
+    '',
+    '### v2.19.0',
+    '- Stable release notes',
+    '',
+    '### v2.19.0-beta.10',
+    '- Beta 10 notes'
+  ].join('\n');
+  assert.equal(extractChangelogSection(mixed, '2.19.0-beta.1'), '- Beta preview notes');
+  assert.equal(extractChangelogSection(mixed, '2.19.0'), '- Stable release notes');
+  assert.equal(extractChangelogSection(mixed, '2.19.0-beta.10'), '- Beta 10 notes');
+
+  // Traversal/injection versions are strictly rejected
+  for (const bad of ['../2.18.0', '2.18.0-a..b', '2.18.0-foo/bar', '2.18.0-foo?x=1', '2.18.0-.beta']) {
+    assert.equal(extractChangelogSection(mixed, bad), '', `Expected invalid tag to be rejected: ${bad}`);
+  }
+});
+
+test('fetchLocalizedReleaseNotes supports prerelease tags, rejects unsafe tags, and drains untrusted finalUrl bodies', async () => {
+  const seenUrls = [];
+  const preNotes = await fetchLocalizedReleaseNotes({
+    version: 'v2.19.0-beta.1',
+    language: 'vi',
+    project: { githubUrl: 'https://github.com/WhiteBr1ck/agy-powertools' },
+    fetcher: async url => {
+      seenUrls.push(url);
+      return new Response('### v2.19.0-beta.1\n- Bản thử nghiệm\n\n### v2.18.0\n- Cũ', { status: 200 });
+    }
+  });
+  assert.deepEqual(seenUrls, ['https://raw.githubusercontent.com/WhiteBr1ck/agy-powertools/v2.19.0-beta.1/docs/README_VI.md']);
+  assert.equal(preNotes, '- Bản thử nghiệm');
+
+  // Path traversal / injection tags must make zero network calls
+  for (const bad of ['../main', '2.19.0-a..b', '2.19.0-a/b', '2.19.0-a#frag']) {
+    const res = await fetchLocalizedReleaseNotes({
+      version: bad,
+      language: 'vi',
+      project: { githubUrl: 'https://github.com/WhiteBr1ck/agy-powertools' },
+      fetcher: async () => { throw new Error('Should not fetch for unsafe tag: ' + bad); }
+    });
+    assert.equal(res, '');
+  }
+
+  // Untrusted finalUrl must drain response body before returning empty
+  let cancelled = false;
+  const untrusted = await fetchLocalizedReleaseNotes({
+    version: '2.19.0',
+    language: 'vi',
+    project: { githubUrl: 'https://github.com/WhiteBr1ck/agy-powertools' },
+    fetcher: async () => ({
+      ok: true,
+      url: 'https://evil.example/docs/README_VI.md',
+      body: { cancel: async () => { cancelled = true; } }
+    })
+  });
+  assert.equal(untrusted, '');
+  assert.equal(cancelled, true, 'must drain body when finalUrl host validation fails');
+});
+
+test('checkForUpdates and createUpdateCheckStore fetch, cache, negatively cache misses with TTL, and dedupe inflight localized notes', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-update-localize-'));
+  try {
+    const releasePayload = {
+      tag_name: 'v2.18.0',
+      body: '## 中文更新说明\n- 新增子智能体\n\n---\n\n## English Release Notes\n- Added Subagents',
+      assets: []
+    };
+    const guidePayload = '## Lịch sử phiên bản\n\n### v2.18.0\n- **Tác nhân phụ**: Hỗ trợ đầy đủ Tiếng Việt.\n\n### v2.17.3\n- Bản cũ';
+
+    let guideHits = 0;
+    const okResult = await checkForUpdates({
+      currentVersion: '2.17.3',
+      language: 'vi',
+      project: { githubUrl: 'https://github.com/WhiteBr1ck/agy-powertools' },
+      fetcher: async url => {
+        if (url === 'https://api.github.com/repos/WhiteBr1ck/agy-powertools/releases/latest') {
+          return new Response(JSON.stringify(releasePayload), { status: 200 });
+        }
+        if (url === 'https://raw.githubusercontent.com/WhiteBr1ck/agy-powertools/v2.18.0/docs/README_VI.md') {
+          guideHits++;
+          return new Response(guidePayload, { status: 200 });
+        }
+        throw new Error('Unexpected URL: ' + url);
+      }
+    });
+    assert.equal(guideHits, 1);
+    assert.equal(okResult.status, 'available');
+    assert.match(okResult.localizedNotes?.vi || '', /Tác nhân phụ/);
+
+    // 404 from raw.githubusercontent.com must fail-open and still return available update
+    const failOpen = await checkForUpdates({
+      currentVersion: '2.17.3',
+      language: 'vi',
+      project: { githubUrl: 'https://github.com/WhiteBr1ck/agy-powertools' },
+      fetcher: async url => {
+        if (url.startsWith('https://api.github.com/')) return new Response(JSON.stringify(releasePayload), { status: 200 });
+        return new Response('Not found', { status: 404 });
+      }
+    });
+    assert.equal(failOpen.status, 'available');
+    assert.equal(failOpen.localizedNotes, undefined);
+
+    // Store caches localizedNotes, negatively caches misses with TTL, and dedupes concurrent requests
+    let clock = 1_800_000_000_000;
+    let storeFetches = 0;
+    const store = createUpdateCheckStore(dir, { now: () => clock, localizedMissTtlMs: 600_000 });
+    store.recordResult({
+      status: 'available',
+      version: '2.18.0',
+      releaseUrl: 'https://github.com/WhiteBr1ck/agy-powertools/releases/tag/v2.18.0',
+      notes: releasePayload.body,
+      canInstall: true
+    }, { currentVersion: '2.17.3' });
+
+    // 1. Concurrent localizeNotes calls share one in-flight fetch
+    let releaseDeferred;
+    const inflightPromise = new Promise(r => { releaseDeferred = r; });
+    const reqA = store.localizeNotes({
+      version: '2.18.0',
+      language: 'vi',
+      project: { githubUrl: 'https://github.com/WhiteBr1ck/agy-powertools' },
+      fetcher: async () => {
+        storeFetches++;
+        await inflightPromise;
+        return new Response(guidePayload, { status: 200 });
+      }
+    });
+    const reqB = store.localizeNotes({
+      version: '2.18.0',
+      language: 'vi',
+      project: { githubUrl: 'https://github.com/WhiteBr1ck/agy-powertools' },
+      fetcher: async () => { throw new Error('Concurrent call must share inflight promise'); }
+    });
+    releaseDeferred();
+    const [fetchedA, fetchedB] = await Promise.all([reqA, reqB]);
+    assert.equal(storeFetches, 1);
+    assert.match(fetchedA.notes, /Tác nhân phụ/);
+    assert.equal(fetchedB.notes, fetchedA.notes);
+
+    // 2. Subsequent call serves persisted cache without hitting network
+    const cached = await store.localizeNotes({
+      version: '2.18.0',
+      language: 'vi',
+      project: { githubUrl: 'https://github.com/WhiteBr1ck/agy-powertools' },
+      fetcher: async () => { throw new Error('Should use cached localizedNotes'); }
+    });
+    assert.equal(cached.notes, fetchedA.notes);
+    assert.match(store.snapshot('2.17.3').localizedNotes?.vi || '', /Tác nhân phụ/);
+
+    // 3. 404 miss is negatively cached for TTL, then retried once TTL expires
+    let frFetches = 0;
+    const frMiss1 = await store.localizeNotes({
+      version: '2.18.0',
+      language: 'fr',
+      project: { githubUrl: 'https://github.com/WhiteBr1ck/agy-powertools' },
+      fetcher: async () => { frFetches++; return new Response('Not found', { status: 404 }); }
+    });
+    assert.equal(frMiss1.notes, '');
+    assert.equal(frFetches, 1);
+
+    clock += 60_000;
+    const frMissCached = await store.localizeNotes({
+      version: '2.18.0',
+      language: 'fr',
+      project: { githubUrl: 'https://github.com/WhiteBr1ck/agy-powertools' },
+      fetcher: async () => { frFetches++; return new Response('### v2.18.0\n- Français', { status: 200 }); }
+    });
+    assert.equal(frMissCached.notes, '');
+    assert.equal(frFetches, 1, 'must respect negative cache within TTL');
+
+    clock += 600_000;
+    const frAfterTtl = await store.localizeNotes({
+      version: '2.18.0',
+      language: 'fr',
+      project: { githubUrl: 'https://github.com/WhiteBr1ck/agy-powertools' },
+      fetcher: async () => { frFetches++; return new Response('### v2.18.0\n- Français', { status: 200 }); }
+    });
+    assert.equal(frAfterTtl.notes, '- Français');
+    assert.equal(frFetches, 2, 'must retry after negative cache TTL expires');
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
