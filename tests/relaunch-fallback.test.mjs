@@ -1444,7 +1444,13 @@ test('native-host owns the account switch lock through preflight and relaunch, t
       parseSessionData: () => ({}), onStatus: () => {}, discover: async () => [],
       scheduleRelaunch: opts => {
         assert.equal(opts.env, env);
-        const requested = scheduleRelaunchWithDebugPort({ ...opts, spawnProcess() { return { unref() {} }; } });
+        const spawned = [];
+        const requested = scheduleRelaunchWithDebugPort({
+          ...opts,
+          spawnProcess(cmd, args) { spawned.push({ cmd, args }); return { unref() {} }; }
+        });
+        assert.equal(requested.launchMethod, 'node-worker');
+        assert.equal(spawned.some(s => /wscript/i.test(s.cmd) || s.args.some(a => /\.vbs$/i.test(String(a)))), false);
         requests.push(JSON.parse(readFileSync(requested.jobPath, 'utf8')));
         return requested;
       },

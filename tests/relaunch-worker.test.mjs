@@ -261,13 +261,15 @@ test('live Windows relaunch-worker spawns detached target with zero ConPTY leak,
   try {
     const workerFile = resolve('scripts/relaunch-worker.mjs');
     const cmdFile = resolve('scripts/relaunch-antigravity.cmd');
+    const vbsFile = resolve('scripts/relaunch-antigravity.vbs');
     assert.equal(existsSync(workerFile), true);
     assert.equal(existsSync(cmdFile), true);
+    assert.equal(existsSync(vbsFile), false);
 
-    // Verify static .cmd has zero PowerShell and zero hidden/bypass flags
+    // Verify static .cmd has zero PowerShell, zero VBScript/WScript, and zero hidden/bypass flags
     const cmdContent = readFileSync(cmdFile, 'utf8');
     assert.equal(/powershell/i.test(cmdContent), false);
-    assert.equal(/WindowStyle|ExecutionPolicy|WScript\.Shell/i.test(cmdContent), false);
+    assert.equal(/WindowStyle|ExecutionPolicy|WScript|\.vbs/i.test(cmdContent), false);
     assert.ok(cmdContent.includes('relaunch-worker.mjs'));
 
     const jobDir = join(root, 'data');

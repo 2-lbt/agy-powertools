@@ -31,6 +31,17 @@ test('Issue #138: repository sidecars/inspector/sidecar.json stays untouched wit
   assert.equal(repoSidecar.command, 'node');
 });
 
+test('collectPackage includes non-VBS Windows relaunch/launcher runtime files and zero .vbs scripts', () => {
+  const paths = new Set(bundle.files.map(f => f.path));
+  assert.equal(paths.has('lib/relaunch-worker.mjs'), true);
+  assert.equal(paths.has('scripts/relaunch-worker.mjs'), true);
+  assert.equal(paths.has('scripts/relaunch-antigravity.cmd'), true);
+  assert.equal(paths.has('scripts/launch-windows.mjs'), true);
+  assert.equal(paths.has('scripts/relaunch-antigravity.vbs'), false);
+  assert.equal([...paths].some(p => p.toLowerCase().endsWith('.vbs')), false);
+  assert.equal(existsSync(join(repoRoot, 'scripts', 'relaunch-antigravity.vbs')), false);
+});
+
 test('Issue #138: resolveWindowsSidecarNodeCommand is a no-op on non-win32 and on healthy ASCII Windows users', () => {
   let probed = 0;
   let searched = 0;
