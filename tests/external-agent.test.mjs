@@ -414,18 +414,21 @@ test('Direct-API worker gates disabled setting, executes parallel read-only tool
     // Real contextWindow uses MOST RECENT LLM call input tokens (60200, NOT cumulative 100200)
     assert.deepEqual(runRes.contextWindow, {
       usedTokens: 60200,
-      maxTokens: 258400,
-      usedPercent: 23.3,
+      maxTokens: 1000000,
+      usedPercent: 6,
       cachedTokens: 30100,
       newInputTokens: 30100,
-      cacheHitPercent: 50
+      cacheHitPercent: 50,
+      maxSource: 'estimate',
+      limitKind: 'total',
+      usageSource: 'measured'
     });
     assert.equal(runRes.speedTps, 139.3);
     assert.deepEqual(seenToolNames[0], ['list_dir', 'glob_files', 'search_files', 'read_file', 'edit_file', 'write_file']);
 
     // Verify live-status.json persisted contextWindow & speedTps
     const liveAfterRun = service.getWorkerStatus({ sessionId: runRes.sessionId });
-    assert.equal(liveAfterRun.worker.contextWindow.usedPercent, 23.3);
+    assert.equal(liveAfterRun.worker.contextWindow.usedPercent, 6);
     assert.equal(liveAfterRun.worker.speedTps, 139.3);
 
     // Verify live mid-run session snapshot already captured Step 1 thinking & toolCalls
@@ -445,7 +448,7 @@ test('Direct-API worker gates disabled setting, executes parallel read-only tool
     assert.equal(detailAfterRun.session.backend, 'api');
     assert.equal(detailAfterRun.session.providerName, 'CPA');
     assert.equal(detailAfterRun.session.model, 'gpt-6.2-astra');
-    assert.equal(detailAfterRun.session.contextWindow.usedPercent, 23.3);
+    assert.equal(detailAfterRun.session.contextWindow.usedPercent, 6);
     assert.equal(detailAfterRun.session.speedTps, 139.3);
     assert.equal(detailAfterRun.session.turns.length, 1);
     assert.equal(detailAfterRun.session.turns[0].steps.length, 2);
@@ -773,12 +776,13 @@ test('scripts/external-agent-mcp.mjs exposes exact 3 clean Direct-API tools and 
 test('Native Codex target routing, case-sensitive slugs, continueWorker auto-routing, and contextWindow/speedTps telemetry', async () => {
   assert.equal(estimateModelContextWindow('gemini-2.5-pro'), 1_000_000);
   assert.equal(estimateModelContextWindow('gpt-4.1'), 1_000_000);
-  assert.equal(estimateModelContextWindow('cpa/gpt-6.2-astra'), 258_400);
-  assert.equal(estimateModelContextWindow('cpa/GPT-6.2-Astra'), 258_400);
-  assert.equal(estimateModelContextWindow('CPA/GPT-6.2-ASTRA'), 258_400);
-  assert.equal(estimateModelContextWindow('openai/GPT-5.4'), 258_400);
-  assert.equal(estimateModelContextWindow('codex::cpa/GPT-6.2-Astra'), 258_400);
-  assert.equal(estimateModelContextWindow('gemini-proxy::cpa/GPT-6.2-Astra'), 258_400);
+  assert.equal(estimateModelContextWindow('cpa/gpt-6.2-astra'), 1_000_000);
+  assert.equal(estimateModelContextWindow('cpa/GPT-6.2-Astra'), 1_000_000);
+  assert.equal(estimateModelContextWindow('CPA/GPT-6.2-ASTRA'), 1_000_000);
+  assert.equal(estimateModelContextWindow('openai/GPT-5.4'), 1_000_000);
+  assert.equal(estimateModelContextWindow('codex::cpa/GPT-6.2-Astra'), 1_000_000);
+  assert.equal(estimateModelContextWindow('gemini-proxy::cpa/GPT-6.2-Astra'), 1_000_000);
+  assert.equal(estimateModelContextWindow('gpt-5-codex'), 400_000);
   assert.equal(estimateModelContextWindow('gpt-4o'), 128_000);
   assert.equal(estimateModelContextWindow('claude-sonnet-4'), 200_000);
   assert.equal(estimateModelContextWindow('glm-5-plus'), 200_000);
@@ -795,11 +799,14 @@ test('Native Codex target routing, case-sensitive slugs, continueWorker auto-rou
   assert.deepEqual(snap, {
     contextWindow: {
       usedTokens: 60200,
-      maxTokens: 258400,
-      usedPercent: 23.3,
+      maxTokens: 1000000,
+      usedPercent: 6,
       cachedTokens: 30100,
       newInputTokens: 30100,
-      cacheHitPercent: 50
+      cacheHitPercent: 50,
+      maxSource: 'estimate',
+      limitKind: 'total',
+      usageSource: 'measured'
     },
     speedTps: 139.5
   });
@@ -1245,6 +1252,7 @@ test('Direct-API ask, runWorker, and continueWorker enable provider web search b
         wirePayload = JSON.parse(init.body);
         const body = JSON.stringify({
           id: 'resp_live_1',
+          status: 'completed',
           output: [
             { id: 'ws_live_1', type: 'web_search_call', status: 'completed', action: { type: 'search', query: 'live query' } },
             {
@@ -1258,13 +1266,7 @@ test('Direct-API ask, runWorker, and continueWorker enable provider web search b
           ],
           usage: { input_tokens: 80, output_tokens: 15 }
         });
-        return {
-          ok: true,
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-          async json() { return JSON.parse(body); },
-          async text() { return body; }
-        };
+        return new Response(body, { headers: { 'content-type': 'application/json' } });
       }
     });
     const wiredAsk = await wiredService.ask({ prompt: 'Search live' });
@@ -1407,7 +1409,10 @@ test('Codex worker and ask use live rollout contextWindow (overriding 500k defau
       usedPercent: 57.9,
       cachedTokens: 141056,
       newInputTokens: 8607,
-      cacheHitPercent: 94.2
+      cacheHitPercent: 94.2,
+      maxSource: 'runtime',
+      limitKind: 'total',
+      usageSource: 'measured'
     });
 
     // Live progress observed step 1 (80,000 / 258,400) before step 2 (149,663 / 258,400)
@@ -1464,11 +1469,14 @@ test('Codex worker and ask use live rollout contextWindow (overriding 500k defau
     assert.equal(askNoRollout.ok, true);
     assert.deepEqual(askNoRollout.contextWindow, {
       usedTokens: 50000,
-      maxTokens: 258400,
-      usedPercent: 19.3,
+      maxTokens: 1000000,
+      usedPercent: 5,
       cachedTokens: 0,
       newInputTokens: 50000,
-      cacheHitPercent: 0
+      cacheHitPercent: 0,
+      maxSource: 'estimate',
+      limitKind: 'total',
+      usageSource: 'measured'
     });
   } finally {
     tmp.clean();
@@ -1568,7 +1576,10 @@ test('Direct-API Anthropic worker sums separated cache_read_input_tokens into si
       usedPercent: 25,
       cachedTokens: 48000,
       newInputTokens: 2000,
-      cacheHitPercent: 96
+      cacheHitPercent: 96,
+      maxSource: 'estimate',
+      limitKind: 'total',
+      usageSource: 'measured'
     });
     // Final contextWindow is Step 2 ONLY (61,500), NEVER cumulative (111,500)
     assert.deepEqual(res.contextWindow, {
@@ -1577,7 +1588,10 @@ test('Direct-API Anthropic worker sums separated cache_read_input_tokens into si
       usedPercent: 30.8,
       cachedTokens: 60000,
       newInputTokens: 1500,
-      cacheHitPercent: 97.6
+      cacheHitPercent: 97.6,
+      maxSource: 'estimate',
+      limitKind: 'total',
+      usageSource: 'measured'
     });
     assert.equal(res.usage.inputTokens, 111500);
     assert.equal(res.usage.cachedInputTokens, 108000);
@@ -2468,6 +2482,8 @@ test('cleanup invariants: deleted files gone, zero-hook hooks.json, clean mcp_co
   const files = [
     'lib/ai-provider.mjs',
     'lib/ai-providers-store.mjs',
+    'lib/model-context.mjs',
+    'lib/external-compaction.mjs',
     'lib/codex-bridge.mjs',
     'lib/translator.mjs',
     'lib/intent-predictor.mjs',
@@ -2479,6 +2495,8 @@ test('cleanup invariants: deleted files gone, zero-hook hooks.json, clean mcp_co
     'skills/external-subagent/SKILL.md',
     'lib/package.mjs',
     'tests/codex-bridge.test.mjs',
+    'tests/model-context.test.mjs',
+    'tests/external-compaction.test.mjs',
     'tests/external-agent.test.mjs'
   ];
   const forbiddenMiddleDotRe = /[\u00b7\u2022\u2027\u30fb]/;
@@ -2569,7 +2587,7 @@ test('Direct-API external workers and ask omit hardcoded maxTokens cap and fail 
 
       replies.push(completeTextFn
         ? { output_text: '{"tool_call":{"name":"list_dir","arguments":{"path":"."}}}' }
-        : { output: [{ type: 'function_call', call_id: 'call_list', name: 'list_dir', arguments: '{"path":"."}' }] }, withText);
+        : { status: 'completed', output: [{ type: 'function_call', call_id: 'call_list', name: 'list_dir', arguments: '{"path":"."}' }] }, withText);
       const toolRes = await run();
       assert.equal(toolRes.ok, true, toolRes.error);
       assert.equal(toolRes.steps, 2);
@@ -2600,4 +2618,457 @@ test('Direct-API external workers and ask omit hardcoded maxTokens cap and fail 
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('Direct-API Gemini worker preserves thoughtSignature (including pendingThoughtSig), genuine native IDs (including call_1), and omits synthetic IDs across continueWorker', async () => {
+  const tmp = makeTempDir('agy-gemini-thought-sig-');
+  try {
+    const dataDir = join(tmp.dir, 'data');
+    const ws = join(tmp.dir, 'ws');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(ws, { recursive: true });
+    writeFileSync(join(ws, 'alpha.txt'), 'alpha content\n', 'utf8');
+    writeFileSync(join(ws, 'beta.txt'), 'beta content\n', 'utf8');
+    writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({
+      enabled: true,
+      externalSubagents: true,
+      externalWorkerTarget: 'prov_gem::gemini-2.5-pro',
+      externalPermission: 'read-only'
+    }), 'utf8');
+
+    const providerStore = {
+      list: () => [{
+        id: 'prov_gem',
+        name: 'Google AI Studio',
+        protocol: 'gemini',
+        baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+        apiKey: 'gm-test-key',
+        models: ['gemini-2.5-pro']
+      }],
+      get: id => (id === 'prov_gem' ? providerStore.list()[0] : null),
+      resolveModel: ref => {
+        const [pid, model] = ref.split('::');
+        if (pid !== 'prov_gem') return { ok: false, code: 'provider-not-found', error: 'Not found' };
+        return {
+          ok: true,
+          provider: { id: 'prov_gem', name: 'Google AI Studio', protocol: 'gemini' },
+          protocol: 'gemini',
+          baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+          apiKey: 'gm-test-key',
+          model
+        };
+      },
+      resolveModelAsync: async ref => providerStore.resolveModel(ref)
+    };
+
+    const requests = [];
+    const responses = [
+      // Turn 1, step 1: parallel calls where first carries thoughtSignature and second uses genuine upstream "call_1"
+      {
+        candidates: [{
+          content: {
+            role: 'model',
+            parts: [
+              { thought: true, text: 'Inspect both files in parallel.' },
+              {
+                functionCall: { id: 'fc_native_1', name: 'read_file', args: { path: 'alpha.txt' } },
+                thoughtSignature: 'SIG_PRIMARY_PARALLEL'
+              },
+              {
+                functionCall: { id: 'call_1', name: 'read_file', args: { path: 'beta.txt' } }
+              }
+            ]
+          }
+        }],
+        usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 30 }
+      },
+      // Turn 1, step 2: final answer
+      {
+        candidates: [{
+          content: {
+            role: 'model',
+            parts: [{ text: 'Read alpha and beta.' }]
+          }
+        }],
+        usageMetadata: { promptTokenCount: 160, candidatesTokenCount: 12 }
+      },
+      // Turn 2 (continueWorker), step 1: thoughtSignature on preceding thought part, no native call id
+      {
+        candidates: [{
+          content: {
+            role: 'model',
+            parts: [
+              { thought: true, text: 'List workspace files.', thoughtSignature: 'SIG_FROM_THOUGHT_PART' },
+              { functionCall: { name: 'list_dir', args: { path: '.' } } }
+            ]
+          }
+        }],
+        usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 20 }
+      },
+      // Turn 2, step 2: final answer
+      {
+        candidates: [{
+          content: {
+            role: 'model',
+            parts: [{ text: 'Listed workspace.' }]
+          }
+        }],
+        usageMetadata: { promptTokenCount: 240, candidatesTokenCount: 10 }
+      }
+    ];
+
+    const service = createExternalAgentService({
+      dataDir,
+      providerStore,
+      fetcher: async (_url, init) => {
+        const parsed = JSON.parse(init.body);
+        requests.push(parsed);
+        const next = responses.shift();
+        assert.ok(next, 'Unexpected extra Gemini API request');
+        return Response.json(next);
+      }
+    });
+
+    const runRes = await service.runWorker({
+      prompt: 'Read alpha.txt and beta.txt',
+      cwd: ws,
+      permission: 'read-only',
+      enableProviderWebSearch: false
+    });
+    assert.equal(runRes.ok, true, runRes.error);
+    assert.equal(runRes.text, 'Read alpha and beta.');
+    assert.equal(requests.length, 2);
+
+    // Inspect step 2 replay payload for turn 1: both fc_native_1 and genuine call_1 are preserved!
+    const step2Contents = requests[1].contents;
+    const modelParts1 = step2Contents.find(c => c.role === 'model')?.parts || [];
+    assert.equal(modelParts1.length, 2);
+    assert.equal(modelParts1[0].functionCall.id, 'fc_native_1');
+    assert.equal(modelParts1[0].functionCall.name, 'read_file');
+    assert.equal(modelParts1[0].thoughtSignature, 'SIG_PRIMARY_PARALLEL');
+    assert.equal(modelParts1[1].functionCall.id, 'call_1');
+    assert.equal(modelParts1[1].functionCall.name, 'read_file');
+    assert.equal(Object.hasOwn(modelParts1[1], 'thoughtSignature'), false);
+
+    const toolParts1 = step2Contents[step2Contents.length - 1]?.parts || [];
+    assert.equal(toolParts1.length, 2);
+    assert.equal(toolParts1[0].functionResponse.id, 'fc_native_1');
+    assert.equal(toolParts1[0].functionResponse.name, 'read_file');
+    assert.equal(toolParts1[1].functionResponse.id, 'call_1');
+    assert.equal(toolParts1[1].functionResponse.name, 'read_file');
+
+    // Continue session and verify persisted metadata survives reload + synthetic ids are omitted
+    const contRes = await service.continueWorker({
+      sessionId: runRes.sessionId,
+      prompt: 'Now list the workspace',
+      enableProviderWebSearch: false
+    });
+    assert.equal(contRes.ok, true, contRes.error);
+    assert.equal(contRes.text, 'Listed workspace.');
+    assert.equal(requests.length, 4);
+
+    const step4Contents = requests[3].contents;
+    const allModelTurns = step4Contents.filter(c => c.role === 'model');
+    assert.equal(allModelTurns[0].parts[0].thoughtSignature, 'SIG_PRIMARY_PARALLEL');
+    assert.equal(allModelTurns[0].parts[0].functionCall.id, 'fc_native_1');
+    assert.equal(allModelTurns[0].parts[1].functionCall.id, 'call_1');
+
+    // Turn 2 tool call carries signature captured from thought part, without fabricating functionCall.id
+    const lastModelParts = allModelTurns[allModelTurns.length - 1].parts;
+    assert.equal(lastModelParts[0].functionCall.name, 'list_dir');
+    assert.equal(lastModelParts[0].thoughtSignature, 'SIG_FROM_THOUGHT_PART');
+    assert.equal(Object.hasOwn(lastModelParts[0].functionCall, 'id'), false);
+
+    const lastUserParts = step4Contents[step4Contents.length - 1].parts;
+    assert.equal(lastUserParts[0].functionResponse.name, 'list_dir');
+    assert.equal(Object.hasOwn(lastUserParts[0].functionResponse, 'id'), false);
+  } finally {
+    tmp.clean();
+  }
+});
+
+function makeDirectWorkerFixture(t, {
+  protocol = 'openai',
+  model = 'gpt-6.2-sol',
+  permission = 'read-only',
+  completeAgentTurnFn,
+  fetcher
+} = {}) {
+  const tmp = makeTempDir('agy-direct-fix-');
+  t.after(() => tmp.clean());
+  const dataDir = join(tmp.dir, 'data');
+  const cwd = join(tmp.dir, 'ws');
+  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(cwd, { recursive: true });
+  writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({
+    enabled: true,
+    externalSubagents: true,
+    externalWorkerTarget: `prov_fix::${model}`,
+    externalPermission: permission
+  }), 'utf8');
+  const providerStore = {
+    list: () => [{ id: 'prov_fix', name: 'FixtureRelay', protocol, baseUrl: 'https://relay.example/v1', apiKey: 'sk-fix', models: [model] }],
+    get: id => (id === 'prov_fix' ? providerStore.list()[0] : null),
+    resolveModel: ref => {
+      const [pid, resolvedModel] = ref.split('::');
+      if (pid !== 'prov_fix') return { ok: false, code: 'provider-not-found', error: 'Not found' };
+      return {
+        ok: true,
+        provider: { id: 'prov_fix', name: 'FixtureRelay', protocol },
+        protocol,
+        baseUrl: 'https://relay.example/v1',
+        apiKey: 'sk-fix',
+        model: resolvedModel
+      };
+    },
+    resolveModelAsync: async ref => providerStore.resolveModel(ref)
+  };
+  const service = createExternalAgentService({ dataDir, providerStore, completeAgentTurnFn, fetcher });
+  const sessionPath = sid => join(dataDir, 'external-workers', 'sessions', `${sid}.json`);
+  const readSession = sid => JSON.parse(readFileSync(sessionPath(sid), 'utf8'));
+  return { dataDir, cwd, providerStore, service, sessionPath, readSession };
+}
+
+test('Direct-API worker passes full remaining timeout with idleTimeoutMs, retries transient 502/TIMEOUT errors, and repairs dangling toolCalls on abort', async t => {
+  const seenRequests = [];
+  let attemptCount = 0;
+  const { cwd, dataDir, providerStore, service } = makeDirectWorkerFixture(t, {
+    protocol: 'openai-responses',
+    permission: 'workspace-exec',
+    completeAgentTurnFn: async req => {
+      seenRequests.push({
+        timeoutMs: req.timeoutMs,
+        firstByteTimeoutMs: req.firstByteTimeoutMs,
+        idleTimeoutMs: req.idleTimeoutMs,
+        stream: req.stream
+      });
+      attemptCount += 1;
+      if (attemptCount === 1) {
+        return { ok: false, code: 'http-error', status: 502, retryAfterMs: 5, error: 'HTTP 502: Bad Gateway' };
+      }
+      if (attemptCount === 2) {
+        return { ok: false, code: 'TIMEOUT', retryAfterMs: 5, error: 'Request timed out after 120000ms of inactivity' };
+      }
+      req.onThinkingDelta?.('Analyzing ', 'Analyzing ');
+      req.onDelta?.('Recovered ', 'Recovered ');
+      return {
+        ok: true,
+        thinking: 'Analyzing carefully',
+        text: 'Recovered cleanly after transient errors.',
+        toolCalls: [],
+        usage: { inputTokens: 100, outputTokens: 25, cachedInputTokens: 50 }
+      };
+    }
+  });
+
+  const res = await service.runWorker({
+    prompt: 'Write large module',
+    cwd,
+    timeoutMs: 480_000
+  });
+  assert.equal(res.ok, true, res.error);
+  assert.equal(attemptCount, 3);
+  assert.equal(res.text, 'Recovered cleanly after transient errors.');
+  assert.ok(seenRequests[0].timeoutMs > 400_000, `Expected full remaining timeout (>400s), got ${seenRequests[0].timeoutMs}`);
+  assert.equal(seenRequests[0].firstByteTimeoutMs, 300_000);
+  assert.equal(seenRequests[0].idleTimeoutMs, 180_000);
+  assert.equal(seenRequests[0].stream, true);
+
+  let badReqAttempts = 0;
+  const badService = createExternalAgentService({
+    dataDir,
+    providerStore,
+    completeAgentTurnFn: async () => {
+      badReqAttempts += 1;
+      return { ok: false, code: 'http-error', status: 400, error: 'HTTP 400: invalid schema' };
+    }
+  });
+  const badRes = await badService.runWorker({ prompt: 'Trigger 400', cwd, timeoutMs: 300_000 });
+  assert.equal(badRes.ok, false);
+  assert.equal(badReqAttempts, 1);
+
+  const abortCtrl = new AbortController();
+  let abortCall = 0;
+  const abortService = createExternalAgentService({
+    dataDir,
+    providerStore,
+    completeAgentTurnFn: async () => {
+      abortCall += 1;
+      if (abortCall === 1) {
+        setTimeout(() => abortCtrl.abort(new Error('Stop now')), 5);
+        return {
+          ok: true,
+          text: '',
+          toolCalls: [{ id: 'tc_abort_1', name: 'run_command', arguments: { command: process.execPath, args: ['-e', 'setTimeout(() => {}, 5000)'] } }]
+        };
+      }
+      return { ok: true, text: 'Resumed safely without 400.' };
+    }
+  });
+  const aborted = await abortService.runWorker({
+    prompt: 'Run slow command',
+    cwd,
+    permission: 'workspace-exec',
+    signal: abortCtrl.signal
+  });
+  assert.equal(aborted.ok, false);
+  const diskRec = JSON.parse(readFileSync(join(dataDir, 'external-workers', 'sessions', `${aborted.sessionId}.json`), 'utf8'));
+  const hasDangling = diskRec.messages.some((m, idx) =>
+    m.role === 'assistant' && Array.isArray(m.toolCalls) && m.toolCalls.length > 0
+    && diskRec.messages[idx + 1]?.role !== 'tool'
+  );
+  assert.equal(hasDangling, false, 'Aborted session must not retain dangling assistant.toolCalls');
+});
+
+test('continueWorker repairs each dangling tool call ID from a crashed session on disk', async t => {
+  let history;
+  const { cwd, service, sessionPath, readSession } = makeDirectWorkerFixture(t, {
+    fetcher: async (_url, init) => {
+      history = JSON.parse(init.body).messages.filter(msg => msg.role !== 'system');
+      return Response.json({ choices: [{ message: { content: 'Continuation succeeded' } }] });
+    }
+  });
+  const start = await service.runWorker({ prompt: 'Initial turn', cwd, enableProviderWebSearch: false });
+  assert.equal(start.ok, true, start.error);
+  const crashed = readSession(start.sessionId);
+  const calls = (...ids) => ids.map(id => ({ id, name: 'read_file', arguments: { path: `${id}.txt` } }));
+  const savedResult = JSON.stringify({ ok: true, content: 'preserved' });
+  crashed.messages.push(
+    { role: 'user', content: 'Partially executed' },
+    { role: 'assistant', content: '', toolCalls: calls('one', 'two', 'three') },
+    { role: 'tool', tool_call_id: 'two', name: 'read_file', content: savedResult },
+    { role: 'user', content: 'Never executed' },
+    { role: 'assistant', content: '', toolCalls: calls('four', 'five') },
+    { role: 'user', content: 'Crashed immediately' },
+    { role: 'assistant', content: '', toolCalls: calls('remove-this') }
+  );
+  crashed.status = 'running';
+  writeFileSync(sessionPath(start.sessionId), JSON.stringify(crashed));
+
+  const resumed = await service.continueWorker({ sessionId: start.sessionId, prompt: 'Resume', enableProviderWebSearch: false });
+  assert.equal(resumed.ok, true, resumed.error);
+  assert.equal(resumed.text, 'Continuation succeeded');
+  const repairedIds = [];
+  for (let i = 0; i < history.length; i++) {
+    const msg = history[i];
+    const toolCalls = msg.tool_calls;
+    if (!toolCalls?.length) continue;
+    const results = history.slice(i + 1, i + 1 + toolCalls.length);
+    assert.deepEqual(results.map(m => [m.role, m.tool_call_id]), toolCalls.map(tc => ['tool', tc.id]));
+    assert.notEqual(history[i + 1 + toolCalls.length]?.role, 'tool');
+    for (const [j, tc] of toolCalls.entries()) {
+      repairedIds.push(tc.id);
+      assert.deepEqual(JSON.parse(results[j].content), tc.id === 'two'
+        ? JSON.parse(savedResult)
+        : { ok: false, error: 'Tool execution interrupted before completion' });
+    }
+  }
+  assert.deepEqual(repairedIds, ['one', 'two', 'three', 'four', 'five']);
+  assert.deepEqual(history.at(-1), { role: 'user', content: 'Resume' });
+  assert.deepEqual(readSession(start.sessionId).messages.slice(0, crashed.messages.length), crashed.messages);
+});
+
+test('a cold continuation matches repeated tool call IDs one result at a time', async t => {
+  const { cwd, dataDir, providerStore, service, sessionPath, readSession } = makeDirectWorkerFixture(t, {
+    completeAgentTurnFn: async () => ({ text: 'First turn completed' })
+  });
+  const initial = await service.runWorker({ prompt: 'Prepare history', cwd });
+  assert.equal(initial.ok, true, initial.error);
+  const crashed = readSession(initial.sessionId);
+  const saved = { role: 'tool', tool_call_id: 'same-id', name: 'read_file', content: JSON.stringify({ ok: true, content: 'persisted' }) };
+  const calls = [
+    { id: 'same-id', name: 'read_file', arguments: { path: 'one.txt' } },
+    { id: 'same-id', name: 'glob_files', arguments: { pattern: '*.txt' } }
+  ];
+  crashed.messages.push({ role: 'assistant', content: '', toolCalls: calls }, saved);
+  crashed.status = 'running';
+  writeFileSync(sessionPath(initial.sessionId), JSON.stringify(crashed));
+
+  let history;
+  const cold = createExternalAgentService({
+    dataDir,
+    providerStore,
+    fetcher: async (_url, init) => {
+      history = JSON.parse(init.body).messages;
+      return Response.json({ choices: [{ message: { content: 'Recovered' } }] });
+    }
+  });
+  const resumed = await cold.continueWorker({ sessionId: initial.sessionId, prompt: 'Continue', enableProviderWebSearch: false });
+  assert.equal(resumed.ok, true, resumed.error);
+  assert.equal(resumed.text, 'Recovered');
+  const at = history.findIndex(message => message.tool_calls?.length === 2);
+  assert.notEqual(at, -1);
+  assert.deepEqual(history[at].tool_calls.map(call => [call.id, call.function.name]), [
+    ['same-id', 'read_file'], ['same-id', 'glob_files']
+  ]);
+  const results = history.slice(at + 1, at + 3);
+  assert.deepEqual(results.map(msg => [msg.role, msg.tool_call_id]), [['tool', 'same-id'], ['tool', 'same-id']]);
+  assert.equal(results[0].content, saved.content);
+  assert.deepEqual(JSON.parse(results[1].content), { ok: false, error: 'Tool execution interrupted before completion' });
+  assert.equal(history[at + 3].role, 'user');
+  assert.deepEqual(readSession(initial.sessionId).messages.slice(0, crashed.messages.length), crashed.messages);
+});
+
+test('HTTP 529 retries and clears stale partial draft while HTTP 400 fails immediately without retry', async t => {
+  let attempt529 = 0;
+  const { cwd, service: svc529 } = makeDirectWorkerFixture(t, {
+    completeAgentTurnFn: async ({ onDelta, onThinkingDelta }) => {
+      attempt529 += 1;
+      if (attempt529 === 1) {
+        onThinkingDelta?.('stale thought', 'stale thought');
+        onDelta?.('stale draft', 'stale draft');
+        return { ok: false, code: 'http-error', status: 529, retryAfterMs: 5, error: 'HTTP 529: overloaded' };
+      }
+      return {
+        ok: true,
+        text: 'Fresh final answer',
+        thinking: '',
+        toolCalls: [],
+        serverToolCalls: [],
+        usage: { inputTokens: 40, outputTokens: 12, cachedInputTokens: 0 }
+      };
+    }
+  });
+
+  const res529 = await svc529.runWorker({
+    prompt: 'Retry 529 cleanly',
+    cwd,
+    permission: 'read-only',
+    enableProviderWebSearch: false
+  });
+  assert.equal(res529.ok, true, res529.error);
+  assert.equal(attempt529, 2);
+  assert.equal(res529.text, 'Fresh final answer');
+  const finalDetail = svc529.getSessionDetail({ sessionId: res529.sessionId }).session;
+  assert.equal(finalDetail.turns[0].steps[0].text, 'Fresh final answer');
+  assert.equal(finalDetail.turns[0].steps[0].thinking, '');
+
+  let attempt400 = 0;
+  const { cwd: cwd400, service: svc400 } = makeDirectWorkerFixture(t, {
+    completeAgentTurnFn: async () => {
+      attempt400 += 1;
+      return { ok: false, code: 'http-error', status: 400, error: 'HTTP 400: invalid schema' };
+    }
+  });
+  const res400 = await svc400.runWorker({
+    prompt: 'Fail fast on 400',
+    cwd: cwd400,
+    permission: 'read-only',
+    enableProviderWebSearch: false
+  });
+  assert.equal(res400.ok, false);
+  assert.equal(attempt400, 1, 'Permanent HTTP 400 must fail fast with zero retries');
+});
+
+test('Direct worker actually retries a terminated response with UND_ERR_SOCKET', async t => {
+  let calls = 0;
+  const { service, cwd } = makeDirectWorkerFixture(t, {
+    completeAgentTurnFn: async () => ++calls === 1
+      ? { ok: false, code: 'request-failed', transportCode: 'UND_ERR_SOCKET', error: 'terminated', retryAfterMs: 0 }
+      : { ok: true, text: 'Recovered after socket interruption' }
+  });
+  const result = await service.runWorker({ prompt: 'Retry transient socket failure', cwd });
+  assert.equal(calls, 2);
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.text, 'Recovered after socket interruption');
 });
