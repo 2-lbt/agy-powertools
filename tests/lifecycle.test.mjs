@@ -101,6 +101,43 @@ test('update startup failure rolls back and reports rollback instead of success'
   }finally{s.clean();}
 });
 
+test('beta install rechecks the channel and verifies and installs a prerelease bundle', async () => {
+  const s = sandbox();
+  try {
+    const beta = variant('2.20.0-beta.1');
+    const bytes = encodePackage(beta);
+    const release = {
+      tag_name: 'v' + beta.version, prerelease: true,
+      assets: [{ name: releaseName(beta.version), state: 'uploaded', digest: 'sha256:' + sha256(bytes) }]
+    };
+    let plan;
+    await startUpdate({
+      home: s.home, currentVersion: older.version, expectedVersion: beta.version, channel: 'beta',
+      project: { githubUrl: 'https://github.com/test/project' },
+      fetcher: async url => {
+        assert.equal(url, 'https://api.github.com/repos/test/project/releases?per_page=10');
+        return Response.json([release]);
+      },
+      launch: async (_script, path) => { plan = JSON.parse(readFileSync(path)); return process.pid; }
+    });
+    await runUpdateJob(plan, {
+      fetcher: async () => new Response(bytes),
+      verify: async ({ paths, version }) => {
+        assert.equal(version, beta.version);
+        assert.equal(JSON.parse(readFileSync(join(paths.installed, 'plugin.json'))).version, version);
+      }
+    });
+    assert.equal(updateStatus(s.home).status, 'completed');
+    await assert.rejects(startUpdate({
+      home: s.home, currentVersion: beta.version, expectedVersion: '2.19.1', channel: 'stable',
+      project: { githubUrl: 'https://github.com/test/project' },
+      fetcher: async () => Response.json({ tag_name: 'v2.19.1' })
+    }), error => error.code === 'VERSION_CHANGED');
+  } finally {
+    s.clean();
+  }
+});
+
 test('update preparation refuses unconfigured repositories and stale user-selected versions',async()=>{
   const s=sandbox();try{
     await assert.rejects(()=>startUpdate({home:s.home,currentVersion:original.version,expectedVersion:'2.14.0',project:{githubUrl:''}}),/版本/);
