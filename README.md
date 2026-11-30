@@ -162,6 +162,9 @@ sh ./install.sh
 
 ### 更新与卸载
 
+> [!IMPORTANT]
+> **v2.17.3 及更早版本升级提示**：由于 `v2.18.0+` 新增了顶层 `mcp_config.json`，旧版本内置校验器会拦截应用内热更新。请使用上方方式一（发给 Agent）或方式二（运行 `install.ps1` / `install.sh`）执行一次覆盖安装即可完成升级，个人设置、账号记录与聊天历史均会完整保留，详见 [#193](https://github.com/WhiteBr1ck/agy-powertools/issues/193)。`v2.19.1+` 已彻底修复跨版本热更新校验与悬浮弹窗关闭体验。
+
 - **应用内更新**：打开 **Powertools -> 设置 -> 关于 -> 检查更新**，点击 **立即更新** 完成 SHA-256 校验与替换，启动失败会自动回滚旧版。
 - **卸载**：运行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1`（Windows）或 `sh ./uninstall.sh`（macOS / Linux / WSL2）。末尾加 `--keep-settings` 可保留个人配置。卸载不会影响原有聊天记录、账号和其他插件。
 

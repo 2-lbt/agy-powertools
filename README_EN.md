@@ -162,6 +162,9 @@ Reinstalling keeps your saved settings and does not force-close Antigravity. Res
 
 ### Updates and uninstall
 
+> [!IMPORTANT]
+> **Upgrading from v2.17.3 or earlier**: Because `v2.18.0+` introduced a top-level `mcp_config.json`, older local updaters reject in-app hot updates. Run a one-time overwrite install via Option 1 (Agent prompt) or Option 2 (`install.ps1` / `install.sh`) above; all settings, accounts, and chat history are preserved (see [#193](https://github.com/WhiteBr1ck/agy-powertools/issues/193)). Cross-version validation and banner dismissal are permanently fixed in `v2.19.1+`.
+
 - **In-app updates**: Go to **Powertools -> Settings -> About -> Check for updates** and click **Install update**. Packages are SHA-256 verified and roll back automatically if startup fails.
 - **Uninstall**: Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1` (Windows) or `sh ./uninstall.sh` (macOS / Linux / WSL2). Append `--keep-settings` to keep your preferences. Native chat history, accounts, and other plugins are untouched.
 
