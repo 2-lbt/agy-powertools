@@ -16,7 +16,7 @@ import {
   createRemoteTelemetryBridge
 } from '../lib/ssh-remote.mjs';
 import { parseSessionData } from '../lib/session-parser.mjs';
-import { startNativeIntegration, isHubTarget } from '../lib/native-host.mjs';
+import { startNativeIntegration, isHubTarget, nativeBundleHash } from '../lib/native-host.mjs';
 
 const varint = value => {
   const bytes = [];
@@ -403,6 +403,7 @@ test('startNativeIntegration routes SSH windows to remoteTelemetry, isolates dis
                   result: {
                     value: {
                       version: JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
+                      bundleHash: nativeBundleHash(),
                       healthy: true,
                       mounted: isSsh ? 2 : 1,
                       conversationId: isSsh ? 'c-remote' : 'c-local',
@@ -480,9 +481,10 @@ test('startNativeIntegration routes SSH windows to remoteTelemetry, isolates dis
     const health = await stop.health();
     assert.equal(health.healthy, true);
     assert.equal(health.connected, true);
+    assert.equal(health.bundleHash, nativeBundleHash());
     assert.deepEqual(health.windows, [
-      { sshHost: null, healthy: true, mounted: 1, conversationId: 'c-local' },
-      { sshHost: 'homelab', healthy: true, mounted: 2, conversationId: 'c-remote' }
+      { sshHost: null, healthy: true, bundleHash: nativeBundleHash(), mounted: 1, conversationId: 'c-local' },
+      { sshHost: 'homelab', healthy: true, bundleHash: nativeBundleHash(), mounted: 2, conversationId: 'c-remote' }
     ]);
 
     targets[1].title = 'Bare Title On Settings';

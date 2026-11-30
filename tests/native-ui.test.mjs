@@ -11046,3 +11046,55 @@ test('Issue #205: progressOrb sub-toggle nests under Task Progress in Settings a
 
   panels.dispose();
 });
+
+test('same-version bundleHash mismatch disposes and re-initializes native-ui and native-client, while identical bundleHash stays idempotent', () => {
+  const clientSource = readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8');
+  const p = page(true);
+  p.context.B = { createElement: () => ({}) };
+  p.context.globalThis = p.context;
+
+  // 1. Mount initial native-client + native-ui with bundleHash A
+  p.context.__agyBundleHash = 'aaaaaaaaaaaaaaaa';
+  vm.runInContext(clientSource, p.context);
+  const adapterA = p.context.__agyNativeAdapter;
+  assert.equal(adapterA.bundleHash, 'aaaaaaaaaaaaaaaa');
+  assert.equal(adapterA.active, true);
+
+  vm.runInContext(source, p.context);
+  const uiA = p.context.__agyPowertools;
+  assert.equal(uiA.bundleHash, 'aaaaaaaaaaaaaaaa');
+  assert.equal(uiA.status.healthy, true);
+  const nodesAfterA = p.nodes.length;
+
+  // 2. Re-injecting with the SAME version and SAME bundleHash is a no-op (idempotent)
+  vm.runInContext(clientSource, p.context);
+  assert.equal(p.context.__agyNativeAdapter, adapterA);
+  assert.equal(adapterA.active, true);
+  vm.runInContext(source, p.context);
+  assert.equal(p.context.__agyPowertools, uiA);
+  assert.equal(p.nodes.length, nodesAfterA);
+
+  // 3. Re-injecting with the SAME version and a DIFFERENT bundleHash disposes old instances and re-mounts cleanly
+  p.context.__agyBundleHash = 'bbbbbbbbbbbbbbbb';
+  vm.runInContext(clientSource, p.context);
+  const adapterB = p.context.__agyNativeAdapter;
+  assert.notEqual(adapterB, adapterA);
+  assert.equal(adapterA.active, false);
+  assert.equal(adapterB.active, true);
+  assert.equal(adapterB.bundleHash, 'bbbbbbbbbbbbbbbb');
+
+  let uiADisposed = false;
+  const origDisposeA = uiA.dispose;
+  uiA.dispose = () => { uiADisposed = true; origDisposeA(); };
+  vm.runInContext(source, p.context);
+  const uiB = p.context.__agyPowertools;
+  assert.equal(uiADisposed, true);
+  assert.notEqual(uiB, uiA);
+  assert.equal(uiB.bundleHash, 'bbbbbbbbbbbbbbbb');
+  assert.equal(uiB.status.healthy, true);
+  assert.ok(p.nodes.length > nodesAfterA);
+
+  uiB.dispose();
+  assert.equal(p.context.__agyPowertools, undefined);
+  assert.equal(adapterB.active, false);
+});
