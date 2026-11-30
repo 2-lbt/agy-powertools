@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import childProcess from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -434,6 +437,9 @@ test('scripts/sync.mjs CLI supports init, set-dir, add-ssh, remove-ssh, sync, st
     const syncRes = await runSyncCli(['sync', '--home', fakeHome, '--email', 'user@example.com', '--json'], { env: {} });
     assert.equal(syncRes.payload.ok, true);
     assert.equal(JSON.stringify(syncRes.payload).includes('\u00b7'), false);
+    const exportRes = await runSyncCli(['export', '--home', fakeHome, '--email', 'user@example.com', '--json'], { env: {} });
+    assert.equal(exportRes.payload.ok, true);
+    assert.equal(exportRes.payload.localRequestCount, 1);
 
     // Multi-account mode enabled in settings must prevent CLI sync from stamping fallback email on unattributed requests
     const dataDir = join(appDataDir, 'plugin_data', 'agy-powertools');
@@ -448,6 +454,205 @@ test('scripts/sync.mjs CLI supports init, set-dir, add-ssh, remove-ssh, sync, st
     assert.match(promptRes.payload.prompt, /--privacy on/);
     assert.equal(promptRes.payload.prompt.includes('\u00b7'), false);
   } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('CLI saves disabled folder and SSH settings without publishing or starting SSH', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-sync-cli-disabled-'));
+  const appDataDir = join(root, 'app-data');
+  const dataDir = join(root, 'plugin-data');
+  const syncDir = join(root, 'shared');
+  const settings = createSettingsStore(dataDir);
+  const options = ['--home', root, '--data-dir', dataDir, '--app-data-dir', appDataDir, '--json'];
+  const spawn = t.mock.method(childProcess, 'spawn', () => { throw new Error('Unexpected SSH spawn'); });
+  syncBuiltinESMExports();
+  try {
+    ensureDeviceIdentity(dataDir);
+    settings.set({ syncEnabled: true, syncSshHosts: 'existing-host' });
+
+    const { payload: folder } = await runSyncCli(['set-dir', syncDir, '--disable', ...options], { env: {} });
+    assert.deepEqual(Object.keys(folder).sort(), ['command', 'ok', 'status']);
+    assert.equal(folder.ok, true);
+    assert.equal(folder.command, 'set-dir');
+    assert.equal(folder.status.enabled, false);
+    assert.equal(settings.get().syncDir, syncDir);
+    assert.equal(settings.get().syncEnabled, false);
+
+    settings.set({ syncEnabled: true });
+    const { payload: ssh } = await runSyncCli(['add-ssh', 'new-host', '--disable', ...options], { env: {} });
+    assert.deepEqual(Object.keys(ssh).sort(), ['command', 'ok', 'status']);
+    assert.equal(ssh.ok, true);
+    assert.equal(ssh.command, 'add-ssh');
+    assert.equal(ssh.status.enabled, false);
+    assert.deepEqual(ssh.status.sshHosts, ['existing-host', 'new-host']);
+    assert.equal(settings.get().syncSshHosts, 'existing-host, new-host');
+    assert.equal(settings.get().syncEnabled, false);
+
+    for (const command of ['sync', 'export']) {
+      const { payload } = await runSyncCli([command, ...options], { env: {} });
+      assert.equal(payload.command, command);
+      assert.equal(payload.ok, false);
+      assert.equal(payload.skipped, true);
+      assert.equal(payload.status.enabled, false);
+      assert.match(payload.status.lastError, /disabled/i);
+    }
+    assert.equal(spawn.mock.callCount(), 0);
+    assert.equal(statSafeExists(syncDir), false);
+    assert.equal(statSafeExists(join(dataDir, 'sync-peers')), false);
+  } finally {
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('syncNow skips disabled sync before reading telemetry or connecting to SSH', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-sync-disabled-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const syncDir = join(root, 'shared');
+  const dataDir = join(root, 'plugin-data');
+  ensureDeviceIdentity(dataDir);
+  const appDataDirGetter = t.mock.fn(() => '');
+  const dashboard = t.mock.fn(async () => ({ requests: [] }));
+  const coordinator = createUsageSyncCoordinator({
+    dataDir,
+    appDataDirGetter,
+    settingsGetter: () => ({ syncEnabled: false, syncDir, syncSshHosts: 'nas' }),
+    remoteBridge: { dashboard },
+    env: {},
+    home: root
+  });
+
+  const result = await coordinator.syncNow();
+  assert.equal(result.ok, false);
+  assert.equal(result.skipped, true);
+  assert.equal(result.status.enabled, false);
+  assert.equal(result.status.lastSyncedAtMs, 0);
+  assert.deepEqual(result.sshCollected, []);
+  assert.equal(appDataDirGetter.mock.callCount(), 0);
+  assert.equal(dashboard.mock.callCount(), 0);
+  assert.equal(statSafeExists(syncDir), false);
+  assert.equal(statSafeExists(join(dataDir, 'sync-peers')), false);
+});
+
+for (const change of ['disabling sync', 'enabling privacy']) {
+  test(`manual and background exports serialize when ${change}`, { timeout: 5000 }, async t => {
+    const root = mkdtempSync(join(tmpdir(), 'agy-sync-export-race-'));
+    const dataDir = join(root, 'plugin-data');
+    const appDataDir = join(root, 'app-data');
+    const syncDir = join(root, 'shared');
+    const settings = createSettingsStore(dataDir);
+    const staged = Promise.withResolvers();
+    const releaseWrite = Promise.withResolvers();
+    const originalWrite = fsPromises.writeFile;
+    const writes = [];
+    const rename = t.mock.method(fsPromises, 'rename');
+    const write = t.mock.method(fsPromises, 'writeFile', async (path, contents, options) => {
+      await originalWrite(path, contents, options);
+      if (!path.startsWith(syncDir) || !path.endsWith('.tmp')) return;
+      writes.push(JSON.parse(contents));
+      if (writes.length === 1) {
+        staged.resolve();
+        await releaseWrite.promise;
+      }
+    });
+    syncBuiltinESMExports();
+    const emailAt = t.mock.fn(() => '');
+    const coordinator = createUsageSyncCoordinator({
+      dataDir,
+      appDataDirGetter: () => appDataDir,
+      settingsGetter: () => settings.get(),
+      quotaTracker: { emailAt },
+      env: {},
+      home: root
+    });
+    let manual;
+    try {
+      settings.set({ syncEnabled: true, syncDir });
+      seedConversationDb(appDataDir, 'private-conversation', {
+        requestId: 'private-request',
+        model: 'Gemini 4 Flash',
+        inTok: 100,
+        cacheTok: 200,
+        outTok: 50,
+        sec: Math.floor(Date.now() / 1000) - 60
+      });
+      coordinator.mergedDashboard();
+      await staged.promise;
+      assert.equal(writes[0].requests[0].conversationId, 'private-conversation');
+
+      if (change === 'enabling privacy') settings.set({ syncPrivacyMode: true });
+      const beforeManual = emailAt.mock.callCount();
+      manual = coordinator.syncNow();
+      await Promise.resolve();
+      assert.equal(emailAt.mock.callCount(), beforeManual, 'manual snapshot must wait for the staged background write');
+      if (change === 'disabling sync') settings.set({ syncEnabled: false });
+
+      releaseWrite.resolve();
+      const result = await manual;
+      await coordinator.flushPendingSync();
+      const files = readdirSync(syncDir);
+      if (change === 'disabling sync') {
+        assert.equal(result.skipped, true);
+        assert.equal(result.status.enabled, false);
+        assert.equal(result.status.lastSyncedAtMs, 0);
+        assert.equal(writes.length, 1);
+        assert.equal(rename.mock.callCount(), 0);
+        assert.deepEqual(files, []);
+      } else {
+        assert.equal(result.ok, true);
+        assert.equal(writes.length, 2);
+        assert.equal(rename.mock.callCount(), 1, 'only the snapshot using current settings may be published');
+        assert.deepEqual(files, [`device-${result.status.deviceId}.json`]);
+        const snapshot = JSON.parse(readFileSync(join(syncDir, files[0]), 'utf8'));
+        assert.equal(snapshot.privacyMode, true);
+        assert.match(snapshot.requests[0].conversationId, /^anon-[0-9a-f]{16}$/);
+        assert.equal(statSafeExists(result.exported.path), true);
+      }
+    } finally {
+      releaseWrite.resolve();
+      await Promise.allSettled([manual, coordinator.flushPendingSync()]);
+      rename.mock.restore();
+      write.mock.restore();
+      syncBuiltinESMExports();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+}
+
+test('disabling sync during an SSH collection skips both peer writes and later hosts', { timeout: 5000 }, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-sync-ssh-disabled-'));
+  const dataDir = join(root, 'plugin-data');
+  const syncDir = join(root, 'shared');
+  const settings = createSettingsStore(dataDir);
+  settings.set({ syncEnabled: true, syncDir, syncSshHosts: 'nas, later-host' });
+  const started = Promise.withResolvers();
+  const remoteResult = Promise.withResolvers();
+  const dashboard = t.mock.fn(async host => {
+    if (host === 'nas') started.resolve();
+    return remoteResult.promise;
+  });
+  const coordinator = createUsageSyncCoordinator({
+    dataDir,
+    settingsGetter: () => settings.get(),
+    remoteBridge: { dashboard },
+    env: {},
+    home: root
+  });
+  try {
+    coordinator.mergedDashboard();
+    await started.promise;
+    settings.set({ syncEnabled: false });
+    remoteResult.resolve({ requests: [] });
+    await coordinator.flushPendingSync();
+
+    assert.deepEqual(dashboard.mock.calls.map(call => call.arguments), [['nas', { force: false }]]);
+    assert.equal(statSafeExists(join(dataDir, 'sync-peers')), false);
+    if (statSafeExists(syncDir)) assert.ok(readdirSync(syncDir).every(file => !file.startsWith('ssh-')));
+  } finally {
+    remoteResult.resolve({ requests: [] });
+    await coordinator.flushPendingSync();
     rmSync(root, { recursive: true, force: true });
   }
 });
