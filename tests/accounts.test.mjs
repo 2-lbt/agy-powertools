@@ -371,7 +371,7 @@ function createPanelHarness(accountsData, opts = {}, hooks = {}) {
     getExternalWorkerDetail: id => (hooks.getExternalWorkerDetail ? hooks.getExternalWorkerDetail(id) : Promise.resolve({ ok: true, session: null })),
     sendExternalWorkerMessage: (id, prompt) => (hooks.sendExternalWorkerMessage ? hooks.sendExternalWorkerMessage(id, prompt) : Promise.resolve({ ok: true, started: true, sessionId: id })),
     abortExternalWorker: id => (hooks.abortExternalWorker ? hooks.abortExternalWorker(id) : Promise.resolve({ ok: true, sessionId: id, signaled: true })),
-    clearExternalWorkers: () => (hooks.clearExternalWorkers ? hooks.clearExternalWorkers() : Promise.resolve({ ok: true, cleared: 0 })),
+    clearExternalWorkers: opts => (hooks.clearExternalWorkers ? hooks.clearExternalWorkers(opts) : Promise.resolve({ ok: true, cleared: 0 })),
     deleteExternalWorker: id => (hooks.deleteExternalWorker ? hooks.deleteExternalWorker(id) : Promise.resolve({ ok: true, deleted: true })),
     openExternalSubagent: (id, o) => hooks.openExternalSubagent?.(id, o),
     closeExternalSubagent: () => hooks.closeExternalSubagent?.(),
@@ -5138,4 +5138,133 @@ test('Windows switch distinguishes worker readiness, reload drift, temporary vau
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('OverviewExternalWorkers, DockedSubagentPane, and Settings isolate subagents per Antigravity conversation with optional All-chats toggle', async () => {
+  let currentConvId = 'conv-a';
+  const statusRequests = [];
+  const clearRequests = [];
+  const openedTabs = [];
+  const runEffects = [];
+  const cleanups = [];
+  const flushEffects = () => {
+    for (const fn of runEffects.splice(0)) {
+      const cleanup = fn();
+      if (typeof cleanup === 'function') cleanups.push(cleanup);
+    }
+  };
+
+  const workerA = { sessionId: 'sub_a1', parentConversationId: 'conv-a', role: 'Alpha Worker', backend: 'api', model: 'gpt-test', status: 'running', usage: { inputTokens: 1000, outputTokens: 200, totalTokens: 1200 } };
+  const workerC = { sessionId: 'sub_c1', parentConversationId: 'conv-c', role: 'Gamma Worker', backend: 'codex', model: 'gpt-5.4', status: 'completed', usage: { inputTokens: 2000, outputTokens: 400, totalTokens: 2400 } };
+  const workerLegacy = { sessionId: 'sub_legacy', role: 'Legacy Unscoped', backend: 'api', model: 'gpt-test', status: 'completed', usage: { inputTokens: 500, outputTokens: 100, totalTokens: 600 } };
+  const allWorkers = [workerA, workerC, workerLegacy];
+
+  const scopedResponse = opts => {
+    const cid = opts?.conversationId || '';
+    const active = allWorkers.filter(w => w.status === 'running' && (!cid || w.parentConversationId === cid));
+    const recent = allWorkers.filter(w => w.status !== 'running' && (!cid || w.parentConversationId === cid));
+    return {
+      ok: true,
+      ...(cid ? { conversationId: cid } : {}),
+      active,
+      recent,
+      totalActiveCount: allWorkers.filter(w => w.status === 'running').length,
+      totalRecentCount: allWorkers.filter(w => w.status !== 'running').length
+    };
+  };
+
+  const ui = createPanelHarness(
+    null,
+    { enabled: true, language: 'zh-CN', externalSubagents: true },
+    {
+      state: () => ({ conversationId: currentConvId, contextWindow: { maxTokens: 200000 } }),
+      useEffect: fn => runEffects.push(fn),
+      externalWorkers: () => ({ active: [workerA], recent: [workerC, workerLegacy], totalActiveCount: 1, totalRecentCount: 2 }),
+      externalWorkerDetail: id => allWorkers.find(w => w.sessionId === id) || null,
+      getExternalWorkerStatus: async opts => {
+        statusRequests.push(opts || {});
+        return scopedResponse(opts);
+      },
+      clearExternalWorkers: async opts => {
+        clearRequests.push(opts || {});
+        return { ok: true, clearedCount: 1 };
+      },
+      onOpenManagementTab: tab => openedTabs.push(tab)
+    }
+  );
+
+  // 1. OverviewExternalWorkers on conv-a shows ONLY sub_a1 (excludes conv-c and legacy unscoped)
+  let ovTree = ui.renderOverviewExternalWorkers();
+  flushEffects();
+  await new Promise(r => setImmediate(r));
+  ovTree = ui.renderOverviewExternalWorkers();
+  assert.ok(ovTree, 'conv-a renders OverviewExternalWorkers');
+  assert.ok(ui.find(ovTree, 'agy-external-worker-row-sub_a1'));
+  assert.equal(ui.find(ovTree, 'agy-external-worker-row-sub_c1'), null);
+  assert.equal(ui.find(ovTree, 'agy-external-worker-row-sub_legacy'), null);
+  assert.equal(statusRequests.at(-1)?.conversationId, 'conv-a');
+
+  // 2. Switching to conv-b (no subagents): synchronously returns null on first render (zero stale leakage from conv-a!)
+  currentConvId = 'conv-b';
+  ovTree = ui.renderOverviewExternalWorkers();
+  assert.equal(ovTree, null, 'OverviewExternalWorkers must immediately hide on empty conversation conv-b');
+
+  // 3. Switching to conv-c: renders ONLY conv-c's sub_c1
+  currentConvId = 'conv-c';
+  ovTree = ui.renderOverviewExternalWorkers();
+  assert.ok(ovTree);
+  assert.ok(ui.find(ovTree, 'agy-external-worker-row-sub_c1'));
+  assert.equal(ui.find(ovTree, 'agy-external-worker-row-sub_a1'), null);
+  assert.equal(ui.find(ovTree, 'agy-external-worker-row-sub_legacy'), null);
+
+  // 4. DockedSubagentPane on conv-c scopes right sidebar to conv-c by default and exposes All-chats toggle
+  let dockedTree = ui.renderDockedSubagentPane({ initialSessionId: 'sub_c1', conversationId: 'conv-c' });
+  const dockedSide = ui.find(dockedTree, 'agy-subws-sidebar');
+  assert.ok(dockedSide);
+  assert.ok(ui.find(dockedSide, 'agy-subws-scope-toggle'));
+  assert.equal(ui.find(dockedSide, 'agy-subws-scope-session').props['aria-pressed'], true);
+  assert.ok(ui.find(dockedSide, 'agy-subws-side-row-sub_c1'));
+  assert.equal(ui.find(dockedSide, 'agy-subws-side-row-sub_a1'), null);
+  assert.equal(ui.find(dockedSide, 'agy-subws-side-row-sub_legacy'), null);
+
+  // Scoped Clear completed passes conversationId: 'conv-c'
+  ui.find(dockedSide, 'agy-subws-clear').props.onClick();
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual({ ...clearRequests.at(-1) }, { conversationId: 'conv-c' });
+
+  // Clicking "全部会话" reveals all/legacy sessions; switching conversation resets back to "当前会话"
+  ui.find(dockedSide, 'agy-subws-scope-all').props.onClick();
+  dockedTree = ui.renderDockedSubagentPane({ initialSessionId: 'sub_c1', conversationId: 'conv-c' });
+  const allSide = ui.find(dockedTree, 'agy-subws-sidebar');
+  assert.equal(ui.find(allSide, 'agy-subws-scope-all').props['aria-pressed'], true);
+  assert.ok(ui.find(allSide, 'agy-subws-side-row-sub_a1'));
+  assert.ok(ui.find(allSide, 'agy-subws-side-row-sub_c1'));
+  assert.ok(ui.find(allSide, 'agy-subws-side-row-sub_legacy'));
+
+  currentConvId = 'conv-a';
+  dockedTree = ui.renderDockedSubagentPane({ initialSessionId: 'sub_a1', conversationId: 'conv-a' });
+  const resetSide = ui.find(dockedTree, 'agy-subws-sidebar');
+  assert.equal(ui.find(resetSide, 'agy-subws-scope-session').props['aria-pressed'], true, 'Conversation change must reset docked scope back to current session');
+  assert.ok(ui.find(resetSide, 'agy-subws-side-row-sub_a1'));
+  assert.equal(ui.find(resetSide, 'agy-subws-side-row-sub_c1'), null);
+
+  // 5. Fullscreen SubagentWorkspaceView shows ALL sessions including legacy unscoped
+  const fsTree = ui.renderSubagentWorkspace({ initialSessionId: 'sub_a1', mode: 'fullscreen' });
+  const fsSide = ui.find(fsTree, 'agy-subws-sidebar');
+  assert.ok(ui.find(fsSide, 'agy-subws-side-row-sub_a1'));
+  assert.ok(ui.find(fsSide, 'agy-subws-side-row-sub_c1'));
+  assert.ok(ui.find(fsSide, 'agy-subws-side-row-sub_legacy'));
+
+  // 6. Settings -> Subagents (Powertools) exposes "查看全部" entry opening fullscreen subagents view
+  let settingsTree = ui.renderSettings();
+  ui.find(settingsTree, 'agy-settings-cat-beta').props.onClick();
+  settingsTree = ui.renderSettings();
+  const openAllBtn = ui.find(settingsTree, 'agy-setting-open-all-subagents');
+  assert.ok(openAllBtn, 'Settings must expose entry to inspect all/legacy subagents');
+  openAllBtn.props.onClick();
+  assert.deepEqual(openedTabs, ['subagents']);
+
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(ui.collectText(dockedTree)), false);
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(ui.collectText(settingsTree)), false);
+  for (const c of cleanups) c();
 });

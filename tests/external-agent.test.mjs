@@ -8,6 +8,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -25,9 +26,12 @@ import {
   globToRegExp,
   MAX_WORKER_TIMEOUT_MS,
   parseExternalTarget,
+  readActiveConversationContext,
   readExternalSubagentSettings,
   resolveEffectivePermission,
-  resolveSafeWorkspacePath
+  resolveParentConversationId,
+  resolveSafeWorkspacePath,
+  writeActiveConversationContext
 } from '../lib/external-agent.mjs';
 import { runCodexExec } from '../lib/codex-bridge.mjs';
 import {
@@ -2172,6 +2176,267 @@ test('createExternalAgentMcpServer handles timeout decoupling, request cancellat
 
     await mcpDisk.shutdown();
     await mcp.shutdown();
+  } finally {
+    tmp.clean();
+  }
+});
+
+test('per-session attribution resolves parentConversationId via explicit, transcript tool-call, active-context, and env fallback, and isolates status/clear per session', async () => {
+  const tmp = makeTempDir('agy-ext-session-scope-');
+  try {
+    const appDataDir = join(tmp.dir, 'app');
+    const dataDir = join(appDataDir, 'plugin_data', 'agy-powertools');
+    const wsAlpha = join(tmp.dir, 'repo-alpha');
+    const wsBeta = join(tmp.dir, 'repo-beta');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(wsAlpha, { recursive: true });
+    mkdirSync(wsBeta, { recursive: true });
+
+    // 1. Layer priority verification for resolveParentConversationId
+    const nowMs = Date.now();
+    // Explicit ID wins over everything
+    assert.equal(
+      resolveParentConversationId({ explicitId: 'conv-explicit', meta: { conversationId: 'conv-meta' }, dataDir, appDataDir, now: () => nowMs }),
+      'conv-explicit'
+    );
+    // MCP _meta wins when explicit omitted
+    assert.equal(
+      resolveParentConversationId({ meta: { conversationId: 'conv-meta' }, dataDir, appDataDir, now: () => nowMs }),
+      'conv-meta'
+    );
+
+    // Concurrent in-flight transcripts: conv-alpha calling via direct MCP name, conv-beta via call_mcp_tool wrapper
+    const writeTranscript = (convId, steps, ageMs = 0) => {
+      const logDir = join(appDataDir, 'brain', convId, '.system_generated', 'logs');
+      mkdirSync(logDir, { recursive: true });
+      const fp = join(logDir, 'transcript.jsonl');
+      writeFileSync(fp, steps.map(s => JSON.stringify(s)).join('\n') + '\n', 'utf8');
+      if (ageMs > 0) {
+        const ts = new Date(nowMs - ageMs);
+        utimesSync(fp, ts, ts);
+      }
+    };
+
+    writeTranscript('conv-alpha', [
+      { step_index: 0, type: 'USER_INPUT', content: 'Audit alpha' },
+      {
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        content: '',
+        tool_calls: [{ name: 'mcp_agy-powertools_external_external_worker_run', args: { prompt: 'Inspect alpha router', role: 'Alpha Auditor', cwd: wsAlpha } }]
+      }
+    ], 1000);
+
+    writeTranscript('conv-beta', [
+      { step_index: 0, type: 'USER_INPUT', content: 'Audit beta' },
+      {
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        content: '',
+        tool_calls: [{
+          name: 'call_mcp_tool',
+          args: {
+            ServerName: 'agy-powertools_external',
+            ToolName: 'external_worker_run',
+            Arguments: JSON.stringify({ prompt: 'Inspect beta parser', role: 'Beta Parser', cwd: wsBeta })
+          }
+        }]
+      }
+    ], 500);
+
+    // Old completed transcript from 3 minutes ago with identical prompt must NOT steal from active-context
+    writeTranscript('conv-stale-done', [
+      { step_index: 0, type: 'USER_INPUT', content: 'Old run' },
+      {
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        content: '',
+        tool_calls: [{ name: 'external_worker_run', args: { prompt: 'Repeated prompt task', role: 'Old' } }]
+      },
+      { step_index: 2, type: 'GENERIC', content: 'done' }
+    ], 180_000);
+
+    // Native subagent transcript remaps to root conversation via subagentParents
+    writeTranscript('native-sub-7', [
+      { step_index: 0, type: 'USER_INPUT', content: 'Sub work' },
+      {
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        content: '',
+        tool_calls: [{ name: 'external_worker_run', args: { prompt: 'Nested subagent task', role: 'Nested' } }]
+      }
+    ], 200);
+
+    writeActiveConversationContext(dataDir, {
+      activeConversationId: 'conv-idle-focused',
+      runningConversationIds: ['conv-bg-runner'],
+      subagentParents: { 'native-sub-7': 'conv-root-parent' },
+      windows: [
+        { targetId: 'w1', conversationId: 'conv-idle-focused', focused: true, cwd: wsBeta, updatedAt: nowMs },
+        { targetId: 'w2', conversationId: 'conv-bg-runner', focused: false, cwd: wsAlpha, updatedAt: nowMs - 100 }
+      ],
+      updatedAt: nowMs
+    });
+
+    const roundTripCtx = readActiveConversationContext(dataDir);
+    assert.equal(roundTripCtx.activeConversationId, 'conv-idle-focused');
+    assert.deepEqual(roundTripCtx.runningConversationIds, ['conv-bg-runner']);
+
+    // Direct transcript match picks conv-alpha despite conv-idle-focused being focused
+    assert.equal(
+      resolveParentConversationId({ prompt: 'Inspect alpha router', role: 'Alpha Auditor', cwd: wsAlpha, dataDir, appDataDir, now: () => nowMs }),
+      'conv-alpha'
+    );
+    // call_mcp_tool wrapper transcript match picks conv-beta
+    assert.equal(
+      resolveParentConversationId({ prompt: 'Inspect beta parser', role: 'Beta Parser', cwd: wsBeta, dataDir, appDataDir, now: () => nowMs }),
+      'conv-beta'
+    );
+    // Native subagent remaps to its owning root conversation
+    assert.equal(
+      resolveParentConversationId({ prompt: 'Nested subagent task', role: 'Nested', dataDir, appDataDir, now: () => nowMs }),
+      'conv-root-parent'
+    );
+    // Old completed transcript ignored -> falls through to single running conversation conv-bg-runner (not idle focused window)
+    assert.equal(
+      resolveParentConversationId({ prompt: 'Repeated prompt task', dataDir, appDataDir, now: () => nowMs }),
+      'conv-bg-runner'
+    );
+
+    // When no active running conversations, falls back to focused window (or cwd-matching window)
+    writeActiveConversationContext(dataDir, {
+      activeConversationId: 'conv-idle-focused',
+      runningConversationIds: [],
+      windows: [
+        { targetId: 'w1', conversationId: 'conv-idle-focused', focused: true, cwd: wsBeta, updatedAt: nowMs },
+        { targetId: 'w2', conversationId: 'conv-alpha-win', focused: false, cwd: wsAlpha, updatedAt: nowMs - 50 }
+      ],
+      updatedAt: nowMs
+    });
+    assert.equal(
+      resolveParentConversationId({ prompt: 'Unmatched prompt', cwd: wsAlpha, dataDir, appDataDir, now: () => nowMs }),
+      'conv-alpha-win'
+    );
+    assert.equal(
+      resolveParentConversationId({ prompt: 'Unmatched prompt', dataDir, appDataDir, now: () => nowMs }),
+      'conv-idle-focused'
+    );
+
+    // Isolated temp dir without active-context uses ANTIGRAVITY_CONVERSATION_ID env fallback
+    const isolatedTmp = makeTempDir('agy-ext-env-only-');
+    try {
+      assert.equal(
+        resolveParentConversationId({
+          prompt: 'Env test',
+          dataDir: isolatedTmp.dir,
+          env: { ANTIGRAVITY_CONVERSATION_ID: 'conv-from-env' },
+          now: () => nowMs
+        }),
+        'conv-from-env'
+      );
+    } finally {
+      isolatedTmp.clean();
+    }
+
+    // 2. End-to-end service persistence, filtering, continuation, scoped clear, and MCP scoping
+    writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({
+      enabled: true,
+      externalSubagents: true,
+      externalWorkerTarget: 'prov_scope::gpt-test',
+      externalPermission: 'read-only'
+    }), 'utf8');
+
+    const mockStore = {
+      list: () => [{ id: 'prov_scope', name: 'ScopeRelay', protocol: 'openai', baseUrl: 'https://scope.example/v1', apiKey: 'sk-test', models: ['gpt-test'] }],
+      get: id => (id === 'prov_scope' ? { id: 'prov_scope', name: 'ScopeRelay', protocol: 'openai', baseUrl: 'https://scope.example/v1', apiKey: 'sk-test', models: ['gpt-test'] } : null),
+      resolveModel: () => ({ ok: true, protocol: 'openai', baseUrl: 'https://scope.example/v1', apiKey: 'sk-test', model: 'gpt-test', provider: { id: 'prov_scope', name: 'ScopeRelay' } })
+    };
+
+    const service = createExternalAgentService({
+      dataDir,
+      appDataDir,
+      providerStore: mockStore,
+      completeAgentTurnFn: async ({ messages }) => ({
+        ok: true,
+        text: `Done: ${messages.at(-1)?.content || ''}`,
+        usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120 }
+      }),
+      listCodexModelsFn: async () => ({ available: false, path: '', version: '', source: '', fromPath: false, hasCodexHome: false, defaultModel: '', defaultEffort: '', defaultContextWindow: null, models: [] })
+    });
+
+    const runA = await service.runWorker({ prompt: 'Task for A', role: 'Alpha Worker', cwd: wsAlpha, parentConversationId: 'conv-session-a' });
+    assert.equal(runA.ok, true);
+    assert.equal(runA.parentConversationId, 'conv-session-a');
+
+    const runC = await service.runWorker({ prompt: 'Task for C', role: 'Gamma Worker', cwd: wsBeta, parentConversationId: 'conv-session-c' });
+    assert.equal(runC.ok, true);
+    assert.equal(runC.parentConversationId, 'conv-session-c');
+
+    // Inject a legacy unscoped session record into live-status.json
+    const livePath = join(dataDir, 'external-workers', 'live-status.json');
+    const liveSnap = JSON.parse(readFileSync(livePath, 'utf8'));
+    liveSnap.recent.push({
+      sessionId: 'ext_legacy_unscoped',
+      role: 'Legacy Worker',
+      backend: 'api',
+      model: 'gpt-test',
+      status: 'completed',
+      updatedAt: Date.now() - 5000
+    });
+    writeFileSync(livePath, JSON.stringify(liveSnap, null, 2), 'utf8');
+
+    // Per-session getWorkerStatus isolates strictly by conversationId
+    const statusA = service.getWorkerStatus({ conversationId: 'conv-session-a' });
+    assert.equal(statusA.ok, true);
+    assert.equal(statusA.conversationId, 'conv-session-a');
+    assert.deepEqual(statusA.recent.map(w => w.sessionId), [runA.sessionId]);
+    assert.equal(statusA.totalRecentCount, 3);
+
+    const statusB = service.getWorkerStatus({ conversationId: 'conv-session-b' });
+    assert.equal(statusB.ok, true);
+    assert.deepEqual(statusB.active, []);
+    assert.deepEqual(statusB.recent, []);
+    assert.equal(statusB.totalRecentCount, 3);
+
+    const statusAWithLegacy = service.getWorkerStatus({ conversationId: 'conv-session-a', includeUnscoped: true });
+    assert.deepEqual(statusAWithLegacy.recent.map(w => w.sessionId), [runA.sessionId, 'ext_legacy_unscoped']);
+
+    const statusAll = service.getWorkerStatus();
+    assert.equal(statusAll.recent.length, 3);
+
+    // continueWorker preserves original parentConversationId even when active-context points elsewhere
+    const contA = await service.continueWorker({ sessionId: runA.sessionId, prompt: 'Follow-up for A' });
+    assert.equal(contA.ok, true);
+    assert.equal(contA.parentConversationId, 'conv-session-a');
+    const detailA = service.getSessionDetail({ sessionId: runA.sessionId });
+    assert.equal(detailA.session.parentConversationId, 'conv-session-a');
+
+    // MCP server respects _meta.conversationId and filters external_list_workers by conversationId
+    const mcp = createExternalAgentMcpServer({ service, dataDir });
+    const mcpRunRes = await mcp.handleToolCall({
+      name: 'external_worker_run',
+      arguments: { prompt: 'MCP attributed task', role: 'MCP Worker', cwd: wsAlpha, waitMs: 5000 },
+      _meta: { conversationId: 'conv-session-c' }
+    });
+    const mcpRunPayload = JSON.parse(mcpRunRes.content[0].text);
+    assert.equal(mcpRunPayload.ok, true);
+    assert.equal(mcpRunPayload.parentConversationId, 'conv-session-c');
+
+    const mcpListC = await mcp.handleToolCall({
+      name: 'external_list_workers',
+      arguments: { conversationId: 'conv-session-c' }
+    });
+    const mcpListCPayload = JSON.parse(mcpListC.content[0].text);
+    assert.deepEqual(mcpListCPayload.recentWorkers.map(w => w.sessionId).sort(), [runC.sessionId, mcpRunPayload.sessionId].sort());
+
+    // Scoped clearRecentWorkers({ conversationId: 'conv-session-a' }) removes ONLY conv-session-a
+    const clearedA = service.clearRecentWorkers({ conversationId: 'conv-session-a' });
+    assert.equal(clearedA.ok, true);
+    assert.equal(clearedA.clearedCount, 1);
+    assert.equal(service.getWorkerStatus({ conversationId: 'conv-session-a' }).recent.length, 0);
+    assert.equal(service.getWorkerStatus({ conversationId: 'conv-session-c' }).recent.length, 2);
+    assert.equal(existsSync(join(dataDir, 'external-workers', 'sessions', `${runA.sessionId}.json`)), false);
+    assert.equal(existsSync(join(dataDir, 'external-workers', 'sessions', `${runC.sessionId}.json`)), true);
   } finally {
     tmp.clean();
   }

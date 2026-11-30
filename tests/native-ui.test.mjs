@@ -9966,3 +9966,309 @@ test('PR #172: sidebarMonitor receives focus/unfocusedFinishedIds/preview helper
 
   p.context.__agyPowertools.dispose();
 });
+
+test('per-session external subagents: docked aux pane hides on empty session B, restores on back to A, respects manual close, and switches directly to session C workers', async () => {
+  const p = page(true);
+  p.context.location.pathname = '/c/conv-a';
+  p.context.innerWidth = 1400;
+  let env = null;
+  const renderedProps = [];
+  const statusCalls = [];
+  const clearCalls = [];
+
+  const makeEl = (width = 0) => {
+    const attrs = new Map();
+    const styleProps = new Map();
+    const el = {
+      dataset: {},
+      style: {
+        flex: '',
+        width: width ? `${width}px` : '',
+        setProperty: (k, v) => styleProps.set(k, v),
+        getPropertyValue: k => styleProps.get(k) || '',
+        removeProperty: k => styleProps.delete(k)
+      },
+      isConnected: true,
+      children: [],
+      _width: width,
+      _left: 0,
+      getBoundingClientRect: () => ({ width: el._width, left: el._left, right: el._left + el._width, top: 0, height: 800 }),
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: k => attrs.get(k) ?? null,
+      removeAttribute: k => attrs.delete(k),
+      hasAttribute: k => attrs.has(k),
+      remove() { el.isConnected = false; },
+      insertBefore(node, before) {
+        const idx = el.children.indexOf(node);
+        if (idx >= 0) el.children.splice(idx, 1);
+        node.isConnected = true;
+        node.parentElement = el;
+        node.remove = () => {
+          const pos = el.children.indexOf(node);
+          if (pos >= 0) el.children.splice(pos, 1);
+          node.isConnected = false;
+        };
+        if (before && el.children.includes(before)) el.children.splice(el.children.indexOf(before), 0, node);
+        else el.children.push(node);
+      }
+    };
+    return el;
+  };
+
+  p.document.createElement = () => {
+    const el = makeEl(0);
+    p.nodes.push(el);
+    return el;
+  };
+
+  const auxSplit = makeEl(1200);
+  const chatPane = makeEl(1200);
+  const nativeSash = makeEl(0);
+  const nativeAux = makeEl(0);
+  nativeAux._left = 1200;
+  auxSplit.children.push(chatPane, nativeSash, nativeAux);
+
+  p.document.querySelector = sel => (sel === '[data-testid="aux-pane-split"]' ? auxSplit : null);
+  p.context.getComputedStyle = () => ({ display: 'flex', visibility: 'visible' });
+  p.context.React = { createElement: (type, props, ...children) => ({ type, props: props || {}, children }) };
+  p.context.ReactDOM = {
+    createRoot() {
+      return {
+        render(tree) { renderedProps.push(tree); },
+        unmount() {}
+      };
+    }
+  };
+  p.context.__agyNativeAdapter.wrap = el => el;
+  p.context.__agyNativeAdapter.installPage = () => true;
+  p.context.__agyNativeAdapter.router = () => ({ navigate: async () => {} });
+  p.context.__agyPanels = value => {
+    env = value;
+    return {
+      Page: () => null,
+      Sidebar: () => null,
+      DockedSubagentPane: props => ({ kind: 'docked', props }),
+      SubagentWorkspaceView: props => ({ kind: 'ws', props }),
+      dispose() {}
+    };
+  };
+
+  const workersByConv = {
+    'conv-a': {
+      ok: true,
+      conversationId: 'conv-a',
+      active: [{ sessionId: 'sub_a1', parentConversationId: 'conv-a', role: 'Alpha Auditor', status: 'running' }],
+      recent: [],
+      totalActiveCount: 1,
+      totalRecentCount: 2
+    },
+    'conv-b': {
+      ok: true,
+      conversationId: 'conv-b',
+      active: [],
+      recent: [],
+      totalActiveCount: 1,
+      totalRecentCount: 2
+    },
+    'conv-c': {
+      ok: true,
+      conversationId: 'conv-c',
+      active: [],
+      recent: [
+        { sessionId: 'sub_c1', parentConversationId: 'conv-c', role: 'Gamma Reviewer', status: 'completed' },
+        { sessionId: 'sub_c2', parentConversationId: 'conv-c', role: 'Gamma Tester', status: 'completed' }
+      ],
+      totalActiveCount: 1,
+      totalRecentCount: 2
+    }
+  };
+
+  const currentSettings = { enabled: true, externalSubagents: true };
+  p.context.__agyInitialSettings = currentSettings;
+  p.context.__agyPowertoolsHost = raw => {
+    const req = JSON.parse(raw);
+    queueMicrotask(() => {
+      if (req.method === 'settings.get') {
+        p.context.__agyPowertoolsReceive(req.id, currentSettings);
+      } else if (req.method === 'state') {
+        p.context.__agyPowertoolsReceive(req.id, { conversationId: req.conversationId, turns: [], requests: [] });
+      } else if (req.method === 'external.workers.status') {
+        statusCalls.push(req);
+        p.context.__agyPowertoolsReceive(req.id, workersByConv[req.conversationId] || { ok: true, active: [], recent: [] });
+      } else if (req.method === 'external.workers.clear') {
+        clearCalls.push(req);
+        p.context.__agyPowertoolsReceive(req.id, { ok: true, clearedCount: 1, active: [], recent: [] });
+      } else {
+        p.context.__agyPowertoolsReceive(req.id, { ok: true });
+      }
+    });
+  };
+
+  vm.runInContext(source, p.context);
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+
+  // 1. Open sub_a1 in conversation A
+  assert.equal(env.currentConversationId(), 'conv-a');
+  env.openExternalSubagent('sub_a1', { role: 'Alpha Auditor', status: 'running' });
+  assert.equal(env.activeAuxSubagent(), 'sub_a1');
+  assert.ok(auxSplit.children.some(c => c.getAttribute('data-testid') === 'agy-ext-aux-pane'));
+
+  // 2. Switch A -> B (B has NO subagents): docked pane immediately hides/unmounts
+  p.context.location.pathname = '/c/conv-b';
+  await env.refreshState();
+  await new Promise(r => setImmediate(r));
+  assert.equal(env.currentConversationId(), 'conv-b');
+  assert.equal(env.activeAuxSubagent(), '');
+  assert.equal(auxSplit.children.some(c => c.getAttribute('data-testid') === 'agy-ext-aux-pane'), false);
+
+  // 3. Switch back B -> A: cleanly restores A's docked subagent sub_a1
+  p.context.location.pathname = '/c/conv-a';
+  await env.refreshState();
+  await new Promise(r => setImmediate(r));
+  assert.equal(env.activeAuxSubagent(), 'sub_a1');
+  assert.ok(auxSplit.children.some(c => c.getAttribute('data-testid') === 'agy-ext-aux-pane'));
+  assert.equal(renderedProps.at(-1)?.props?.conversationId, 'conv-a');
+
+  // 4. Switch directly A -> C (C has its own subagents): switches docked pane to C's sub_c1 (never leaves A's sub_a1)
+  p.context.location.pathname = '/c/conv-c';
+  await env.refreshState();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(env.currentConversationId(), 'conv-c');
+  assert.equal(env.activeAuxSubagent(), 'sub_c1');
+  assert.ok(auxSplit.children.some(c => c.getAttribute('data-testid') === 'agy-ext-aux-pane'));
+  assert.equal(renderedProps.at(-1)?.props?.conversationId, 'conv-c');
+
+  // 5. Manually close docked pane on C -> switch C -> B -> back to C: respects manual close (does NOT reopen!)
+  env.closeExternalSubagent();
+  assert.equal(env.activeAuxSubagent(), '');
+  assert.equal(auxSplit.children.some(c => c.getAttribute('data-testid') === 'agy-ext-aux-pane'), false);
+  p.context.location.pathname = '/c/conv-b';
+  await env.refreshState();
+  await new Promise(r => setImmediate(r));
+  p.context.location.pathname = '/c/conv-c';
+  await env.refreshState();
+  await new Promise(r => setImmediate(r));
+  assert.equal(env.activeAuxSubagent(), '', 'Manual close on conv-c must be respected when switching back');
+  assert.equal(auxSplit.children.some(c => c.getAttribute('data-testid') === 'agy-ext-aux-pane'), false);
+
+  // 6. Scoped clearExternalWorkers forwards conversationId cleanly
+  await env.clearExternalWorkers({ conversationId: 'conv-c' });
+  assert.equal(clearCalls.at(-1)?.conversationId, 'conv-c');
+  assert.ok(statusCalls.some(c => c.conversationId === 'conv-b'));
+  assert.ok(statusCalls.some(c => c.conversationId === 'conv-c'));
+
+  p.context.__agyPowertools.dispose();
+});
+
+test('native-host writes active-context.json on state updates when externalSubagents is enabled and forwards conversationId on external worker RPCs', async () => {
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { startNativeIntegration } = await import('../lib/native-host.mjs');
+  const { readActiveConversationContext } = await import('../lib/external-agent.mjs');
+
+  const dir = mkdtempSync(join(tmpdir(), 'agy-host-ext-ctx-'));
+  const portFile = join(dir, 'DevToolsActivePort');
+  writeFileSync(portFile, '19223\n/devtools/browser/test\n');
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabled: true, externalSubagents: true }), 'utf8');
+
+  const fetchBefore = globalThis.fetch;
+  globalThis.fetch = async url => {
+    if (String(url).includes('/json/list')) {
+      return {
+        ok: true,
+        json: async () => [{
+          id: 'win-ctx-1',
+          type: 'page',
+          title: 'Antigravity',
+          url: 'https://127.0.0.1:45124/c/conv-host-a',
+          webSocketDebuggerUrl: 'ws://127.0.0.1:19223/devtools/page/win-ctx-1'
+        }]
+      };
+    }
+    throw new Error(`unexpected fetch: ${url}`);
+  };
+
+  let onEventHandler = null;
+  const replies = new Map();
+  let seq = 1;
+  const extCalls = [];
+  const mockExternalAgent = {
+    async listWorkers(opts) { extCalls.push({ method: 'listWorkers', opts }); return { ok: true, enabled: true, activeWorkers: [], recentWorkers: [] }; },
+    getWorkerStatus(opts) { extCalls.push({ method: 'getWorkerStatus', opts }); return { ok: true, active: [], recent: [] }; },
+    clearRecentWorkers(opts) { extCalls.push({ method: 'clearRecentWorkers', opts }); return { ok: true, clearedCount: 0 }; }
+  };
+
+  let stop;
+  try {
+    stop = startNativeIntegration({
+      parseSessionData: cid => ({ conversationId: cid, requests: [], turns: [], contextWindow: {}, telemetry: {}, workspace: { name: 'repo', path: '/work/repo' } }),
+      portFile,
+      dataDir: dir,
+      wsl: false,
+      onStatus() {},
+      discover: async () => [],
+      externalAgent: mockExternalAgent,
+      connect: async () => ({
+        socket: { addEventListener() {}, close() {} },
+        onEvent(fn) { onEventHandler = fn; },
+        async send(method, params = {}) {
+          if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'f-ctx' } } };
+          if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 's-ctx' };
+          if (method === 'Runtime.evaluate') {
+            const expr = String(params.expression || '');
+            if (expr.includes('navigator.userAgent')) return { result: { value: { ua: 'Antigravity/2.36.0', isHub: true, sshKind: '', sshHost: '', title: 'Antigravity' } } };
+            const m = expr.match(/globalThis\.__agyPowertoolsReceive\?\.\((\d+),([\s\S]+)\)$/);
+            if (m) replies.set(Number(m[1]), JSON.parse(m[2]));
+          }
+          return { result: { value: true } };
+        }
+      })
+    });
+
+    await stop.ready;
+    await onEventHandler({
+      method: 'Runtime.executionContextCreated',
+      params: { context: { id: 88, origin: 'https://127.0.0.1:45124', auxData: { isDefault: true, frameId: 'f-ctx' } } }
+    });
+    const rpc = async (method, payload = {}) => {
+      const id = seq++;
+      await onEventHandler({
+        method: 'Runtime.bindingCalled',
+        params: { name: '__agyPowertoolsHost', executionContextId: 88, payload: JSON.stringify({ id, method, ...payload }) }
+      });
+      return replies.get(id);
+    };
+
+    await rpc('state', {
+      conversationId: 'conv-host-a',
+      windowFocused: true,
+      runningConversationIds: ['conv-host-a'],
+      subagentParents: { 'native-sub-a': 'conv-host-a' }
+    });
+
+    const ctx1 = readActiveConversationContext(dir);
+    assert.ok(ctx1, 'active-context.json must be written on local state update');
+    assert.equal(ctx1.activeConversationId, 'conv-host-a');
+    assert.deepEqual(ctx1.runningConversationIds, ['conv-host-a']);
+    assert.equal(ctx1.subagentParents['native-sub-a'], 'conv-host-a');
+    assert.equal(ctx1.windows[0]?.cwd, '/work/repo');
+
+    await rpc('state', { conversationId: 'conv-host-b', windowFocused: true, runningConversationIds: [] });
+    const ctx2 = readActiveConversationContext(dir);
+    assert.equal(ctx2.activeConversationId, 'conv-host-b');
+
+    await rpc('external.workers.status', { conversationId: 'conv-host-b' });
+    await rpc('external.workers.list', { conversationId: 'conv-host-b' });
+    await rpc('external.workers.clear', { conversationId: 'conv-host-b' });
+    assert.deepEqual(extCalls[0], { method: 'getWorkerStatus', opts: { conversationId: 'conv-host-b' } });
+    assert.deepEqual(extCalls[1], { method: 'listWorkers', opts: { forceCodexCatalog: false, conversationId: 'conv-host-b' } });
+    assert.deepEqual(extCalls[2], { method: 'clearRecentWorkers', opts: { conversationId: 'conv-host-b' } });
+  } finally {
+    await stop?.();
+    globalThis.fetch = fetchBefore;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

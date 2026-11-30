@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url';
 import {
   createExternalAgentService,
   DEFAULT_WORKER_TIMEOUT_MS,
-  MAX_WORKER_TIMEOUT_MS
+  MAX_WORKER_TIMEOUT_MS,
+  normalizeConversationId,
+  resolveParentConversationId
 } from '../lib/external-agent.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -68,6 +70,10 @@ export const TOOLS = [
         forceCodexCatalog: {
           type: 'boolean',
           description: 'Optional flag to bypass the 60s cache and force-refresh local OpenAI Codex binary detection and model discovery.'
+        },
+        conversationId: {
+          type: 'string',
+          description: 'Optional Antigravity conversation ID to filter activeWorkers and recentWorkers to a single session.'
         }
       },
       additionalProperties: false
@@ -154,6 +160,10 @@ export const TOOLS = [
         waitOnly: {
           type: 'boolean',
           description: 'When true with sessionId, attach to an already-running background worker (or retrieve its completed result) without starting a new turn or requiring prompt.'
+        },
+        parentConversationId: {
+          type: 'string',
+          description: 'Optional owning Antigravity conversation ID for session-scoped display; auto-detected when omitted.'
         }
       },
       additionalProperties: false
@@ -191,11 +201,14 @@ function buildStillRunningPayload(sessionId, worker = null, job = null) {
   const backend = worker?.backend
     || (String(target).startsWith('codex::') || String(sessionId).startsWith('codex_') ? 'codex' : 'api');
 
+  const parentConversationId = normalizeConversationId(worker?.parentConversationId || job?.parentConversationId || '');
+
   return {
     ok: true,
     status: 'running',
     stillRunning: true,
     sessionId,
+    ...(parentConversationId ? { parentConversationId } : {}),
     role: worker?.role || job?.role || 'External Worker',
     backend,
     ...(target ? { target } : {}),
@@ -260,10 +273,13 @@ function normalizeDiskSessionResult(sessionId, session = null, worker = null) {
   const steps = Number(session?.step ?? lastTurn?.steps?.length ?? worker?.step ?? 0) || 0;
   const durationMs = Number(lastTurn?.durationMs ?? session?.durationMs ?? worker?.durationMs ?? 0) || 0;
 
+  const parentConversationId = normalizeConversationId(session?.parentConversationId || worker?.parentConversationId || '');
+
   return {
     ok,
     backend,
     sessionId: session?.sessionId || worker?.sessionId || sessionId,
+    ...(parentConversationId ? { parentConversationId } : {}),
     ...(backend === 'codex' ? {
       codexSource: session?.codexSource || worker?.codexSource || '',
       codexThreadId: session?.codexThreadId || worker?.codexThreadId || '',
@@ -494,7 +510,7 @@ export function createExternalAgentMcpServer({
     return buildStillRunningPayload(sessionId, finalStatus?.found ? finalStatus.worker : latestWorker, null);
   }
 
-  async function handleExternalWorkerRun(args, { signal, onProgress }) {
+  async function handleExternalWorkerRun(args, { signal, onProgress, meta = null }) {
     const waitOnly = args.waitOnly === true;
     const waitMs = normalizeWaitMs(args.waitMs);
     const cleanSessionId = typeof args.sessionId === 'string' ? args.sessionId.trim() : '';
@@ -562,9 +578,23 @@ export function createExternalAgentMcpServer({
       ? args.role.trim().slice(0, 80)
       : 'External Worker';
     const jobTarget = typeof args.target === 'string' ? args.target.trim() : '';
+    const existingResumeParent = isResume
+      ? normalizeConversationId(readLiveWorker(cleanSessionId)?.parentConversationId || readDiskDetail(cleanSessionId)?.parentConversationId || '')
+      : '';
+    const resolvedParentConversationId = existingResumeParent || resolveParentConversationId({
+      explicitId: args.parentConversationId || args.conversationId || '',
+      meta,
+      toolName: 'external_worker_run',
+      prompt: args.prompt,
+      role: jobRole,
+      cwd: args.cwd || '',
+      sessionId: isResume ? cleanSessionId : '',
+      dataDir
+    });
 
     const job = {
       sessionId: jobSessionId,
+      parentConversationId: resolvedParentConversationId,
       startedAt: Date.now(),
       finishedAt: null,
       role: jobRole,
@@ -591,6 +621,8 @@ export function createExternalAgentMcpServer({
       prompt: args.prompt,
       sessionId: isResume ? cleanSessionId : '',
       ...(isResume ? {} : { initialSessionId: jobSessionId }),
+      ...(resolvedParentConversationId ? { parentConversationId: resolvedParentConversationId } : {}),
+      ...(meta ? { meta } : {}),
       role: args.role,
       cwd: args.cwd,
       permission: args.permission,
@@ -639,8 +671,10 @@ export function createExternalAgentMcpServer({
   }
 
   async function handleExternalListWorkers(args) {
+    const filterConvId = normalizeConversationId(args.conversationId || '');
     const rawList = await service.listWorkers({
-      forceCodexCatalog: Boolean(args.forceCodexCatalog)
+      forceCodexCatalog: Boolean(args.forceCodexCatalog),
+      ...(filterConvId ? { conversationId: filterConvId } : {})
     });
     const activeWorkers = Array.isArray(rawList?.activeWorkers)
       ? rawList.activeWorkers.map(worker => ({
@@ -652,8 +686,10 @@ export function createExternalAgentMcpServer({
     const seenActiveIds = new Set(activeWorkers.map(w => w?.sessionId).filter(Boolean));
     for (const [sid, job] of backgroundJobs.entries()) {
       if (job.done || seenActiveIds.has(sid)) continue;
+      if (filterConvId && normalizeConversationId(job.parentConversationId || '') !== filterConvId) continue;
       activeWorkers.unshift({
         sessionId: sid,
+        ...(job.parentConversationId ? { parentConversationId: job.parentConversationId } : {}),
         role: job.role,
         target: job.target,
         backend: job.target.startsWith('codex::') || sid.startsWith('codex_') ? 'codex' : 'api',
@@ -705,6 +741,7 @@ export function createExternalAgentMcpServer({
       } else if (name === 'external_worker_run') {
         payload = await handleExternalWorkerRun(args, {
           signal,
+          meta: (params?._meta && typeof params._meta === 'object') ? params._meta : null,
           onProgress: (progressToken !== undefined && progressToken !== null) ? onProgress : null
         });
       } else {
