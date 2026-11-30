@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync
@@ -469,14 +470,15 @@ test('Direct-API worker gates disabled setting, executes parallel read-only tool
     const detailAfterTurn2 = service.getSessionDetail({ sessionId: runRes.sessionId });
     assert.equal(detailAfterTurn2.session.turns.length, 2);
     assert.equal(detailAfterTurn2.session.usage.inputTokens, 100200 + 140000);
-    assert.equal(service.getSessionDetail({ sessionId: runRes.sessionId }).session.cwd, ws);
+    const wsReal = realpathSync(ws);
+    assert.equal(service.getSessionDetail({ sessionId: runRes.sessionId }).session.cwd, wsReal);
 
     const resumedViaRunWorker = await service.runWorker({
       sessionId: runRes.sessionId,
       prompt: 'Resume through runWorker'
     });
     assert.equal(resumedViaRunWorker.ok, true);
-    assert.equal(service.getSessionDetail({ sessionId: runRes.sessionId }).session.cwd, ws);
+    assert.equal(service.getSessionDetail({ sessionId: runRes.sessionId }).session.cwd, wsReal);
 
     const overrideWs = join(tmp.dir, 'override-ws');
     mkdirSync(overrideWs, { recursive: true });
@@ -486,7 +488,7 @@ test('Direct-API worker gates disabled setting, executes parallel read-only tool
       cwd: overrideWs
     });
     assert.equal(resumedWithOverride.ok, true);
-    assert.equal(service.getSessionDetail({ sessionId: runRes.sessionId }).session.cwd, overrideWs);
+    assert.equal(service.getSessionDetail({ sessionId: runRes.sessionId }).session.cwd, realpathSync(overrideWs));
 
     // 4. Slow running worker: deleteSession rejects active, clearRecentWorkers preserves active & deletes finished files, cross-process abort works
     let releaseTurn;
@@ -966,14 +968,15 @@ test('Native Codex target routing, case-sensitive slugs, continueWorker auto-rou
       { path: 'index.mjs', added: 4, removed: 1 },
       { path: 'extra.mjs', added: 2, removed: 0 }
     ]);
-    assert.equal(codexCalls[1].cwd, ws);
+    const wsReal = realpathSync(ws);
+    assert.equal(codexCalls[1].cwd, wsReal);
 
     const resumedViaRunWorker = await service.runWorker({
       sessionId: defRun.sessionId,
       prompt: 'Resume through runWorker'
     });
     assert.equal(resumedViaRunWorker.ok, true);
-    assert.equal(codexCalls[2].cwd, ws);
+    assert.equal(codexCalls[2].cwd, wsReal);
 
     const codexOverrideWs = join(tmp.dir, 'codex-override-ws');
     mkdirSync(codexOverrideWs, { recursive: true });
@@ -983,7 +986,7 @@ test('Native Codex target routing, case-sensitive slugs, continueWorker auto-rou
       cwd: codexOverrideWs
     });
     assert.equal(resumedWithOverride.ok, true);
-    assert.equal(codexCalls[3].cwd, join(tmp.dir, 'codex-override-ws'));
+    assert.equal(codexCalls[3].cwd, realpathSync(codexOverrideWs));
 
     // 3. Explicit exact-case Codex model slug + explicit reasoningEffort override
     const slugRun = await service.runWorker({

@@ -1125,7 +1125,9 @@ test('runCodexExec inactivity watchdog keeps active streaming runs alive past id
           child.stdin = new PassThrough();
           child.exitCode = null;
           child.killed = false;
-          child.kill = () => { child.killed = true; child.exitCode = 1; child.emit('close', 1); };
+          // Keep a ref'd handle simulating a live hung OS process so Node 22 does not trigger beforeExit before idleTimeoutMs fires.
+          const keepAlive = setTimeout(() => {}, 10_000);
+          child.kill = () => { clearTimeout(keepAlive); child.killed = true; child.exitCode = 1; child.emit('close', 1); };
           child.stdin.end = (_d, _e, cb) => { if (typeof cb === 'function') cb(null); };
           return child;
         }

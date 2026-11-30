@@ -463,7 +463,10 @@ test('Windows direct launcher helpers inspect, create, reveal, remove, guard unr
     assert.equal(revealed.revealed, true);
     assert.equal(revealCalls.length, 1);
     assert.equal(revealCalls[0].cmd, 'explorer.exe');
-    assert.deepEqual(revealCalls[0].args, [`/select,"${expectedShortcut.replace(/\//g, '\\')}"`]);
+    const expectedSelectPath = /^[a-zA-Z]:[\\/]/.test(expectedShortcut)
+      ? expectedShortcut.replace(/\//g, '\\')
+      : expectedShortcut;
+    assert.deepEqual(revealCalls[0].args, [`/select,"${expectedSelectPath}"`]);
     assert.equal(revealCalls[0].opts.windowsVerbatimArguments, true);
 
     // configureLaunchers ignores owned direct launcher without invoking PowerShell

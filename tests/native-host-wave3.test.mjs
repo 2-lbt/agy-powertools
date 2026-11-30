@@ -371,7 +371,7 @@ test('PR #175 title auto-renamer has zero idle cost when disabled, renames new t
     purgeCacheCalls = 0;
     const enabled = await mock1.rpc(1, {
       method: 'settings.set',
-      settings: { betaThinkingTranslate: false, betaThinkingTrigger: 'manual', betaSidebarTitleTranslate: true }
+      settings: { language: 'zh-CN', betaThinkingTranslate: false, betaThinkingTrigger: 'manual', betaSidebarTitleTranslate: true }
     });
     assert.equal(enabled.betaSidebarTitleTranslate, true);
 
