@@ -11047,6 +11047,179 @@ test('Issue #205: progressOrb sub-toggle nests under Task Progress in Settings a
   panels.dispose();
 });
 
+test('Issue #215 & PR #162: ProgressOrb keeps animating under prefers-reduced-motion:reduce while pausing on blur/hidden and stopping cleanly on unmount', () => {
+  const panelsSrc = readFileSync('lib/native-panels.js', 'utf8');
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const addTo = (map, type, fn) => { if (!map.has(type)) map.set(type, new Set()); map.get(type).add(fn); };
+  const removeFrom = (map, type, fn) => { map.get(type)?.delete(fn); };
+
+  let focused = true;
+  const doc = {
+    hidden: false,
+    hasFocus: () => focused,
+    head: { children: [], append(el) { this.children.push(el); } },
+    body: { append() {} },
+    documentElement: { classList: { contains: () => false } },
+    createElement: tag => ({ tagName: tag.toUpperCase(), dataset: {}, style: {}, remove() {} }),
+    addEventListener: (type, fn) => addTo(docListeners, type, fn),
+    removeEventListener: (type, fn) => removeFrom(docListeners, type, fn)
+  };
+
+  let reducedMotionListeners = 0;
+  const matchMedia = q => ({
+    matches: /prefers-reduced-motion:\s*reduce/i.test(q),
+    addEventListener() { reducedMotionListeners++; },
+    removeEventListener() { reducedMotionListeners = Math.max(0, reducedMotionListeners - 1); }
+  });
+
+  const rafQueue = new Map();
+  let nextRaf = 1;
+  let cancelledRafs = 0;
+  const requestAnimationFrame = cb => {
+    const id = nextRaf++;
+    rafQueue.set(id, cb);
+    return id;
+  };
+  const cancelAnimationFrame = id => {
+    if (rafQueue.delete(id)) cancelledRafs++;
+  };
+
+  const frames = [];
+  let currentFrameArcs = null;
+  const canvasCtx = {
+    clearRect() { currentFrameArcs = []; frames.push(currentFrameArcs); },
+    save() {},
+    restore() {},
+    setTransform() {},
+    beginPath() {},
+    arc(x, y, r) { currentFrameArcs?.push([Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000, Math.round(r * 1000) / 1000]); },
+    fill() {},
+    stroke() {},
+    moveTo() {},
+    lineTo() {},
+    closePath() {},
+    roundRect() {}
+  };
+
+  const refs = [];
+  let refIdx = 0;
+  const pendingEffects = [];
+  const cleanups = [];
+  const ctx = vm.createContext({
+    document: doc,
+    URL,
+    devicePixelRatio: 2,
+    matchMedia,
+    window: {
+      addEventListener: (type, fn) => addTo(winListeners, type, fn),
+      removeEventListener: (type, fn) => removeFrom(winListeners, type, fn),
+      matchMedia,
+      devicePixelRatio: 2
+    },
+    requestAnimationFrame,
+    cancelAnimationFrame,
+    React: {
+      createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+      useRef: init => {
+        const i = refIdx++;
+        if (!(i in refs)) refs[i] = { current: init };
+        return refs[i];
+      },
+      useEffect: fn => { pendingEffects.push(fn); },
+      useSyncExternalStore: (_, g) => g()
+    }
+  });
+  vm.runInContext(panelsSrc, ctx);
+
+  const panels = ctx.__agyPanels({
+    t: s => s,
+    options: () => ({ enabled: true, language: 'zh-CN', progress: true, progressOrb: true }),
+    state: () => null,
+    subscribe: () => () => {},
+    revision: () => 0
+  });
+
+  const runNextFrame = ts => {
+    const first = rafQueue.entries().next().value;
+    assert.ok(first, 'Expected scheduled ProgressOrb RAF frame');
+    rafQueue.delete(first[0]);
+    first[1](ts);
+  };
+
+  // 1. Animated mode mounts under prefers-reduced-motion: reduce -> schedules RAF & advances particles every frame
+  refIdx = 0;
+  const orbEl = panels.ProgressOrb({ status: 'running', phase: 'tool', phaseDetail: 'read_file', size: 40 });
+  assert.equal(orbEl.props['data-orb-mode'], 'searching');
+  orbEl.props.ref.current = { closest: () => null };
+  orbEl.children[0].props.ref.current = { width: 0, height: 0, getContext: () => canvasCtx };
+  for (const fn of pendingEffects.splice(0)) {
+    const cleanup = fn();
+    if (typeof cleanup === 'function') cleanups.push(cleanup);
+  }
+
+  assert.equal(reducedMotionListeners, 0, 'ProgressOrb must not subscribe to prefers-reduced-motion changes');
+  assert.equal(rafQueue.size, 1, 'ProgressOrb must schedule RAF even when prefers-reduced-motion: reduce matches');
+  runNextFrame(100);
+  runNextFrame(132);
+  runNextFrame(164);
+  assert.equal(frames.length, 3);
+  assert.ok(frames[0].length > 0 && frames[1].length > 0 && frames[2].length > 0);
+  assert.notDeepEqual(frames[0], frames[1], 'Particle positions must advance between frames under prefers-reduced-motion: reduce');
+  assert.notDeepEqual(frames[1], frames[2], 'Particle positions must continue animating smoothly');
+  assert.equal(rafQueue.size, 1, 'ProgressOrb must keep scheduling next RAF frame while foregrounded');
+
+  // 2. Window blur pauses RAF immediately (PR #162 battery/CPU optimization preserved)
+  focused = false;
+  for (const fn of [...(winListeners.get('blur') || [])]) fn();
+  assert.equal(rafQueue.size, 0, 'blur must cancel scheduled RAF');
+  assert.ok(cancelledRafs >= 1);
+
+  // 3. Window focus resumes RAF and animation continues
+  const framesBeforeFocus = frames.length;
+  focused = true;
+  for (const fn of [...(winListeners.get('focus') || [])]) fn();
+  assert.equal(rafQueue.size, 1, 'focus must resume RAF');
+  runNextFrame(500);
+  assert.equal(frames.length, framesBeforeFocus + 1);
+  assert.notDeepEqual(frames.at(-1), frames[framesBeforeFocus - 1]);
+
+  // 4. Tab hidden pauses RAF immediately; becoming visible resumes RAF
+  doc.hidden = true;
+  for (const fn of [...(docListeners.get('visibilitychange') || [])]) fn();
+  assert.equal(rafQueue.size, 0, 'document.hidden must cancel scheduled RAF');
+  const framesBeforeShow = frames.length;
+  doc.hidden = false;
+  for (const fn of [...(docListeners.get('visibilitychange') || [])]) fn();
+  assert.equal(rafQueue.size, 1, 'visibilitychange back to visible must resume RAF');
+  runNextFrame(800);
+  assert.equal(frames.length, framesBeforeShow + 1);
+
+  // 5. Unmount cleanup (e.g. progressOrb toggled off) cancels RAF and detaches all listeners
+  for (const cleanup of cleanups.splice(0)) cleanup();
+  assert.equal(rafQueue.size, 0, 'unmount must cancel active RAF');
+  assert.equal(docListeners.get('visibilitychange')?.size || 0, 0);
+  assert.equal(winListeners.get('focus')?.size || 0, 0);
+  assert.equal(winListeners.get('blur')?.size || 0, 0);
+
+  // 6. Static terminal state still renders synchronously without scheduling RAF
+  refs.length = 0; refIdx = 0; pendingEffects.length = 0;
+  const doneEl = panels.ProgressOrb({ status: 'complete', size: 40 });
+  assert.equal(doneEl.props['data-orb-mode'], 'complete');
+  doneEl.props.ref.current = { closest: () => null };
+  doneEl.children[0].props.ref.current = { width: 0, height: 0, getContext: () => canvasCtx };
+  const framesBeforeStatic = frames.length;
+  for (const fn of pendingEffects.splice(0)) {
+    const cleanup = fn();
+    if (typeof cleanup === 'function') cleanups.push(cleanup);
+  }
+  assert.equal(rafQueue.size, 0, 'Static complete orb must not schedule RAF on mount');
+  assert.equal(frames.length, framesBeforeStatic + 1, 'Static complete orb must draw its initial target frame');
+  for (const cleanup of cleanups.splice(0)) cleanup();
+
+  panels.dispose();
+});
+
 test('same-version bundleHash mismatch disposes and re-initializes native-ui and native-client, while identical bundleHash stays idempotent', () => {
   const clientSource = readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8');
   const p = page(true);

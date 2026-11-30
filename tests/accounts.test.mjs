@@ -4922,9 +4922,12 @@ test('Issues #173 & #174 + PR #162: >3 account popover flex-shrink:0, opt-in bea
   assert.equal(evUi.find(evTree, 'agy-events-empty'), null, 'Clear filter restores rows and resets device filter');
   assert.equal(evUi.find(evTree, 'agy-device-filter-all').props.selected, true);
 
-  // PR #162: ProgressOrb pauses RAF on window blur/hidden and wakes on focus
+  // PR #162 & Issue #215: ProgressOrb animates under OS prefers-reduced-motion while still pausing RAF on window blur/hidden and waking on focus
   assert.match(panelsSrc, /const inForeground=\(\)=>!document\.hidden&&document\.hasFocus\?\.\(\)!==false;/);
   assert.match(panelsSrc, /globalThis\.window\?\.addEventListener\?\.\('blur',wake\)/);
+  const orbSrcMatch = panelsSrc.match(/function ProgressOrb\([\s\S]*?\n    \}\r?\n    const DOT_PROGRESS_COUNT=/);
+  assert.ok(orbSrcMatch, 'ProgressOrb source block found');
+  assert.doesNotMatch(orbSrcMatch[0], /matchMedia\??\.\(['"`][^'"`]*prefers-reduced-motion/, 'ProgressOrb must not freeze under OS prefers-reduced-motion (Issue #215)');
 
   // Strict hygiene: zero middle dots, zero raw numeric CSS font-weight, zero personal paths
   assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(panelsSrc), false, 'lib/native-panels.js must have ZERO forbidden middle dots');
