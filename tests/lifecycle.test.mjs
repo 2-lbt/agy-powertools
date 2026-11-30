@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,readdirSync,rmSync,symlinkSync,unlinkSync,lstatSync,renameSync,realpathSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,readdirSync,rmSync,symlinkSync,unlinkSync,lstatSync,renameSync,realpathSync,openSync,closeSync} from 'node:fs';
 import {join,resolve,parse as parsePath} from 'node:path';
 import {tmpdir} from 'node:os';
-import {spawn,spawnSync} from 'node:child_process';
+import childProcess, {spawn,spawnSync} from 'node:child_process';
+import { EventEmitter } from 'node:events';
+import { createServer } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import {pathToFileURL} from 'node:url';
 import {gzipSync} from 'node:zlib';
 import vm from 'node:vm';
@@ -157,11 +160,83 @@ test('a separate update helper survives replacing its installed origin and confi
     timer=setInterval(async()=>{try{if(!newClose&&!starting&&JSON.parse(readFileSync(join(s.paths.installed,'plugin.json'))).version===newer.version&&JSON.parse(readFileSync(s.paths.config)).plugins['agy-powertools'].enabled){starting=true;newClose=await serveRuntime({directory,version:newer.version,stop:async()=>{},health:async()=>({healthy:true}),exit:()=>{}});}}catch{}},25);
     const name=releaseName(newer.version);
     await startUpdate({home:s.home,currentVersion:older.version,expectedVersion:newer.version,project:{githubUrl:'https://github.com/test/project'},fetcher:async()=>new Response(JSON.stringify({tag_name:'v'+newer.version,assets:[{name,state:'uploaded',digest:'sha256:'+sha256(bytes)}]})),launch:async(script,plan)=>{
-      const env={...process.env};for(const key of ['HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','http_proxy','https_proxy','all_proxy'])delete env[key];
-      const child=spawn(process.execPath,['--import',pathToFileURL(fetchModule).href,script,plan],{cwd:s.root,env,windowsHide:true,stdio:['ignore','pipe','pipe']});let error='';child.stderr.on('data',chunk=>{error+=chunk;});childPromise=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(Error(error||'worker failed')));});await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});return child.pid;
+      const env={...process.env,NO_PROXY:'github.com'};for(const key of ['HTTP_PROXY','HTTPS_PROXY','ALL_PROXY','http_proxy','https_proxy','all_proxy'])delete env[key];
+      const log=join(s.root,'worker.log'),fd=openSync(log,'w');
+      let child;
+      try {
+        child=spawn(process.execPath,['--import',pathToFileURL(fetchModule).href,script,plan],{cwd:s.root,env,windowsHide:true,stdio:['ignore','ignore',fd]});
+      } finally { closeSync(fd); }
+      childPromise=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(Error(readFileSync(log,'utf8')||'worker failed')));});
+      await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
+      return child.pid;
     }});
     await childPromise;assert.equal(updateStatus(s.home).status,'completed');assert.equal(JSON.parse(readFileSync(join(s.paths.installed,'plugin.json'))).version,newer.version);assert.ok(newClose);assert.equal(readdirSync(join(s.paths.data,'jobs')).length,0);
   }finally{clearInterval(timer);await oldClose?.();await newClose?.();s.clean();}
+});
+
+test('worker bootstrap discovers the system proxy once for checksum and package downloads', async t => {
+  const s = sandbox(), parentEnv = process.env, execFile = childProcess.execFile;
+  const proxy = createServer(), tunnels = [];
+  proxy.on('connect', (req, socket) => {
+    tunnels.push(req.url);
+    socket.end('HTTP/1.1 407 Proxy Authentication Required\r\n\r\n');
+  });
+  const host = process.platform === 'linux' ? '127.0.0.2' : '127.0.0.1';
+  await new Promise(resolve => proxy.listen(0, host, resolve));
+  const port = proxy.address().port;
+  let queries = 0, launch;
+  try {
+    process.env = Object.fromEntries(Object.entries(parentEnv).filter(([key]) => !/^(https?|no|all)_proxy$/i.test(key)));
+    t.mock.method(childProcess, 'spawn', (_exe, args, opts) => {
+      launch = { args, env: opts.env };
+      const child = Object.assign(new EventEmitter(), { pid: process.pid, unref() {} });
+      queueMicrotask(() => child.emit('spawn'));
+      return child;
+    });
+    childProcess.execFile = (file, args, opts, done) => {
+      assert.equal(opts.windowsHide, true);
+      if (file === 'gsettings' && args.at(-1) !== 'mode') {
+        const value = args.at(-1) === 'port' ? String(port) : host;
+        return done(null, args[1].endsWith('.https') ? value : '', '');
+      }
+      queries++;
+      const value = file.endsWith('reg.exe') ? `    ProxyEnable REG_DWORD 1\n    ProxyServer REG_SZ ${host}:${port}`
+        : file.endsWith('scutil') ? `HTTPSEnable : 1\nHTTPSProxy : ${host}\nHTTPSPort : ${port}` : "'manual'";
+      done(null, value, '');
+    };
+    syncBuiltinESMExports();
+    const name = releaseName(newer.version);
+    await startUpdate({
+      home: s.home, currentVersion: older.version, expectedVersion: newer.version,
+      project: { githubUrl: 'https://github.com/test/project' },
+      fetcher: async () => Response.json({ tag_name: 'v' + newer.version, assets: [
+        { name, state: 'uploaded' }, { name: name + '.sha256', state: 'uploaded' }
+      ] })
+    });
+    assert.equal(queries, 0);
+    assert.equal(launch.env.NODE_USE_ENV_PROXY, '0');
+    assert.equal(launch.env.HTTPS_PROXY, undefined);
+    process.env = launch.env;
+    const [script, planPath] = launch.args;
+    const plan = JSON.parse(readFileSync(planPath));
+    const worker = await import(new URL('../lib/update-manager.mjs', pathToFileURL(script)));
+    const downloads = [];
+    t.mock.method(globalThis, 'fetch', async url => {
+      downloads.push(url);
+      return new Response(url.endsWith('.sha256') ? '0'.repeat(64) + '  ' + name : 'invalid package');
+    });
+    await assert.rejects(worker.runUpdateJob(plan), /安装包校验失败/);
+    assert.equal(queries, 1);
+    assert.deepEqual(tunnels, ['github.com:443', 'github.com:443']);
+    assert.deepEqual(downloads, [plan.asset.checksumUrl, plan.asset.url]);
+  } finally {
+    process.env = parentEnv;
+    childProcess.execFile = execFile;
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    await new Promise(resolve => proxy.close(resolve));
+    s.clean();
+  }
 });
 
 test('packaged README files strip remote badge images for Antigravity plugin overview',()=>{
@@ -439,12 +514,13 @@ test('Issue #93 & PR #105: sidecar.json and update-manager explicitly disable NO
   // Verify manifest env overrides an inherited NODE_USE_ENV_PROXY=1 + socks5h:// proxy cleanly
   const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/proxy|node_options/i.test(key)));
   const probe = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
     import { createServer } from 'node:http';
     const server = createServer((_req, res) => res.end('local-cdp'));
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     try {
       const response = await fetch('http://127.0.0.1:' + server.address().port + '/json/list');
-      console.log(await response.text());
+      assert.equal(await response.text(), 'local-cdp');
     } finally { server.close(); }
   `], {
     env: {
@@ -454,12 +530,11 @@ test('Issue #93 & PR #105: sidecar.json and update-manager explicitly disable NO
       HTTPS_PROXY: 'socks5h://127.0.0.1:1',
       ...sidecarCfg.env
     },
-    encoding: 'utf8',
+    stdio: ['ignore', 'ignore', 'inherit'],
     timeout: 10000,
     windowsHide: true
   });
   assert.equal(probe.status, 0, probe.error?.message || probe.stderr);
-  assert.equal(probe.stdout.trim(), 'local-cdp');
 
   const dir = mkdtempSync(join(tmpdir(), 'agy-pricing-fetch-'));
   try {
