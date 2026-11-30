@@ -264,6 +264,14 @@ sh ./install.sh
 
 ---
 
+## 社区伴生扩展
+
+下列扩展由社区作者在独立仓库维护和发布，不包含在 Powertools 官方发行包内。它们通过约定边界（如以 `data-agy-ext-root` 标记自身注入节点）与 Powertools 协同运行；安装方式、兼容范围与问题反馈请以对应仓库说明为准，使用第三方扩展前请自行评估代码与风险。
+
+- **[agy-supplier-models](https://github.com/holoiallo/agy-supplier-models)**（作者 [`@holoiallo`](https://github.com/holoiallo)，[Releases](https://github.com/holoiallo/agy-supplier-models/releases)）：独立安装的伴生插件，复用 Powertools 自定义供应商配置，将第三方模型接入原生模型选择器，用于在主对话中直连、调用工具及与原生模型混用。
+
+---
+
 ## 更新日志
 
 ### v2.19.4
