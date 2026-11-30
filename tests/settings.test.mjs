@@ -1270,3 +1270,38 @@ test('autoAllow settings validate cleanly and keep autoAllow strictly non-portab
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Issue #205: progressOrb defaults to true, validates boolean, and round-trips through export/import', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-progress-orb-'));
+  try {
+    const store = createSettingsStore(dir);
+    assert.equal(DEFAULT_SETTINGS.progressOrb, true);
+    assert.equal(store.get().progressOrb, true);
+    assert.equal(NON_PORTABLE_SETTING_KEYS.has('progressOrb'), false);
+
+    store.set({ progressOrb: false });
+    assert.equal(createSettingsStore(dir).get().progressOrb, false);
+
+    const before = readFileSync(join(dir, 'settings.json'), 'utf8');
+    for (const bad of [{ progressOrb: 'false' }, { progressOrb: 0 }, { progressOrb: null }]) {
+      assert.throws(() => store.set(bad), /设置/);
+    }
+    assert.equal(readFileSync(join(dir, 'settings.json'), 'utf8'), before);
+
+    const exported = exportSettingsPayload({ ...store.get(), progressOrb: false }, { pluginVersion: '2.19.2' });
+    assert.equal(exported.settings.progressOrb, false);
+
+    const imported = sanitizeImportedSettings({
+      format: SETTINGS_EXPORT_FORMAT,
+      schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
+      settings: { progressOrb: false }
+    });
+    assert.deepEqual(imported.patch, { progressOrb: false });
+    assert.deepEqual(imported.skippedKeys, []);
+
+    store.set({ progressOrb: true });
+    assert.equal(store.get().progressOrb, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -10855,3 +10855,194 @@ test('QuickPopover and Page Settings panels prevent flex-shrink clipping on dire
   assert.match(panelsSrc, /\.pt-qp-scroll>\*:not\(\.pt-settings\)\{flex:none\}/);
   assert.match(panelsSrc, /\.pt-settings,\.pt-settings-panel\{flex:1;min-width:0;min-height:0\}/);
 });
+
+test('Issue #205: progressOrb sub-toggle nests under Task Progress in Settings and cleanly unmounts ProgressOrb canvas/rAF with zero layout gap when off', () => {
+  const panelsSrc = readFileSync('lib/native-panels.js', 'utf8');
+  const uiSrc = readFileSync('lib/native-ui.js', 'utf8');
+  assert.match(uiSrc, /progress:\s*true,\s*progressOrb:\s*true/);
+  assert.match(panelsSrc, /\.pt-progress-header\[data-no-orb=true\]\{gap:8px\}/);
+
+  const head = { children: [], append(el) { this.children.push(el); } };
+  const doc = {
+    head,
+    body: { append() {} },
+    documentElement: { classList: { contains: () => false } },
+    createElement: tag => ({ tagName: tag.toUpperCase(), dataset: {}, style: {}, remove() {} }),
+    addEventListener() {},
+    removeEventListener() {}
+  };
+  let rafScheduled = 0;
+  let rafCancelled = 0;
+  const hookStates = new Map();
+  let currentComp = 'root';
+  let hookIdx = 0;
+  const ctx = vm.createContext({
+    document: doc,
+    URL,
+    window: { addEventListener() {}, removeEventListener() {}, devicePixelRatio: 1 },
+    location: { pathname: '/powertools' },
+    requestAnimationFrame: () => ++rafScheduled,
+    cancelAnimationFrame: () => { rafCancelled++; },
+    setInterval: () => 1,
+    clearInterval() {},
+    setTimeout: () => 1,
+    clearTimeout() {},
+    React: {
+      Fragment: Symbol('Fragment'),
+      createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+      useId: () => 'id-205',
+      useState: init => {
+        const key = `${currentComp}:${hookIdx++}`;
+        if (!hookStates.has(key)) hookStates.set(key, typeof init === 'function' ? init() : init);
+        return [hookStates.get(key), next => { hookStates.set(key, typeof next === 'function' ? next(hookStates.get(key)) : next); }];
+      },
+      useEffect: fn => { fn(); },
+      useRef: v => ({ current: v }),
+      useMemo: fn => fn(),
+      useCallback: fn => fn,
+      useSyncExternalStore: (_, g) => g()
+    },
+    B: { createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }) },
+    HC: ({ children }) => children,
+    IC: ({ children }) => children,
+    JC: ({ children }) => children,
+    KC: ({ children }) => children,
+    GC: ({ children }) => children,
+    kT: ({ children }) => children,
+    lT: ({ children }) => children,
+    mT: ({ children }) => children,
+    nT: props => ({ type: 'select-item', props, children: props.children || [] }),
+    Uy: props => ({ type: 'button', props, children: [] }),
+    XP: props => ({ type: 'switch', props, children: [] }),
+    UP: props => ({ type: 'row', props, children: [props.rightElement, props.extraContent] }),
+    TP: ({ children }) => ({ type: 'card', props: {}, children }),
+    VP: ({ children }) => ({ type: 'section', props: {}, children }),
+    dq: props => ({ type: 'icon', props, children: [] }),
+    Sy: ({ children }) => children,
+    Wz: ({ children }) => children
+  });
+  vm.runInContext(panelsSrc, ctx);
+
+  const collect = (node, out = []) => {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { for (const c of node) collect(c, out); return out; }
+    out.push(node);
+    if (Array.isArray(node.children)) collect(node.children, out);
+    if (node.props?.children) collect(node.props.children, out);
+    return out;
+  };
+  const expand = node => {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(expand);
+    if (typeof node.type === 'function') {
+      const prevComp = currentComp, prevIdx = hookIdx;
+      currentComp = `${prevComp}>${node.type.name || 'fn'}:${node.props?.key ?? ''}`;
+      hookIdx = 0;
+      try {
+        return expand(node.type({ ...(node.props || {}), children: node.children }));
+      } finally {
+        currentComp = prevComp;
+        hookIdx = prevIdx;
+      }
+    }
+    return { ...node, children: Array.isArray(node.children) ? node.children.map(expand) : node.children };
+  };
+
+  let opts = { enabled: true, language: 'zh-CN', progress: true, progressOrb: true };
+  const changes = [];
+  const sampleState = {
+    conversationId: 'c-205',
+    progress: {
+      status: 'running',
+      phase: 'tool',
+      phaseDetail: 'read_file',
+      tasks: [
+        { title: 'Inspect', status: 'complete' },
+        { title: 'Edit', status: 'running' }
+      ],
+      toolCount: 3,
+      elapsedMs: 4200
+    }
+  };
+  const panels = ctx.__agyPanels({
+    adapter: { router: () => ({ navigate() {} }) },
+    t: s => s,
+    version: '2.19.2',
+    defaults: opts,
+    project: { name: 'Agy Powertools', githubUrl: 'https://github.com/whitzard0421/agy-powertools', subscriptionUrl: '' },
+    options: () => opts,
+    settingsError: () => '',
+    state: () => sampleState,
+    currentState: () => sampleState,
+    account: () => null,
+    dashboard: () => null,
+    estimates: () => [],
+    capabilities: () => ({ contextSelectionEnabled: false }),
+    proxyStatus: () => null,
+    accounts: () => null,
+    updateNotice: () => null,
+    updateInstallState: () => ({ status: 'idle' }),
+    consumeExpandUpdateNotes: () => false,
+    consumeScrollToAbout: () => false,
+    beamPreview: () => false,
+    setBeamPreview() {},
+    sidebarBeamPreview: () => false,
+    setSidebarBeamPreview() {},
+    quotaTone: () => '',
+    request: async () => ({}),
+    change: patch => { changes.push(patch); },
+    subscribe: () => () => {},
+    revision: () => 0,
+    platform: 'win32'
+  });
+
+  // 1. Progress() with progressOrb: true mounts ProgressOrb
+  hookStates.clear(); currentComp = 'Progress'; hookIdx = 0;
+  const onProgress = expand(panels.Progress());
+  const onNodes = collect(onProgress);
+  const onHeader = onNodes.find(n => n.props?.className === 'pt-progress-header');
+  assert.ok(onHeader);
+  assert.equal(onHeader.props['data-no-orb'], undefined);
+  assert.ok(onNodes.find(n => n.props?.['data-testid'] === 'agy-progress-orb'));
+  assert.ok(onNodes.find(n => n.type === 'canvas'));
+
+  // 2. Progress() with progressOrb: false unmounts ProgressOrb cleanly (no canvas, no rAF, clean header children)
+  rafScheduled = 0;
+  opts = { ...opts, progressOrb: false };
+  hookStates.clear(); currentComp = 'Progress'; hookIdx = 0;
+  const offProgress = expand(panels.Progress());
+  const offNodes = collect(offProgress);
+  const offHeader = offNodes.find(n => n.props?.className === 'pt-progress-header');
+  assert.ok(offHeader);
+  assert.equal(offHeader.props['data-no-orb'], 'true');
+  assert.equal(offNodes.find(n => n.props?.['data-testid'] === 'agy-progress-orb'), undefined);
+  assert.equal(offNodes.find(n => n.type === 'canvas'), undefined);
+  assert.equal(rafScheduled, 0, 'ProgressOrb off must not schedule any rAF');
+  // Header children contain ONLY heading + percentage (no leftover orb wrapper)
+  const truthyHeaderKids = offHeader.children.filter(Boolean);
+  assert.deepEqual(truthyHeaderKids.map(c => c.props?.className), ['pt-progress-heading', 'pt-progress-pct']);
+
+  // 3. Settings panel under Features shows progressOrb sub-drawer when progress is ON, triggers env.change, and hides when progress is OFF
+  opts = { enabled: true, language: 'zh-CN', progress: true, progressOrb: true };
+  hookStates.clear(); currentComp = 'Settings'; hookIdx = 0;
+  let settingsTree = expand(panels.Settings());
+  collect(settingsTree).find(n => n.props?.['data-testid'] === 'agy-settings-cat-features').props.onClick();
+  currentComp = 'Settings'; hookIdx = 0;
+  settingsTree = expand(panels.Settings());
+  const settingsNodes = collect(settingsTree);
+  const orbRow = settingsNodes.find(n => n.props?.['data-testid'] === 'agy-setting-row-progressOrb');
+  const orbSwitch = settingsNodes.find(n => n.props?.['data-testid'] === 'agy-setting-progressOrb');
+  assert.ok(orbRow);
+  assert.ok(orbSwitch);
+  assert.equal(orbSwitch.props.checked, true);
+  orbSwitch.props.onCheckedChange(false);
+  assert.deepEqual(JSON.parse(JSON.stringify(changes)), [{ progressOrb: false }]);
+
+  opts = { enabled: true, language: 'zh-CN', progress: false, progressOrb: true };
+  currentComp = 'Settings'; hookIdx = 0;
+  const parentOffSettings = expand(panels.Settings());
+  assert.equal(collect(parentOffSettings).find(n => n.props?.['data-testid'] === 'agy-setting-row-progressOrb'), undefined);
+  assert.equal(collect(parentOffSettings).find(n => n.props?.['data-testid'] === 'agy-setting-progressOrb'), undefined);
+
+  panels.dispose();
+});

@@ -13,11 +13,13 @@ function createMiniDom() {
     const attrs = new Map();
     const styles = new Map();
     const children = [];
+    let hovered = props.hovered !== undefined ? Boolean(props.hovered) : true;
     const el = {
       tagName: tagName.toUpperCase(),
       className: props.className || '',
       textContent: props.textContent || '',
       dataset: {},
+      setHovered(v) { hovered = Boolean(v); },
       style: {
         setProperty(k, v) { styles.set(k, String(v)); },
         removeProperty(k) { styles.delete(k); },
@@ -91,11 +93,17 @@ function createMiniDom() {
           const s = part.trim();
           if (!s) return false;
           if (s === '*') return true;
+          if (s === ':hover') return hovered;
           if (s === '.agy-sidebar-row') return this.className.split(/\s+/).includes('agy-sidebar-row');
+          if (s === '.agy-sidebar-row[data-agy-sb-running="true"]') return this.className.split(/\s+/).includes('agy-sidebar-row') && (this.dataset.agySbRunning === 'true' || this.getAttribute('data-agy-sb-running') === 'true');
+          if (s === '.pt-run-item') return this.className.split(/\s+/).includes('pt-run-item');
+          if (s === '.pt-run-hover-card') return this.className.split(/\s+/).includes('pt-run-hover-card');
           if (s === '.react-tooltip') return this.className.split(/\s+/).includes('react-tooltip');
           if (s === 'button') return this.tagName === 'BUTTON';
           if (s === '[role="button"]') return this.getAttribute('role') === 'button';
           if (s === '[role="tooltip"]') return this.getAttribute('role') === 'tooltip';
+          if (s === '[data-testid="agy-sidebar-hover-card"]') return this.getAttribute('data-testid') === 'agy-sidebar-hover-card';
+          if (s === '[data-testid="subagent-node"]') return this.getAttribute('data-testid') === 'subagent-node';
           if (s === '[data-radix-popper-content-wrapper]') return this.hasAttribute('data-radix-popper-content-wrapper');
           if (s === '[data-floating-ui-portal]') return this.hasAttribute('data-floating-ui-portal');
           if (s === '[data-base-ui-portal]') return this.hasAttribute('data-base-ui-portal');
@@ -107,6 +115,7 @@ function createMiniDom() {
           if (s === '[data-agy-powertools-root]') return Boolean(this.dataset.agyPowertoolsRoot || this.hasAttribute('data-agy-powertools-root'));
           if (s === '[data-agy-powertools-root="sidebar-beam"]') return this.dataset.agyPowertoolsRoot === 'sidebar-beam' || this.getAttribute('data-agy-powertools-root') === 'sidebar-beam';
           if (s === '[data-agy-sb-native-spinner]' || s === '[data-agy-sb-native-spinner="true"]') return this.dataset.agySbNativeSpinner === 'true' || this.getAttribute('data-agy-sb-native-spinner') === 'true';
+          if (s === '[data-agy-sb-subtask-active]' || s === '[data-agy-sb-subtask-active="true"]') return this.dataset.agySbSubtaskActive === 'true' || this.getAttribute('data-agy-sb-subtask-active') === 'true';
           if (s === 'circle' || s === 'rect' || s === 'ellipse') return this.tagName === s.toUpperCase();
           return false;
         });
@@ -1493,5 +1502,385 @@ test('Issue #174: opt-in sidebarRunningBeam animations play unconditionally unde
   assert.match(css, /animation:agy-sb-p1 calc\(4\.1s \/ var\(--agy-sb-beam-speed,1\)\) ease-in-out infinite;/);
   assert.match(css, /animation:agy-sb-p2 calc\(5\.7s \/ var\(--agy-sb-beam-speed,1\)\) ease-in-out calc\(-1\.9s \/ var\(--agy-sb-beam-speed,1\)\) infinite;/);
   assert.match(css, /animation:agy-sb-p3 calc\(7\.3s \/ var\(--agy-sb-beam-speed,1\)\) ease-in-out calc\(-3\.8s \/ var\(--agy-sb-beam-speed,1\)\) infinite;/);
+});
+
+test('Issue #207: sidebar hover preview cancels 150ms cold timer on early exit, dismisses on non-row hover, pointermove out-of-bounds, pointercancel/mouseleave, stale async preview, and orphan cards', async () => {
+  const { document, makeEl, body, documentElement } = createMiniDom();
+  const docListeners = new Map();
+  const docElListeners = new Map();
+  const winListeners = new Map();
+  document.hidden = false;
+  document.addEventListener = (type, fn) => {
+    if (!docListeners.has(type)) docListeners.set(type, new Set());
+    docListeners.get(type).add(fn);
+  };
+  document.removeEventListener = (type, fn) => {
+    docListeners.get(type)?.delete(fn);
+  };
+  documentElement.addEventListener = (type, fn) => {
+    if (!docElListeners.has(type)) docElListeners.set(type, new Set());
+    docElListeners.get(type).add(fn);
+  };
+  documentElement.removeEventListener = (type, fn) => {
+    docElListeners.get(type)?.delete(fn);
+  };
+  const win = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      winListeners.get(type)?.delete(fn);
+    }
+  };
+  const emitDoc = (type, evt) => {
+    for (const fn of [...(docListeners.get(type) || [])]) fn(evt);
+  };
+  const emitDocEl = (type, evt) => {
+    for (const fn of [...(docElListeners.get(type) || [])]) fn(evt);
+  };
+
+  // Pre-seed a stale orphan hover card in document.body to verify ensureHoverCard cleans it up
+  const orphanCard = makeEl('DIV', {
+    className: 'pt-run-hover-card',
+    attrs: { 'data-testid': 'agy-sidebar-hover-card', 'data-open': 'true' }
+  });
+  body.append(orphanCard);
+
+  const row = makeEl('DIV', {
+    className: 'agy-sidebar-row',
+    rect: { left: 8, right: 244, top: 200, bottom: 232, width: 236, height: 32 }
+  });
+  const link = makeEl('A', { attrs: { href: '/c/c-207' }, textContent: 'Stuck Hover Row' });
+  row.append(link);
+  const nonRowArea = makeEl('DIV', { className: 'main-chat-area' });
+  const groupAnchor = makeEl('A', {
+    className: 'pt-run-item',
+    rect: { left: 8, right: 244, top: 100, bottom: 140, width: 236, height: 40 }
+  });
+  const groupChild = makeEl('SPAN', { className: 'pt-run-title', textContent: 'Running Item' });
+  groupAnchor.append(groupChild);
+  body.append(row);
+  body.append(nonRowArea);
+  body.append(groupAnchor);
+
+  const timers = [];
+  let timerSeq = 1;
+  let resolvePreview = null;
+  let stateSlot = false;
+  const context = vm.createContext({
+    document,
+    window: win,
+    setTimeout: (fn, ms) => {
+      const entry = { id: timerSeq++, fn, ms, cleared: false };
+      timers.push(entry);
+      return entry.id;
+    },
+    clearTimeout: id => {
+      const found = timers.find(t => t.id === id);
+      if (found) found.cleared = true;
+    },
+    React: {
+      createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+      useSyncExternalStore: (_, getSnap) => getSnap(),
+      useState: init => [stateSlot, next => { stateSlot = typeof next === 'function' ? next(stateSlot) : next; }]
+    }
+  });
+  vm.runInContext(monitorSrc, context);
+
+  // CSS enforces visibility:hidden when closed and visibility:visible when data-open="true"
+  const css = context.__agySidebarMonitorHelpers.buildStylesheet();
+  assert.match(css, /\.pt-run-hover-card\{[^}]*visibility:hidden;[^}]*opacity:0;/);
+  assert.match(css, /\.pt-run-hover-card\[data-open="true"\]\{[^}]*visibility:visible;[^}]*opacity:1;/);
+
+  const now = Date.now();
+  const runningList = [{
+    id: 'c-grp',
+    title: 'Running Item',
+    projectId: 'p1',
+    projectName: 'Proj',
+    status: 'running',
+    activeSubagents: 0,
+    stepCount: 3,
+    updatedAtMs: now
+  }];
+  const monitor = context.__agySidebarMonitor({
+    document,
+    window: win,
+    adapter: {
+      runningConversations: () => runningList,
+      unreadConversations: () => [],
+      conversationSummary: id => id === 'c-207'
+        ? { id, title: 'Stuck Hover Row', projectId: 'p1', projectName: 'Proj', status: 'idle', activeSubagents: 0, stepCount: 10, updatedAtMs: now }
+        : null,
+      conversationDirectory: () => ({ byId: {} })
+    },
+    options: () => ({ enabled: true, language: 'en', sidebarRunningGroup: true, sidebarRunningBeam: false }),
+    currentId: () => '',
+    loadConversationPreview: () => new Promise(resolve => { resolvePreview = resolve; })
+  });
+
+  monitor.sync(true);
+  // Zero idle pointermove listener before any hover starts
+  assert.equal(docListeners.get('pointermove')?.size || 0, 0);
+
+  // 1. 150ms cold-start timer race: leaving within 150ms cancels timer immediately and prevents zombie popup
+  emitDoc('pointerover', { target: link });
+  const t1 = timers.filter(t => t.ms === 150).at(-1);
+  assert.ok(t1 && !t1.cleared);
+  assert.equal(docListeners.get('pointermove')?.size || 0, 1, 'On-demand pointermove attached during pending hover');
+  emitDoc('pointerout', { target: link, relatedTarget: nonRowArea });
+  assert.equal(t1.cleared, true, 'Early pointerout within 150ms MUST cancel cold-start hoverTimer');
+  assert.equal(docListeners.get('pointermove')?.size || 0, 0, 'pointermove detached after early cancel');
+  // Even if timer callback were invoked anyway, it must be a no-op
+  t1.fn();
+  assert.equal(body.children.filter(el => el !== orphanCard && el.getAttribute?.('data-testid') === 'agy-sidebar-hover-card').length, 0);
+
+  // 2. Stale 150ms timer when :hover is false does NOT open zombie card
+  emitDoc('pointerover', { target: link });
+  const t2 = timers.filter(t => t.ms === 150 && !t.cleared).at(-1);
+  assert.ok(t2);
+  row.setHovered(false);
+  t2.fn();
+  assert.equal(body.children.filter(el => el !== orphanCard && el.getAttribute?.('data-testid') === 'agy-sidebar-hover-card').length, 0);
+  assert.equal(docListeners.get('pointermove')?.size || 0, 0);
+
+  // 3. Valid hover opens card, removes stale orphan card, and guards async loadPreview().then()
+  row.setHovered(true);
+  emitDoc('pointerover', { target: link });
+  const t3 = timers.filter(t => t.ms === 150 && !t.cleared).at(-1);
+  assert.ok(t3);
+  t3.fn();
+  assert.equal(orphanCard.isConnected, false, 'Stale orphan .pt-run-hover-card must be removed');
+  const cards = body.children.filter(el => el.getAttribute?.('data-testid') === 'agy-sidebar-hover-card');
+  assert.equal(cards.length, 1);
+  const card = cards[0];
+  assert.equal(card.getAttribute('data-open'), 'true');
+  assert.equal(docListeners.get('pointermove')?.size || 0, 1);
+
+  // If pointer left (:hover becomes false) before async preview resolves, .then() dismisses card instead of re-rendering
+  row.setHovered(false);
+  resolvePreview?.({ turnCount: 2, turnNumber: 2, prompt: 'Late prompt', assistantPreview: 'Late reply', timeMs: now });
+  await new Promise(r => setImmediate(r));
+  assert.equal(card.getAttribute('data-open'), null, 'Late async preview resolution must dismiss card when :hover is false');
+  assert.equal(docListeners.get('pointermove')?.size || 0, 0);
+
+  // 4. On-demand pointermove bounding-rect guard: stays open within +2px tolerance, closes immediately outside
+  row.setHovered(true);
+  emitDoc('pointerover', { target: link });
+  const t4 = timers.filter(t => t.ms === 150 && !t.cleared).at(-1);
+  if (t4) t4.fn();
+  assert.equal(card.getAttribute('data-open'), 'true');
+  emitDoc('pointermove', { target: nonRowArea, clientX: 246, clientY: 234 }); // within +2px tolerance
+  assert.equal(card.getAttribute('data-open'), 'true');
+  emitDoc('pointermove', { target: nonRowArea, clientX: 300, clientY: 260 }); // outside rect
+  assert.equal(card.getAttribute('data-open'), null);
+  assert.equal(docListeners.get('pointermove')?.size || 0, 0);
+
+  // 5. pointerover on non-row target dismisses BOTH native and group hover cards, while moving within .pt-run-item preserves group card
+  emitDoc('pointerover', { target: link });
+  assert.equal(card.getAttribute('data-open'), 'true');
+  emitDoc('pointerover', { target: nonRowArea });
+  assert.equal(card.getAttribute('data-open'), null);
+
+  const itemNode = collectNodes(monitor.RunningGroup()).find(n => n.props?.['data-testid'] === 'agy-sidebar-running-item');
+  itemNode.props.onPointerEnter({ currentTarget: groupAnchor });
+  assert.equal(card.getAttribute('data-open'), 'true');
+  // Moving inside the same .pt-run-item must keep the group hover card open
+  emitDoc('pointerover', { target: groupChild });
+  assert.equal(card.getAttribute('data-open'), 'true');
+  // Moving onto non-row area dismisses the group hover card too
+  emitDoc('pointerover', { target: nonRowArea });
+  assert.equal(card.getAttribute('data-open'), null);
+
+  // 6. pointercancel, documentElement mouseleave, visibilitychange, and disconnected anchor all dismiss cleanly
+  itemNode.props.onFocus({ currentTarget: groupAnchor });
+  assert.equal(card.getAttribute('data-open'), 'true');
+  emitDoc('pointercancel', {});
+  assert.equal(card.getAttribute('data-open'), null);
+
+  itemNode.props.onFocus({ currentTarget: groupAnchor });
+  assert.equal(card.getAttribute('data-open'), 'true');
+  emitDocEl('mouseleave', {});
+  assert.equal(card.getAttribute('data-open'), null);
+
+  itemNode.props.onFocus({ currentTarget: groupAnchor });
+  assert.equal(card.getAttribute('data-open'), 'true');
+  document.hidden = false;
+  emitDoc('visibilitychange', {});
+  assert.equal(card.getAttribute('data-open'), 'true');
+  document.hidden = true;
+  emitDoc('visibilitychange', {});
+  assert.equal(card.getAttribute('data-open'), null);
+  document.hidden = false;
+
+  itemNode.props.onFocus({ currentTarget: groupAnchor });
+  assert.equal(card.getAttribute('data-open'), 'true');
+  groupAnchor.isConnected = false;
+  emitDoc('pointermove', { target: groupAnchor, clientX: 50, clientY: 120 });
+  assert.equal(card.getAttribute('data-open'), null);
+
+  monitor.dispose();
+  assert.equal(docListeners.get('pointermove')?.size || 0, 0);
+  assert.equal(docListeners.get('pointercancel')?.size || 0, 0);
+  assert.equal(docElListeners.get('mouseleave')?.size || 0, 0);
+});
+
+test('Issue #202 Part 1: sidebarHideNativeSpinner hides RunningGroup .pt-run-spinner, ALL native spinners in a row, and active subtask/subagent <button data-testid="subagent-node"> spinners without touching nested action buttons', () => {
+  const { document, makeEl, body, documentElement } = createMiniDom();
+
+  const makeSvgSpinner = () => {
+    const svg = makeEl('SVG', { rect: { width: 16, height: 16 } });
+    for (let i = 0; i < 4; i++) svg.append(makeEl('CIRCLE'));
+    return svg;
+  };
+  const makeGridSpinner = () => {
+    const grid = makeEl('SPAN', { rect: { width: 14, height: 14 } });
+    for (let i = 0; i < 4; i++) grid.append(makeEl('SPAN'));
+    return grid;
+  };
+
+  // Row 1: Top-level running sidebar row with TWO native spinners (SVG + 4-dot HTML grid) + More options button
+  const parentRow = makeEl('DIV', { className: 'agy-sidebar-row flex items-center' });
+  const parentLink = makeEl('A', { attrs: { href: '/c/c-root' } });
+  parentLink.append(makeEl('SPAN', { textContent: 'Parent Task' }));
+  const parentSpinner1 = makeSvgSpinner();
+  const parentSpinner2 = makeGridSpinner();
+  parentLink.append(parentSpinner1);
+  parentLink.append(parentSpinner2);
+  const parentMoreBtn = makeEl('BUTTON', { attrs: { 'aria-label': 'More options' } });
+  const parentMoreIcon = makeSvgSpinner();
+  parentMoreBtn.append(parentMoreIcon);
+  parentRow.append(parentLink);
+  parentRow.append(parentMoreBtn);
+  body.append(parentRow);
+
+  // Row 2: Child conversation rendered as its own .agy-sidebar-row
+  const childSidebarRow = makeEl('DIV', { className: 'agy-sidebar-row flex items-center' });
+  const childLink = makeEl('A', { attrs: { href: '/c/sub-row' } });
+  childLink.append(makeEl('SPAN', { textContent: 'Child Sidebar Task' }));
+  const childRowSpinner = makeSvgSpinner();
+  childLink.append(childRowSpinner);
+  childSidebarRow.append(childLink);
+  body.append(childSidebarRow);
+
+  // Row 3: Leaf subagent node where the row container ITSELF is <button data-testid="subagent-node"> with spinner + nested stop action button
+  const leafSubBtn = makeEl('BUTTON', { attrs: { 'data-testid': 'subagent-node', 'data-cascade-id': 'sub-leaf-run' } });
+  const leafSpinner = makeSvgSpinner();
+  const leafGridSpinner = makeGridSpinner();
+  const leafStopBtn = makeEl('SPAN', { attrs: { role: 'button', 'aria-label': 'Stop subagent' } });
+  const leafStopIcon = makeSvgSpinner();
+  leafStopBtn.append(leafStopIcon);
+  leafSubBtn.append(leafSpinner);
+  leafSubBtn.append(makeEl('SPAN', { textContent: 'Leaf Worker' }));
+  leafSubBtn.append(leafGridSpinner);
+  leafSubBtn.append(leafStopBtn);
+  body.append(leafSubBtn);
+
+  // Row 4: Completed sibling <button data-testid="subagent-node"> that must NOT be hidden
+  const doneSubBtn = makeEl('BUTTON', { attrs: { 'data-testid': 'subagent-node', 'data-cascade-id': 'sub-leaf-done' } });
+  const doneSpinner = makeSvgSpinner();
+  doneSubBtn.append(doneSpinner);
+  doneSubBtn.append(makeEl('SPAN', { textContent: 'Done Worker' }));
+  body.append(doneSubBtn);
+
+  let opts = {
+    enabled: true,
+    language: 'zh-CN',
+    sidebarRunningBeam: true,
+    sidebarHideNativeSpinner: true,
+    sidebarRunningGroup: true
+  };
+  let activeSubIds = ['c-root', 'sub-row', 'sub-leaf-run'];
+  let stateSlot = false;
+  const context = vm.createContext({
+    document,
+    setTimeout,
+    clearTimeout,
+    React: {
+      createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+      useSyncExternalStore: (_, getSnap) => getSnap(),
+      useState: init => [stateSlot, next => { stateSlot = typeof next === 'function' ? next(stateSlot) : next; }]
+    }
+  });
+  vm.runInContext(monitorSrc, context);
+
+  // Verify CSS covers RunningGroup .pt-run-spinner and active subtask nodes
+  const css = context.__agySidebarMonitorHelpers.buildStylesheet();
+  assert.match(css, /html\[data-agy-sb-hide-spinner="true"\] \.pt-run-item\[data-agy-sb-running="true"\] \.pt-run-spinner/);
+  assert.match(css, /html\[data-agy-sb-hide-spinner="true"\] \[data-agy-sb-subtask-active="true"\] \[data-agy-sb-native-spinner="true"\]/);
+
+  // Direct helper check: findNativeSpinners finds ALL spinners inside <button data-testid="subagent-node"> without touching nested role="button"
+  const foundInLeaf = context.__agySidebarMonitorHelpers.findNativeSpinners(leafSubBtn);
+  assert.equal(foundInLeaf.length, 2);
+  assert.equal(foundInLeaf.includes(leafSpinner), true);
+  assert.equal(foundInLeaf.includes(leafGridSpinner), true);
+  assert.equal(foundInLeaf.includes(leafStopIcon), false);
+
+  const monitor = context.__agySidebarMonitor({
+    document,
+    adapter: {
+      runningConversations: () => [
+        { id: 'c-root', title: 'Parent Task', projectId: 'p1', projectName: 'Proj', status: 'running', activeSubagents: 2, stepCount: 10 }
+      ],
+      runningConversationIds: () => activeSubIds,
+      subagents: () => [
+        { id: 'sub-row', status: 'running' },
+        { id: 'sub-leaf-run', status: 'running' },
+        { id: 'sub-leaf-done', status: 'done' }
+      ],
+      conversationDirectory: () => ({ byId: {} })
+    },
+    options: () => opts,
+    currentId: () => 'c-root'
+  });
+
+  // 1. With beamOn + sidebarHideNativeSpinner: true
+  monitor.sync(true);
+  assert.equal(documentElement.getAttribute('data-agy-sb-hide-spinner'), 'true');
+  // Both native spinners in parentRow are marked, while More options icon stays untouched
+  assert.equal(parentSpinner1.getAttribute('data-agy-sb-native-spinner'), 'true');
+  assert.equal(parentSpinner2.getAttribute('data-agy-sb-native-spinner'), 'true');
+  assert.equal(parentMoreIcon.getAttribute('data-agy-sb-native-spinner'), null);
+  // Child sidebar row gets decorated and hides its spinner
+  assert.equal(childSidebarRow.getAttribute('data-agy-sb-running'), 'true');
+  assert.equal(childRowSpinner.getAttribute('data-agy-sb-native-spinner'), 'true');
+  // Active leaf <button data-testid="subagent-node"> hides BOTH spinners without touching nested Stop action button
+  assert.equal(leafSubBtn.getAttribute('data-agy-sb-subtask-active'), 'true');
+  assert.equal(leafSpinner.getAttribute('data-agy-sb-native-spinner'), 'true');
+  assert.equal(leafGridSpinner.getAttribute('data-agy-sb-native-spinner'), 'true');
+  assert.equal(leafStopIcon.getAttribute('data-agy-sb-native-spinner'), null);
+  // Completed sibling subagent node stays untouched
+  assert.equal(doneSubBtn.getAttribute('data-agy-sb-subtask-active'), null);
+  assert.equal(doneSpinner.getAttribute('data-agy-sb-native-spinner'), null);
+  // RunningGroup keeps the "2 子任务" pill but hides custom .pt-run-spinner
+  let groupNodes = collectNodes(monitor.RunningGroup());
+  assert.ok(groupNodes.find(n => n.props?.['data-testid'] === 'agy-run-badge-subagents'));
+  assert.equal(groupNodes.find(n => n.props?.['data-testid'] === 'agy-run-indicator-running'), undefined);
+
+  // 2. Turning sidebarHideNativeSpinner OFF restores all native spinners AND RunningGroup .pt-run-spinner
+  opts = { ...opts, sidebarHideNativeSpinner: false };
+  monitor.sync(true);
+  assert.equal(documentElement.getAttribute('data-agy-sb-hide-spinner'), null);
+  assert.equal(parentSpinner1.getAttribute('data-agy-sb-native-spinner'), null);
+  assert.equal(parentSpinner2.getAttribute('data-agy-sb-native-spinner'), null);
+  assert.equal(childRowSpinner.getAttribute('data-agy-sb-native-spinner'), null);
+  assert.equal(leafSubBtn.getAttribute('data-agy-sb-subtask-active'), null);
+  assert.equal(leafSpinner.getAttribute('data-agy-sb-native-spinner'), null);
+  assert.equal(leafGridSpinner.getAttribute('data-agy-sb-native-spinner'), null);
+  groupNodes = collectNodes(monitor.RunningGroup());
+  assert.ok(groupNodes.find(n => n.props?.['data-testid'] === 'agy-run-indicator-running'));
+
+  // 3. Re-enable and verify dispose cleans up subtask nodes too
+  opts = { ...opts, sidebarHideNativeSpinner: true };
+  monitor.sync(true);
+  assert.equal(leafSubBtn.getAttribute('data-agy-sb-subtask-active'), 'true');
+  assert.equal(leafSpinner.getAttribute('data-agy-sb-native-spinner'), 'true');
+  monitor.dispose();
+  assert.equal(leafSubBtn.getAttribute('data-agy-sb-subtask-active'), null);
+  assert.equal(leafSpinner.getAttribute('data-agy-sb-native-spinner'), null);
+  assert.equal(childSidebarRow.getAttribute('data-agy-sb-running'), null);
 });
 
