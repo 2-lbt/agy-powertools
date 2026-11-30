@@ -215,6 +215,13 @@ Her ayar **Powertools -> Ayarlar** altında canlı olarak uygulanır ve otomatik
 <a id="surum-notlari"></a>
 ## Sürüm Notları
 
+### v2.19.4
+
+**Hata Düzeltmeleri**
+- `updates` Windows uygulama içi güncellemelerinde aday sidecar `/health` denetimi zaman aşımına uğradığında oluşan hatalı geri almalar düzeltildi: geri dönüş olarak yerel loopback CDP üzerinden çalışan işleyici sürümü, paket parmak izi ve sağlıklı durum doğrulaması yapılırken doğrulama öncesinde ve sonrasında aynı aday sidecar PID'sinin ve kimliğinin etkin kaldığı teyit edilir (PR #213 uyarlaması ve yoklama sonrası PID doğrulaması ile, teşekkürler @xiaojinlucky)
+- `windows` `$env:APPDATA` ve `node --version` kullanılarak `install.ps1` / `uninstall.ps1` betiklerinin PowerShell `ConstrainedLanguage` modunda hata vermesi düzeltildi; `Add-Type` ConstrainedLanguage ilkesi tarafından engellendiğinde `credential-vault` için maskelenmiş tanılama kayıtları ve yönlendirici arayüz uyarıları eklendi (#210, teşekkürler @Ceasers)
+- `progress` İşletim sisteminde azaltılmış hareket etkin olsa bile 3D görev ilerleme küresi açıkken animasyonun sürmesi sağlandı (#174 ile uyumlu); pencere odağı kaybolduğunda veya gizlendiğinde otomatik duraklatma korundu (#215, teşekkürler @Myoontyee)
+
 ### v2.19.3
 
 **Hata Düzeltmeleri**

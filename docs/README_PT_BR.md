@@ -224,6 +224,13 @@ Cada opção entra em vigor imediatamente em **Powertools -> Configurações** e
 
 ## Registro de alterações
 
+### v2.19.4
+
+**Correções**
+- `updates` Corrige reversões indevidas nas atualizações internas do aplicativo no Windows quando a verificação `/health` do sidecar candidato excede o tempo limite: recorre à verificação da versão do renderizador ativo, da impressão digital do pacote e do estado saudável via CDP em loopback, confirmando antes e depois da verificação que o mesmo PID e a mesma identidade do sidecar candidato permanecem ativos (adaptado do PR #213 com verificação posterior de PID, obrigado a @xiaojinlucky)
+- `windows` Corrige a falha de `install.ps1` / `uninstall.ps1` no modo `ConstrainedLanguage` do PowerShell usando `$env:APPDATA` e `node --version`, e adiciona diagnósticos mascarados além de avisos práticos na interface em `credential-vault` quando `Add-Type` é bloqueado pela política ConstrainedLanguage (#210, obrigado a @Ceasers)
+- `progress` Mantém a esfera 3D de progresso de tarefas animada quando ativada mesmo com a redução de movimento do sistema operacional ativa (alinhado ao #174), preservando a pausa automática ao perder o foco ou ocultar a janela (#215, obrigado a @Myoontyee)
+
 ### v2.19.3
 
 **Correções**

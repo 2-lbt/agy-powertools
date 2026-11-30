@@ -224,6 +224,13 @@ Chaque réglage s'applique en temps réel dans **Powertools -> Paramètres** et 
 
 ## Historique des versions
 
+### v2.19.4
+
+**Corrections**
+- `updates` Corrige les retours arrière erronés lors des mises à jour intégrées sous Windows lorsque le contrôle `/health` du sidecar candidat expire : bascule sur la vérification de la version du moteur de rendu actif, de l'empreinte du bundle et de son bon fonctionnement via CDP sur loopback, tout en confirmant avant et après la vérification que le même PID et la même identité du sidecar candidat restent actifs (adapté de PR #213 avec revérification du PID après sonde, merci @xiaojinlucky)
+- `windows` Corrige l'échec de `install.ps1` / `uninstall.ps1` en mode PowerShell `ConstrainedLanguage` en utilisant `$env:APPDATA` et `node --version`, et ajoute dans `credential-vault` des diagnostics expurgés ainsi que des messages d'interface exploitables lorsque `Add-Type` est bloqué par la politique ConstrainedLanguage (#210, merci @Ceasers)
+- `progress` Maintient l'animation de la sphère 3D de progression des tâches lorsqu'elle est activée, même si la réduction des animations du système est active (conformément à #174), tout en conservant la pause automatique lors de la perte de focus ou du masquage de la fenêtre (#215, merci @Myoontyee)
+
 ### v2.19.3
 
 **Corrections**

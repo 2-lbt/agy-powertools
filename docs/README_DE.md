@@ -224,6 +224,13 @@ Alle Einstellungen greifen sofort unter **Powertools -> Einstellungen** und werd
 
 ## Changelog
 
+### v2.19.4
+
+**Fehlerbehebungen**
+- `updates` Behebt falsche Rollbacks bei In-App-Updates unter Windows, wenn die `/health`-Prüfung des Kandidaten-Sidecars das Zeitlimit überschreitet: Prüft als Fallback Version, Bundle-Fingerabdruck und Betriebsbereitschaft des laufenden Renderers über Loopback-CDP und verifiziert vor sowie nach der Prüfung, dass dieselbe Kandidaten-Sidecar-PID und Identität weiterhin aktiv sind (abgeleitet aus PR #213 mit anschließender PID-Prüfung, danke an @xiaojinlucky)
+- `windows` Behebt Fehler von `install.ps1` / `uninstall.ps1` im PowerShell-Modus `ConstrainedLanguage` durch Verwendung von `$env:APPDATA` und `node --version` und ergänzt in `credential-vault` geschwärzte Diagnoseprotokolle sowie konkrete UI-Hinweise, wenn `Add-Type` durch eine ConstrainedLanguage-Richtlinie blockiert wird (#210, danke an @Ceasers)
+- `progress` Hält die Animation der 3D-Aufgabenfortschrittskugel im aktivierten Zustand auch bei aktiver OS-Einstellung für reduzierte Bewegung aufrecht (analog zu #174) und behält die automatische Pause bei Fensterfokusverlust oder Ausblenden bei (#215, danke an @Myoontyee)
+
 ### v2.19.3
 
 **Fehlerbehebungen**

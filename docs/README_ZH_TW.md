@@ -224,6 +224,13 @@ sh ./install.sh
 
 ## 更新日誌
 
+### v2.19.4
+
+**問題修正**
+- `updates` 修正 Windows 應用內熱更新在候選 Sidecar `/health` 逾時時誤判回退的問題：逾時後透過本機除錯連接埠複核即時渲染器版本、指令碼指紋與就緒狀態，並在探測前後複核同一候選 Sidecar PID 與身分仍存活（參考 PR #213 並補充 PID 後置複核，感謝 @xiaojinlucky）
+- `windows` 修正 PowerShell `ConstrainedLanguage` 受限模式下 `install.ps1` / `uninstall.ps1` 呼叫 `[Environment]::GetFolderPath` 發生錯誤的問題（改用 `$env:APPDATA` 與 `node --version`），並在 `credential-vault` 偵測到 `Add-Type` 遭受限模式原則封鎖時輸出遮罩後的診斷日誌與可操作的介面提示（#210，感謝 @Ceasers）
+- `progress` 3D 任務進度狀態球在使用者開啟該選項後，不再因作業系統關閉動畫（`prefers-reduced-motion`）而停止動畫（比照 #174），同時保留視窗失焦或隱藏時的自動暫停（#215，感謝 @Myoontyee）
+
 ### v2.19.3
 
 **問題修正**

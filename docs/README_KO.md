@@ -224,6 +224,13 @@ sh ./install.sh
 
 ## 변경 이력
 
+### v2.19.4
+
+**버그 수정**
+- `updates` Windows 앱 내 업데이트 중 후보 Sidecar `/health` 확인이 시간 초과될 때 잘못 롤백되는 문제를 수정하고, 시간 초과 시 루프백 CDP를 통해 실행 중인 렌더러 버전, 번들 지문 및 정상 상태를 검증하며 검증 전후로 동일한 후보 Sidecar PID와 식별자가 유지되는지 확인 (PR #213 반영 및 검증 후 PID 확인 추가, @xiaojinlucky 감사)
+- `windows` `$env:APPDATA`와 `node --version`을 사용하여 PowerShell `ConstrainedLanguage` 모드에서 `install.ps1` / `uninstall.ps1`이 실패하는 문제를 수정하고, ConstrainedLanguage 정책으로 `Add-Type`이 차단될 때 `credential-vault`에서 마스킹된 진단 로그와 대응 가능한 UI 안내를 제공 (#210, @Ceasers 감사)
+- `progress` OS 동작 줄이기 설정(`prefers-reduced-motion`)이 활성화된 경우에도 3D 작업 진행 구체 옵션이 켜져 있으면 애니메이션을 유지하고(#174와 동일), 창 포커스 해제 또는 숨김 시 자동 일시 중지 동작은 그대로 유지 (#215, @Myoontyee 감사)
+
 ### v2.19.3
 
 **버그 수정**

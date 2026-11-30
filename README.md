@@ -266,6 +266,13 @@ sh ./install.sh
 
 ## 更新日志
 
+### v2.19.4
+
+**问题修复**
+- `updates` 修复 Windows 应用内热更新在候选 Sidecar `/health` 超时时误判回滚的问题：超时后通过本地调试端口复核在线渲染器版本、脚本指纹与就绪状态，并在探测前后复核同一候选 Sidecar PID 与身份仍存活（参考 PR #213 并补充 PID 后置复核，感谢 @xiaojinlucky）
+- `windows` 修复 PowerShell `ConstrainedLanguage` 受限模式下 `install.ps1` / `uninstall.ps1` 调用 `[Environment]::GetFolderPath` 报错的问题（改用 `$env:APPDATA` 与 `node --version`），并在 `credential-vault` 识别受限模式拒绝时输出脱敏诊断日志与界面提示（#210，感谢 @Ceasers）
+- `progress` 3D 任务进度状态球在用户开启该选项后不再因 Windows 关闭系统动画（`prefers-reduced-motion`）而静默跳帧静态，同时保留窗口失焦/隐藏时的自动暂停（#215，感谢 @Myoontyee）
+
 ### v2.19.3
 
 **问题修复**

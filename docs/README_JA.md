@@ -224,6 +224,13 @@ sh ./install.sh
 
 ## 変更履歴
 
+### v2.19.4
+
+**バグ修正**
+- `updates` Windows のアプリ内更新で候補 Sidecar の `/health` 確認がタイムアウトした際に誤ってロールバックされる問題を修正。タイムアウト時はループバック CDP 経由で稼働中レンダラーのバージョン、バンドル指紋、正常状態を検証し、検証前後で同一の候補 Sidecar PID と識別子が存続していることも確認（PR #213 を基に検証後 PID 確認を追加、@xiaojinlucky 氏に感謝）
+- `windows` PowerShell の `ConstrainedLanguage` モード下で `install.ps1` / `uninstall.ps1` が失敗する問題を `$env:APPDATA` と `node --version` の使用により修正し、ConstrainedLanguage ポリシーで `Add-Type` がブロックされた際に `credential-vault` でマスク済み診断ログと具体的な UI 通知を出力するよう追加（#210、@Ceasers 氏に感謝）
+- `progress` OS の視覚効果軽減設定（`prefers-reduced-motion`）が有効な場合でも、3D タスク進捗球オプションがオンのときはアニメーションを継続し（#174 と整合）、ウィンドウのフォーカス喪失または非表示時の自動一時停止は維持（#215、@Myoontyee 氏に感謝）
+
 ### v2.19.3
 
 **バグ修正**
