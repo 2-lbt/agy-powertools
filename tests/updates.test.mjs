@@ -1,8 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { atomicJson, installPlugin, maintenancePaths } from '../lib/lifecycle.mjs';
+import { collectPackage, encodePackage, releaseName, sha256 } from '../lib/package.mjs';
+import { waitForRuntime } from '../lib/runtime-control.mjs';
+import { runUpdateJob, updateStatus } from '../lib/update-manager.mjs';
 import { checkForUpdates, compareVersions, createUpdateCheckStore, extractChangelogSection, extractReleaseNotesForLanguage, fetchLocalizedReleaseNotes, githubRepository, isSameMajorVersion } from '../lib/updates.mjs';
 
 test('release comparison uses version numbers and stable/prerelease ordering',()=>{
@@ -522,4 +527,69 @@ test('checkForUpdates and createUpdateCheckStore fetch, cache, negatively cache 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+
+test('an update rolls back when the renderer is healthy but the candidate sidecar exits', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-update-rollback-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const paths = maintenancePaths(home);
+  mkdirSync(dirname(paths.config), { recursive: true });
+  atomicJson(paths.config, { plugins: {} });
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  const previous = collectPackage(root);
+  await installPlugin({ home, bundle: previous, stop: async () => {} });
+
+  const candidate = structuredClone(previous);
+  candidate.version = '9.9.9';
+  for (const file of candidate.files) {
+    if (!['package.json', 'package-lock.json', 'plugin.json', 'sidecars/inspector/sidecar.json', 'lib/native-client.js', 'lib/native-ui.js'].includes(file.path)) continue;
+    const source = Buffer.from(file.data, 'base64').toString('utf8');
+    const bytes = Buffer.from(source.replaceAll(previous.version, candidate.version));
+    file.data = bytes.toString('base64');
+    file.sha256 = sha256(bytes);
+  }
+  const bytes = encodePackage(candidate);
+  const job = join(paths.data, 'jobs', 'renderer-rollback');
+  mkdirSync(job, { recursive: true });
+  const runtime = join(paths.data, 'runtime');
+  const pid = process.pid + 1;
+  let sidecarAlive = true;
+  const probe = t.mock.method(process, 'kill', (checkedPid, signal) => {
+    assert.equal(checkedPid, pid);
+    assert.equal(signal, 0);
+    if (!sidecarAlive) throw Object.assign(new Error('Sidecar exited'), { code: 'ESRCH' });
+    return true;
+  });
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url, 'http://127.0.0.1:45679/health');
+    throw new DOMException('Test health timeout', 'TimeoutError');
+  });
+  const verifyRenderer = t.mock.fn(async () => {
+    assert.equal(probe.mock.callCount(), 1);
+    await Promise.resolve();
+    sidecarAlive = false;
+    return { id: 'agy-powertools', version: candidate.version, healthy: true, verification: 'renderer' };
+  });
+  const plan = {
+    format: 1, home, job, version: candidate.version,
+    asset: {
+      name: releaseName(candidate.version), sha256: sha256(bytes),
+      url: 'https://github.com/test/project/releases/download/v9.9.9/package.bundle.gz'
+    }
+  };
+  await assert.rejects(runUpdateJob(plan, {
+    fetcher: async () => new Response(bytes),
+    verify: async ({ paths: activePaths, version }) => {
+      assert.equal(JSON.parse(readFileSync(join(activePaths.installed, 'plugin.json'), 'utf8')).version, candidate.version);
+      mkdirSync(runtime, { recursive: true });
+      writeFileSync(join(runtime, `${pid}-aced.json`), JSON.stringify({ id: 'agy-powertools', version, port: 45679, token: 'a'.repeat(48) }));
+      return waitForRuntime(runtime, version, { timeout: 150, verifyRenderer });
+    }
+  }), error => error.rolledBack === true && /新版本未能正常启动/.test(error.message));
+  assert.equal(verifyRenderer.mock.callCount(), 1);
+  assert.equal(updateStatus(home).status, 'rolled-back');
+  assert.equal(JSON.parse(readFileSync(join(paths.installed, 'plugin.json'), 'utf8')).version, previous.version);
+  assert.equal(JSON.parse(readFileSync(paths.config, 'utf8')).plugins['agy-powertools'].enabled, true);
+  assert.equal(existsSync(job), false);
 });
