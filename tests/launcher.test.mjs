@@ -21,7 +21,9 @@ import {
   shouldAutoRelaunchMac,
   maybeAutoRelaunchMac,
   recordDebugPortReady,
+  inspectWindowsVbsAssociation,
   scheduleRelaunchWithDebugPort,
+  verifyRelaunchStarted,
   isRemoteSshEnvironment,
   resolveLocalFilePath,
   resolveVerifiedLocalFilePath,
@@ -204,6 +206,7 @@ test('executable discovery, post-update prompt guards, and relaunch scheduling p
       dataDir,
       home: root,
       platform: 'win32',
+      useExplorerCmd: false,
       env: { ANTIGRAVITY_AGENTAPI_EXE: lsExe, ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5000', ELECTRON_RUN_AS_NODE: '1' },
       spawnProcess(cmd, args, opts) { spawned.push({ cmd, args, opts }); return { unref() {} }; }
     });
@@ -1192,7 +1195,8 @@ test('Windows relaunch uses AV-clean static explorer-cmd / node-worker architect
     mkdirSync(join(root, 'AppData', 'Roaming', 'Antigravity'), { recursive: true });
     writeFileSync(appStoragePath, JSON.stringify({ 'agy.onboarding.lastLoginUsername': 'old@example.com', 'agy.onboarding.lastLoginIsGcpTos': 'false' }));
 
-    // 1. Standard plugin_data dir -> explorer.exe launches static shipped scripts/relaunch-antigravity.cmd (Job Object escape, zero PowerShell/.lnk)
+    // 1. Standard plugin_data dir -> explorer.exe launches hidden scripts/relaunch-antigravity.vbs (Job Object escape, zero console flash)
+    const healthyVbs = () => ({ wshEnabled: true, vbsOpensWithWscript: true, progId: 'VBSFile', verb: 'open', reason: 'ok' });
     const stdSpawned = [];
     const stdRes = scheduleRelaunchWithDebugPort({
       dataDir: stdDataDir,
@@ -1201,15 +1205,16 @@ test('Windows relaunch uses AV-clean static explorer-cmd / node-worker architect
       env: { LOCALAPPDATA: join(root, 'AppData', 'Local') },
       onboardingSync: { email: 'bob@example.com', isGcpTos: true },
       appStoragePath,
+      inspectVbsAssociation: healthyVbs,
       spawnProcess(cmd, args, opts) { stdSpawned.push({ cmd, args, opts }); return { unref() {} }; }
     });
     assert.equal(stdRes.scheduled, true);
     assert.equal(stdRes.proxyActive, true);
-    assert.equal(stdRes.launchMethod, 'explorer-cmd');
+    assert.equal(stdRes.launchMethod, 'explorer-vbs');
     assert.ok(stdRes.nonce && stdRes.ackPath && stdRes.jobPath);
     assert.equal(stdSpawned.length, 1);
     assert.match(stdSpawned[0].cmd, /explorer\.exe$/i);
-    assert.ok(stdSpawned[0].args[0].endsWith('relaunch-antigravity.cmd'));
+    assert.ok(stdSpawned[0].args[0].endsWith('relaunch-antigravity.vbs'));
     assert.equal(existsSync(join(stdDataDir, 'relaunch-antigravity.ps1')), false);
     assert.equal(existsSync(join(stdDataDir, 'relaunch-antigravity.lnk')), false);
     assert.equal(existsSync(join(stdDataDir, 'relaunch-antigravity.ack')), false);
@@ -1233,7 +1238,20 @@ test('Windows relaunch uses AV-clean static explorer-cmd / node-worker architect
       appStoragePath
     });
 
-    // 2. Custom dataDir -> spawns static scripts/relaunch-worker.mjs directly via node-worker (still zero PowerShell/.lnk)
+    // 1b. Explicit useHiddenVbs: false falls back cleanly to static scripts/relaunch-antigravity.cmd
+    const cmdFallbackSpawned = [];
+    const cmdFallbackRes = scheduleRelaunchWithDebugPort({
+      dataDir: stdDataDir,
+      home: root,
+      platform: 'win32',
+      useHiddenVbs: false,
+      env: { LOCALAPPDATA: join(root, 'AppData', 'Local') },
+      spawnProcess(cmd, args, opts) { cmdFallbackSpawned.push({ cmd, args, opts }); return { unref() {} }; }
+    });
+    assert.equal(cmdFallbackRes.launchMethod, 'explorer-cmd');
+    assert.ok(cmdFallbackSpawned[0].args[0].endsWith('relaunch-antigravity.cmd'));
+
+    // 2. Custom dataDir -> explicit wscript with a direct Node fallback (no PowerShell/.lnk)
     const customDataDir = join(root, 'custom-data');
     mkdirSync(customDataDir, { recursive: true });
     const customSpawned = [];
@@ -1242,12 +1260,19 @@ test('Windows relaunch uses AV-clean static explorer-cmd / node-worker architect
       home: root,
       platform: 'win32',
       env: { LOCALAPPDATA: join(root, 'AppData', 'Local') },
+      inspectVbsAssociation: healthyVbs,
       spawnProcess(cmd, args, opts) { customSpawned.push({ cmd, args, opts }); return { unref() {} }; }
     });
-    assert.equal(customRes.launchMethod, 'node-worker');
-    assert.equal(customSpawned[0].cmd, process.execPath);
-    assert.ok(customSpawned[0].args[0].endsWith('relaunch-worker.mjs'));
-    assert.equal(customSpawned[0].args[1], customRes.jobPath);
+    assert.equal(customRes.launchMethod, 'wscript-worker');
+    assert.match(customSpawned[0].cmd, /wscript\.exe$/i);
+    assert.deepEqual(customSpawned[0].args.slice(0, 2), ['//B', '//NoLogo']);
+    assert.ok(customSpawned[0].args[2].endsWith('relaunch-antigravity.vbs'));
+    assert.equal(customSpawned[0].args[3], process.execPath);
+    assert.equal(customSpawned[0].args[4], customRes.jobPath);
+    assert.equal(customRes.retryLaunch(), 'node-worker');
+    assert.equal(customSpawned[1].cmd, process.execPath);
+    assert.ok(customSpawned[1].args[0].endsWith('relaunch-worker.mjs'));
+    assert.equal(customSpawned[1].args[1], customRes.jobPath);
     assert.equal(customSpawned[0].opts.env.ELECTRON_RUN_AS_NODE, '1');
     assert.equal(/powershell/i.test(customSpawned[0].cmd), false);
 
@@ -1517,7 +1542,9 @@ test('shouldAutoRelaunchProxy handles unmanaged external proxy conflicts, ready 
 
     // Issue #97: scheduleRelaunchWithDebugPort writes sanitized credentialSwitch & clearScopePath into relaunch-job.json
     const winExe = fakeWinExe;
-    const scopePath = join(root, 'AppData', 'Roaming', 'Antigravity', 'credential-user-scope');
+    const scopeProfile = join(root, 'AppData', 'Roaming', 'Antigravity');
+    mkdirSync(scopeProfile, { recursive: true });
+    const scopePath = join(scopeProfile, 'credential-user-scope');
     const res = scheduleRelaunchWithDebugPort({
       dataDir,
       home: root,
@@ -1529,7 +1556,7 @@ test('shouldAutoRelaunchProxy handles unmanaged external proxy conflicts, ready 
     });
     const job = JSON.parse(readFileSync(res.jobPath, 'utf8'));
     assert.deepEqual(job.credentialSwitch, { accountId: 'acct-b', expectedEmail: 'beta@example.com' });
-    assert.equal(job.clearScopePath, scopePath);
+    assert.equal(job.clearScopePath, join(realpathSync.native(scopeProfile), 'credential-user-scope'));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -1975,7 +2002,7 @@ test('verifyRelaunchStarted fails immediately on ack.state === "failed" or ack.o
 
     // 1. ack.state === 'failed' with explicit reason fails immediately, deletes stale job, clears lastRelaunchAt without setting lastRelaunchBlockedAt
     writeFileSync(stateFile, JSON.stringify({ lastRelaunchAt: 1_760_000_000_000, keepField: 'ok' }));
-    writeFileSync(jobPath, '{"format":1}');
+    writeFileSync(jobPath, JSON.stringify({ format: 1, nonce: nonce1 }));
     writeFileSync(ackPath, JSON.stringify({ nonce: nonce1, pid: 77111, state: 'failed', reason: 'switch-cancelled', at: Date.now() }));
     const res1 = await verifyRelaunchStarted(
       { scheduled: true, jobPath, ackPath, nonce: nonce1, target: 'C:\\Antigravity.exe' },
@@ -1995,7 +2022,7 @@ test('verifyRelaunchStarted fails immediately on ack.state === "failed" or ack.o
     // 2. ack.ok === false (e.g. elevated-process-running) also fails immediately
     const nonce2 = 'bbbb2222-cccc-3333-dddd-4444eeee5555';
     writeFileSync(stateFile, JSON.stringify({ lastRelaunchAt: 1_760_000_100_000 }));
-    writeFileSync(jobPath, '{"format":1}');
+    writeFileSync(jobPath, JSON.stringify({ format: 1, nonce: nonce2 }));
     writeFileSync(ackPath, JSON.stringify({ nonce: nonce2, pid: 77222, state: 'launched', ok: false, reason: 'elevated-process-running', at: Date.now() }));
     const res2 = await verifyRelaunchStarted(
       { scheduled: true, jobPath, ackPath, nonce: nonce2, target: 'C:\\Antigravity.exe' },
@@ -2010,7 +2037,7 @@ test('verifyRelaunchStarted fails immediately on ack.state === "failed" or ack.o
 
     // 3. ack.state === 'failed' without reason defaults to 'relaunch-failed'
     const nonce3 = 'cccc3333-dddd-4444-eeee-5555ffff6666';
-    writeFileSync(jobPath, '{"format":1}');
+    writeFileSync(jobPath, JSON.stringify({ format: 1, nonce: nonce3 }));
     writeFileSync(ackPath, JSON.stringify({ nonce: nonce3, pid: 77333, state: 'failed', at: Date.now() }));
     const res3 = await verifyRelaunchStarted(
       { scheduled: true, jobPath, ackPath, nonce: nonce3, target: 'C:\\Antigravity.exe' },
@@ -2091,22 +2118,14 @@ test('scheduleRelaunchWithDebugPort forwards expectedHash, switchId, and canonic
     assert.equal(job2.onboardingSync.appStoragePath, join(canonicalProfile, 'app_storage.json'));
     assert.deepEqual(validateRelaunchJob(job2, { jobPath: res2.jobPath }), { valid: true });
 
-    // Invalid expectedHash or switchId fails closed (omits credentialSwitch instead of downgrading checks)
-    const resBad = scheduleRelaunchWithDebugPort({
-      dataDir,
-      home: root,
-      platform: 'win32',
-      env: { LOCALAPPDATA: join(root, 'AppData', 'Local'), APPDATA: join(root, 'AppData', 'Roaming') },
-      credentialSwitch: {
-        accountId: 'acct-bob',
-        expectedEmail: 'bob@example.com',
-        expectedHash: 'not-valid-hash!',
-        switchId: 'bad-uuid'
-      },
-      spawnProcess() { return { unref() {} }; }
-    });
-    const jobBad = JSON.parse(readFileSync(resBad.jobPath, 'utf8'));
-    assert.equal(jobBad.credentialSwitch, undefined);
+    // An invalid switch must not become a credential-free relaunch.
+    for (const invalid of [{ expectedHash: 'not-valid-hash' }, { expectedHash: '' }, { switchId: 'bad-uuid' }]) {
+      assert.throws(() => scheduleRelaunchWithDebugPort({
+        dataDir, home: root, platform: 'win32', execPath: winExe, profileDir,
+        credentialSwitch: { accountId: 'acct-bob', expectedEmail: 'bob@example.com', expectedHash, switchId, ...invalid },
+        spawnProcess() { assert.fail('invalid switch reached the launcher'); }
+      }), /invalid-credential-switch/);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -2435,5 +2454,342 @@ test('Issue #151: startSidecarWebUi maps RATE_LIMITED to HTTP 429 and renderAuxP
     assert.ok(html.includes('updateFeedback.textContent = t.rateLimited;'));
   } finally {
     await close();
+  }
+});
+
+test('Windows relaunch pairs physical profile and plugin data paths with their Junction aliases', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-junction-relaunch-'));
+  try {
+    const gemini = join(root, 'moved-gemini');
+    const dataDir = join(gemini, 'antigravity', 'plugin_data', 'agy-powertools');
+    const profileDir = join(root, 'profile');
+    const alias = join(root, 'profile-alias');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(profileDir);
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    symlinkSync(gemini, join(root, '.gemini'), linkType);
+    symlinkSync(profileDir, alias, linkType);
+    const exe = join(root, 'Antigravity.exe');
+    const agentDir = join(root, 'resources', 'app', 'bin', 'arm64');
+    mkdirSync(agentDir, { recursive: true });
+    writeFileSync(exe, '');
+    const env = { ANTIGRAVITY_AGENTAPI_EXE: join(agentDir, 'language_server_windows_arm64.exe') };
+    const launches = [];
+    const opts = {
+      platform: 'win32', dataDir, home: root, env, execPath: process.execPath, profileDir,
+      credentialSwitch: { accountId: 'acct-target', expectedEmail: 'target@example.test', expectedHash: 'ABCDEF123456', switchId: '11111111-2222-4333-8444-555555555555' },
+      clearScopePath: join(alias, 'credential-user-scope'),
+      inspectVbsAssociation: () => ({ wshEnabled: true, vbsOpensWithWscript: true, progId: 'VBSFile', verb: 'open', reason: 'ok' }),
+      spawnProcess(cmd, args, opts) {
+        const child = new EventEmitter();
+        child.unref = () => {};
+        launches.push({ cmd, args, opts, child });
+        return child;
+      }
+    };
+    const scheduled = scheduleRelaunchWithDebugPort(opts);
+    assert.equal(scheduled.target, exe);
+    assert.equal(scheduled.launchMethod, 'explorer-vbs');
+    const job = JSON.parse(readFileSync(scheduled.jobPath, 'utf8'));
+    assert.equal(job.clearScopePath, join(realpathSync.native(profileDir), 'credential-user-scope'));
+    assert.equal(job.ackPath, join(realpathSync.native(dataDir), 'relaunch-ack.json'));
+    assert.throws(() => scheduleRelaunchWithDebugPort({ ...opts, clearScopePath: join(root, 'credential-user-scope') }), /invalid-switch/);
+    assert.equal(launches.length, 1);
+    launches[0].child.emit('error', Object.assign(new Error('not found'), { code: 'ENOENT' }));
+    let attempts = 0;
+    const verified = await verifyRelaunchStarted(scheduled, {
+      dataDir,
+      waitForAck: ({ nonce }) => {
+        assert.equal(nonce, scheduled.nonce);
+        assert.equal(JSON.parse(readFileSync(scheduled.jobPath, 'utf8')).nonce, nonce);
+        return ++attempts === 3 ? { nonce, state: 'ready' } : null;
+      }
+    });
+    assert.equal(verified.scheduled, true);
+    assert.equal(verified.launchMethod, 'node-worker');
+    assert.equal(launches.length, 3);
+    assert.match(launches[1].cmd, /wscript\.exe$/i);
+    assert.equal(launches[1].args.at(-1), scheduled.jobPath);
+    assert.equal(launches[2].args.at(-1), scheduled.jobPath);
+    writeFileSync(join(dataDir, 'accounts.json'), JSON.stringify({ pendingSwitch: { switchId: job.credentialSwitch.switchId, atMs: Date.now() } }));
+    writeFileSync(job.ackPath, JSON.stringify({ appliedSwitchId: job.credentialSwitch.switchId }));
+    const blockedProxy = scheduleRelaunchWithDebugPort({ ...opts, credentialSwitch: null, clearScopePath: '' });
+    assert.equal(blockedProxy.reason, 'account-switch-pending');
+    assert.equal(launches.length, 3);
+    assert.equal(JSON.parse(readFileSync(job.ackPath, 'utf8')).appliedSwitchId, job.credentialSwitch.switchId);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('inspectWindowsVbsAssociation detects hijacked .vbs editor associations, default verb edits, and disabled WSH across Windows locales', () => {
+  const runMockReg = table => (_cmd, args) => {
+    const key = String(args[1] || '').toLowerCase();
+    const flag = String(args[2] || '').toLowerCase();
+    const valName = String(args[3] || '').toLowerCase();
+    const lookup = `${key}|${flag}|${valName}`;
+    if (lookup in table) return table[lookup];
+    if (key in table) return table[key];
+    return { status: 1, stdout: '', stderr: 'ERROR: The system was unable to find the specified registry key or value.' };
+  };
+
+  // 1. Healthy Windows with localized non-ASCII "(默认)" default-value label (matches CP936/GBK OEM output)
+  const healthy = inspectWindowsVbsAssociation({
+    platform: 'win32',
+    runCommand: runMockReg({
+      'hkcu\\software\\microsoft\\windows\\currentversion\\explorer\\fileexts\\.vbs|/s|': {
+        status: 0,
+        stdout: '\r\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.vbs\\OpenWithList\r\n'
+      },
+      'hkcr\\.vbs|/ve|': {
+        status: 0,
+        stdout: '\r\nHKEY_CLASSES_ROOT\\.vbs\r\n    (默认)    REG_SZ    VBSFile\r\n'
+      },
+      'hkcr\\vbsfile\\shell|/ve|': {
+        status: 0,
+        stdout: '\r\nHKEY_CLASSES_ROOT\\VBSFile\\Shell\r\n    (默认)    REG_SZ    Open\r\n'
+      },
+      'hkcr\\vbsfile\\shell\\open\\command||': {
+        status: 0,
+        stdout: '\r\nHKEY_CLASSES_ROOT\\VBSFile\\Shell\\Open\\Command\r\n    (默认)    REG_EXPAND_SZ    "%SystemRoot%\\System32\\WScript.exe" "%1" %*\r\n'
+      }
+    })
+  });
+  assert.equal(healthy.wshEnabled, true);
+  assert.equal(healthy.vbsOpensWithWscript, true);
+  assert.equal(healthy.progId, 'VBSFile');
+  assert.equal(healthy.reason, 'ok');
+
+  // 2. Developer machine with .vbs UserChoice pointing to VS Code (Applications\Code.exe)
+  const vscodeChoice = inspectWindowsVbsAssociation({
+    platform: 'win32',
+    runCommand: runMockReg({
+      'hkcu\\software\\microsoft\\windows\\currentversion\\explorer\\fileexts\\.vbs|/s|': {
+        status: 0,
+        stdout: [
+          'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.vbs\\UserChoice',
+          '    ProgId    REG_SZ    Applications\\Code.exe',
+          '    Hash    REG_SZ    abc123'
+        ].join('\r\n')
+      }
+    })
+  });
+  assert.equal(vscodeChoice.wshEnabled, true);
+  assert.equal(vscodeChoice.vbsOpensWithWscript, false);
+  assert.equal(vscodeChoice.reason, 'vbs-not-wscript');
+
+  // 3. Win11 24H2 UserChoiceLatest\ProgId pointing to Notepad++ overrides UserChoice=VBSFile
+  const nppLatest = inspectWindowsVbsAssociation({
+    platform: 'win32',
+    runCommand: runMockReg({
+      'hkcu\\software\\microsoft\\windows\\currentversion\\explorer\\fileexts\\.vbs|/s|': {
+        status: 0,
+        stdout: [
+          'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.vbs\\UserChoice',
+          '    ProgId    REG_SZ    VBSFile',
+          'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.vbs\\UserChoiceLatest\\ProgId',
+          '    ProgId    REG_SZ    Notepad++_file'
+        ].join('\r\n')
+      },
+      'hkcr\\notepad++_file\\shell|/ve|': { status: 1, stdout: '' },
+      'hkcr\\notepad++_file\\shell\\open\\command||': {
+        status: 0,
+        stdout: 'HKEY_CLASSES_ROOT\\Notepad++_file\\Shell\\Open\\Command\r\n    (Default)    REG_SZ    "C:\\Program Files\\Notepad++\\notepad++.exe" "%1"\r\n'
+      }
+    })
+  });
+  assert.equal(nppLatest.wshEnabled, true);
+  assert.equal(nppLatest.vbsOpensWithWscript, false);
+  assert.equal(nppLatest.progId, 'Notepad++_file');
+  assert.equal(nppLatest.reason, 'vbs-not-wscript');
+
+  // 4. Legacy FileExts\.vbs\Application override (no UserChoice)
+  const legacyApp = inspectWindowsVbsAssociation({
+    platform: 'win32',
+    runCommand: runMockReg({
+      'hkcu\\software\\microsoft\\windows\\currentversion\\explorer\\fileexts\\.vbs|/s|': {
+        status: 0,
+        stdout: [
+          'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.vbs',
+          '    Application    REG_SZ    Code.exe'
+        ].join('\r\n')
+      }
+    })
+  });
+  assert.equal(legacyApp.wshEnabled, true);
+  assert.equal(legacyApp.vbsOpensWithWscript, false);
+  assert.equal(legacyApp.reason, 'fileexts-application-override');
+
+  // 5. Enterprise hardening: VBSFile\Shell default verb switched to Edit (Notepad)
+  const editVerb = inspectWindowsVbsAssociation({
+    platform: 'win32',
+    runCommand: runMockReg({
+      'hkcr\\.vbs|/ve|': { status: 0, stdout: 'HKEY_CLASSES_ROOT\\.vbs\r\n    (Default)    REG_SZ    VBSFile\r\n' },
+      'hkcr\\vbsfile\\shell|/ve|': { status: 0, stdout: 'HKEY_CLASSES_ROOT\\VBSFile\\Shell\r\n    (Default)    REG_SZ    Edit\r\n' },
+      'hkcr\\vbsfile\\shell\\edit\\command||': {
+        status: 0,
+        stdout: 'HKEY_CLASSES_ROOT\\VBSFile\\Shell\\Edit\\Command\r\n    (Default)    REG_EXPAND_SZ    "%SystemRoot%\\System32\\Notepad.exe" "%1"\r\n'
+      }
+    })
+  });
+  assert.equal(editVerb.wshEnabled, true);
+  assert.equal(editVerb.vbsOpensWithWscript, false);
+  assert.equal(editVerb.verb, 'Edit');
+  assert.equal(editVerb.reason, 'vbs-not-wscript');
+
+  // 6. cscript.exe (console subsystem -> flashes black window) and DelegateExecute are rejected for explorer-vbs
+  const cscriptCmd = inspectWindowsVbsAssociation({
+    platform: 'win32',
+    runCommand: runMockReg({
+      'hkcr\\.vbs|/ve|': { status: 0, stdout: 'HKEY_CLASSES_ROOT\\.vbs\r\n    (Default)    REG_SZ    VBSFile\r\n' },
+      'hkcr\\vbsfile\\shell|/ve|': { status: 0, stdout: 'HKEY_CLASSES_ROOT\\VBSFile\\Shell\r\n    (Default)    REG_SZ    (value not set)\r\n' },
+      'hkcr\\vbsfile\\shell\\open\\command||': {
+        status: 0,
+        stdout: 'HKEY_CLASSES_ROOT\\VBSFile\\Shell\\Open\\Command\r\n    (Default)    REG_EXPAND_SZ    "%SystemRoot%\\System32\\CScript.exe" "%1" %*\r\n'
+      }
+    })
+  });
+  assert.equal(cscriptCmd.vbsOpensWithWscript, false);
+  assert.equal(cscriptCmd.verb, 'open');
+
+  const delegateCmd = inspectWindowsVbsAssociation({
+    platform: 'win32',
+    runCommand: runMockReg({
+      'hkcr\\.vbs|/ve|': { status: 0, stdout: 'HKEY_CLASSES_ROOT\\.vbs\r\n    (Default)    REG_SZ    VBSFile\r\n' },
+      'hkcr\\vbsfile\\shell|/ve|': { status: 1, stdout: '' },
+      'hkcr\\vbsfile\\shell\\open\\command||': {
+        status: 0,
+        stdout: [
+          'HKEY_CLASSES_ROOT\\VBSFile\\Shell\\Open\\Command',
+          '    (Default)    REG_EXPAND_SZ    "%SystemRoot%\\System32\\WScript.exe" "%1" %*',
+          '    DelegateExecute    REG_SZ    {11111111-2222-3333-4444-555555555555}'
+        ].join('\r\n')
+      }
+    })
+  });
+  assert.equal(delegateCmd.vbsOpensWithWscript, false);
+  assert.equal(delegateCmd.reason, 'vbs-delegate-execute');
+
+  // 7. WSH disabled via HKLM or HKCU Enabled=0x0 disables BOTH explorer-vbs and wscript-worker
+  for (const hive of ['hklm', 'hkcu']) {
+    const disabled = inspectWindowsVbsAssociation({
+      platform: 'win32',
+      runCommand: runMockReg({
+        [`${hive}\\software\\microsoft\\windows script host\\settings|/v|enabled`]: {
+          status: 0,
+          stdout: `HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows Script Host\\Settings\r\n    Enabled    REG_DWORD    0x0\r\n`
+        }
+      })
+    });
+    assert.equal(disabled.wshEnabled, false);
+    assert.equal(disabled.vbsOpensWithWscript, false);
+    assert.equal(disabled.reason, 'wsh-disabled');
+  }
+
+  // 8. reg.exe spawn error fails safe (never risks opening an editor via explorer-vbs)
+  const regErr = inspectWindowsVbsAssociation({
+    platform: 'win32',
+    runCommand: () => ({ status: -1, error: new Error('ENOENT'), stdout: '' })
+  });
+  assert.equal(regErr.wshEnabled, true);
+  assert.equal(regErr.vbsOpensWithWscript, false);
+  assert.equal(regErr.reason, 'reg-unavailable');
+
+  // 9. Non-Windows returns cleanly without spawning reg.exe
+  const nonWin = inspectWindowsVbsAssociation({
+    platform: 'darwin',
+    runCommand: () => assert.fail('must not invoke reg.exe on non-Windows')
+  });
+  assert.equal(nonWin.wshEnabled, false);
+  assert.equal(nonWin.reason, 'non-windows');
+
+  // 10. Live Windows reg.exe smoke check
+  if (process.platform === 'win32') {
+    const live = inspectWindowsVbsAssociation({ platform: 'win32' });
+    assert.equal(typeof live.wshEnabled, 'boolean');
+    assert.equal(typeof live.vbsOpensWithWscript, 'boolean');
+    assert.notEqual(live.reason, 'reg-unavailable');
+  }
+});
+
+test('scheduleRelaunchWithDebugPort skips explorer-vbs immediately on hijacked .vbs associations while preserving Job Object escape', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-vbs-guard-'));
+  try {
+    const stdDataDir = join(root, '.gemini', 'antigravity', 'plugin_data', 'agy-powertools');
+    const customDataDir = join(root, 'custom-data');
+    const exeDir = join(root, 'AppData', 'Local', 'Programs', 'antigravity');
+    mkdirSync(stdDataDir, { recursive: true });
+    mkdirSync(customDataDir, { recursive: true });
+    mkdirSync(exeDir, { recursive: true });
+    writeFileSync(join(exeDir, 'Antigravity.exe'), '');
+    const env = { LOCALAPPDATA: join(root, 'AppData', 'Local') };
+
+    // 1. Hijacked .vbs (e.g. VS Code) + WSH enabled + standard dataDir:
+    //    skips explorer-vbs (never opens editor / never stalls 6s), uses explorer-cmd for Job Object escape,
+    //    then falls back to wscript-worker (explicit wscript.exe bypasses .vbs assoc) -> node-worker.
+    const hijackedSpawns = [];
+    const hijackedRes = scheduleRelaunchWithDebugPort({
+      dataDir: stdDataDir,
+      home: root,
+      platform: 'win32',
+      env,
+      inspectVbsAssociation: () => ({ wshEnabled: true, vbsOpensWithWscript: false, progId: 'Applications\\Code.exe', verb: '', reason: 'vbs-not-wscript' }),
+      spawnProcess(cmd, args, opts) { hijackedSpawns.push({ cmd, args, opts }); return { unref() {} }; }
+    });
+    assert.equal(hijackedRes.scheduled, true);
+    assert.equal(hijackedRes.launchMethod, 'explorer-cmd');
+    assert.match(hijackedSpawns[0].cmd, /explorer\.exe$/i);
+    assert.ok(hijackedSpawns[0].args[0].endsWith('relaunch-antigravity.cmd'));
+    assert.equal(hijackedRes.retryLaunch(), 'wscript-worker');
+    assert.match(hijackedSpawns[1].cmd, /wscript\.exe$/i);
+    assert.equal(hijackedRes.retryLaunch(), 'node-worker');
+    assert.equal(hijackedRes.retryLaunch(), '');
+    assert.equal(hijackedSpawns.some(s => /explorer\.exe$/i.test(s.cmd) && s.args[0]?.endsWith('.vbs')), false);
+
+    // 2. WSH disabled (policy Enabled=0) + standard dataDir:
+    //    skips BOTH explorer-vbs AND wscript-worker -> explorer-cmd -> node-worker only.
+    const disabledSpawns = [];
+    const disabledStdRes = scheduleRelaunchWithDebugPort({
+      dataDir: stdDataDir,
+      home: root,
+      platform: 'win32',
+      env,
+      inspectVbsAssociation: () => ({ wshEnabled: false, vbsOpensWithWscript: false, progId: '', verb: '', reason: 'wsh-disabled' }),
+      spawnProcess(cmd, args, opts) { disabledSpawns.push({ cmd, args, opts }); return { unref() {} }; }
+    });
+    assert.equal(disabledStdRes.launchMethod, 'explorer-cmd');
+    assert.equal(disabledStdRes.retryLaunch(), 'node-worker');
+    assert.equal(disabledStdRes.retryLaunch(), '');
+    assert.equal(disabledSpawns.some(s => /wscript\.exe$/i.test(s.cmd)), false);
+
+    // 3. WSH disabled + custom dataDir -> goes straight to node-worker (no retryLaunch, 0s wasted).
+    const disabledCustomSpawns = [];
+    const disabledCustomRes = scheduleRelaunchWithDebugPort({
+      dataDir: customDataDir,
+      home: root,
+      platform: 'win32',
+      env,
+      inspectVbsAssociation: () => ({ wshEnabled: false, vbsOpensWithWscript: false, progId: '', verb: '', reason: 'wsh-disabled' }),
+      spawnProcess(cmd, args, opts) { disabledCustomSpawns.push({ cmd, args, opts }); return { unref() {} }; }
+    });
+    assert.equal(disabledCustomRes.launchMethod, 'node-worker');
+    assert.equal(disabledCustomRes.retryLaunch, undefined);
+    assert.equal(disabledCustomSpawns.length, 1);
+
+    // 4. Hijacked .vbs + WSH enabled + custom dataDir -> wscript-worker still works (explicit wscript.exe bypasses .vbs assoc).
+    const hijackedCustomSpawns = [];
+    const hijackedCustomRes = scheduleRelaunchWithDebugPort({
+      dataDir: customDataDir,
+      home: root,
+      platform: 'win32',
+      env,
+      inspectVbsAssociation: () => ({ wshEnabled: true, vbsOpensWithWscript: false, progId: 'Applications\\Code.exe', verb: '', reason: 'vbs-not-wscript' }),
+      spawnProcess(cmd, args, opts) { hijackedCustomSpawns.push({ cmd, args, opts }); return { unref() {} }; }
+    });
+    assert.equal(hijackedCustomRes.launchMethod, 'wscript-worker');
+    assert.match(hijackedCustomSpawns[0].cmd, /wscript\.exe$/i);
+    assert.equal(hijackedCustomRes.retryLaunch(), 'node-worker');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

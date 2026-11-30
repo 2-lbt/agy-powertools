@@ -199,6 +199,8 @@ test('package excludes docs/images screenshots, bootstrap copies all worker impo
     if (mod.startsWith('lib/') && mod.endsWith('.mjs')) {
       const name = mod.slice(4, -4);
       assert.ok(umSrc.includes(`'${name}'`), `Missing lib/${name}.mjs in update-manager bootstrap copy list`);
+    } else if (/^scripts\/.*\.mjs$/.test(mod) && mod !== 'scripts/update-worker.mjs') {
+      assert.fail(`Unexpected reverse import from lib/ into ${mod}`);
     }
   }
 
@@ -237,8 +239,10 @@ test('release includes locale modules, Beta AI runtime files, static Windows rel
     stripped.files = stripped.files.filter(f => f.path !== betaFile);
     assert.throws(() => validatePackage(stripped), /缺少必要文件/);
   }
+  assert.ok(names.has('lib/relaunch-worker.mjs'));
   assert.ok(names.has('scripts/relaunch-worker.mjs'));
   assert.ok(names.has('scripts/relaunch-antigravity.cmd'));
+  assert.ok(names.has('scripts/relaunch-antigravity.vbs'));
   assert.ok(names.has('scripts/launch-macos.mjs'));
   assert.ok(![...names].some(name=>/^docs\/README_/.test(name)));
 });

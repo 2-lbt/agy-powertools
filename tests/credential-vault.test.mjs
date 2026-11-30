@@ -1060,3 +1060,18 @@ test('large SSH envelopes round-trip through Windows DPAPI, WSL and Linux with s
   assert.equal(li.hash, lw.hash);
   assert.equal(linuxVault.readTargetEnvelope(linuxTarget, { expectedEmail: 'remotea@example.com' }).envelope, envelope);
 });
+
+test('Win32 inspection distinguishes a missing slot from a failed CredReadW without exposing credential data', () => {
+  let status = 1;
+  let stdout = '{"ok":false,"error":"read failed: 1312"}';
+  const vault = createCredentialVault({ platform: 'win32', wsl: false, runSpawn(_command, args, opts) {
+    assert.match(args.at(-1), /GetLastWin32Error/);
+    assert.match(args.at(-1), /\$err -eq 1168/);
+    assert.equal(opts.env.AGY_CRED_OP, 'inspect');
+    return { status, stdout };
+  } });
+  assert.deepEqual(vault.inspectSaved('acct-b'), { exists: false, hash: '', unavailable: true });
+  status = 0;
+  stdout = '{"ok":true,"exists":false,"hash":""}';
+  assert.deepEqual(vault.inspectActive(), { exists: false, hash: '' });
+});

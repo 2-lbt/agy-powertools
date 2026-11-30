@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 import {
   quotaGroupMeta,
@@ -2152,6 +2153,9 @@ test('createAccountsStore blocks chimera refreshHash collisions, self-heals swit
   };
   const slots = new Map([['gemini:antigravity', makeToken('alpha@example.com', 'at-a1', 'rt-alpha')]]);
   let restoreCalls = 0;
+  const accountHash = (backend, raw) => backend === 'win32-credman'
+    ? createHash('sha256').update(raw).digest('hex').slice(0, 12)
+    : 'H_' + raw;
   const makeVault = ({ backend = 'darwin-keychain' } = {}) => ({
     supported: true,
     backend,
@@ -2162,7 +2166,7 @@ test('createAccountsStore blocks chimera refreshHash collisions, self-heals swit
       if (!slots.has(t)) return { exists: false, hash: '' };
       const raw = slots.get(t);
       const { email, refreshHash } = parseMeta(raw);
-      return { exists: true, hash: `H_${raw}`, ...(email ? { email } : {}), ...(refreshHash ? { refreshHash } : {}) };
+      return { exists: true, hash: accountHash(backend, raw), ...(email ? { email } : {}), ...(refreshHash ? { refreshHash } : {}) };
     },
     copy(from, to, { expectedEmail = '' } = {}) {
       if (!slots.has(from)) return { ok: false, error: 'missing source' };
@@ -2173,7 +2177,7 @@ test('createAccountsStore blocks chimera refreshHash collisions, self-heals swit
         return { ok: false, mismatch: true, actualEmail: email, expectedEmail: expected, error: 'mismatch' };
       }
       slots.set(to, raw);
-      return { ok: true, bytes: raw.length, hash: `H_${raw}`, ...(email ? { email } : {}), ...(refreshHash ? { refreshHash } : {}) };
+      return { ok: true, bytes: raw.length, hash: accountHash(backend, raw), ...(email ? { email } : {}), ...(refreshHash ? { refreshHash } : {}) };
     },
     remove: t => { slots.delete(t); return { ok: true }; },
     saveActiveTo(id, opts) { return this.copy('gemini:antigravity', `agy-powertools:account:${id}`, opts); },
@@ -2345,7 +2349,7 @@ test('createAccountsStore blocks chimera refreshHash collisions, self-heals swit
     assert.equal(lastOpts.credentialSwitch.expectedEmail, 'alpha@example.com');
     assert.ok(lastOpts.credentialSwitch.switchId);
     assert.ok(lastOpts.profileDir);
-    assert.equal(lastOpts.clearScopePath, winScopePath);
+    assert.equal(lastOpts.clearScopePath, join(lastOpts.profileDir, 'credential-user-scope'));
     assert.equal(existsSync(winScopePath), true, 'scope file stays untouched until worker post-exit');
 
     // Concurrent switch and prepareAdd are rejected while pendingSwitch is live on native Windows
@@ -5044,4 +5048,94 @@ test('PR #166 autoAllow, PR #172 sidebarRunningGroupKeepUnread, PR #175 betaSide
   sshWinUi.find(sshWinTree, 'agy-settings-cat-accounts').props.onClick();
   sshWinTree = sshWinUi.renderSettings();
   assert.equal(sshWinUi.find(sshWinTree, 'agy-setting-row-windowsDirectLauncher'), null);
+});
+
+test('Windows switch distinguishes worker readiness, reload drift, temporary vault errors and desktop confirmation', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-acct-verified-switch-'));
+  const statePath = join(dir, 'accounts.json');
+  const ackPath = join(dir, 'relaunch-ack.json');
+  let clock = 1_796_000_000_000;
+  const a = { id: 'acct-a', email: 'alpha@example.test', exists: true, hash: 'aaaaaaaaaaaa', refreshHash: '111111111111' };
+  const b = { id: 'acct-b', email: 'beta@example.test', exists: true, hash: 'bbbbbbbbbbbb', refreshHash: '222222222222' };
+  const slots = new Map([[a.id, a], [b.id, b]]);
+  let active = a;
+  let unavailable = false;
+  const backups = [];
+  let launch;
+  let failLaunch = false;
+  const vault = {
+    supported: true,
+    backend: 'win32-credman',
+    inspectSaved: id => unavailable ? { exists: false, unavailable: true } : slots.get(id),
+    inspectActive: () => active,
+    saveActiveTo(id) { backups.push(id); slots.set(id, { ...active }); return { ok: true, ...active }; },
+    restoreToActive() { assert.fail('host must not do a live restore'); }
+  };
+  try {
+    writeFileSync(statePath, JSON.stringify({ activeId: a.id, accounts: [a, b].map(v => ({
+      id: v.id, email: v.email, credHash: v.hash, refreshHash: v.refreshHash, hasCredential: true
+    })) }));
+    const store = createAccountsStore(dir, {
+      platform: 'win32', userDataDir: dir, now: () => clock, vault, env: { ANTIGRAVITY_LS_ADDRESS: 'old-session' },
+      relaunch: async opts => {
+        launch = opts;
+        return failLaunch ? { scheduled: false, reason: 'relaunch-blocked' } : { scheduled: true };
+      }
+    });
+    unavailable = true;
+    assert.throws(() => store.switchAccount(b.id), /暂时无法读取/);
+    assert.equal(store.list().accounts.find(v => v.id === b.id).hasCredential, true);
+    unavailable = false;
+    failLaunch = true;
+    await assert.rejects(() => store.switchAccount(b.id, { auto: true }), /relaunch-blocked/);
+    assert.equal(store.list().switchPending, undefined);
+    assert.equal(store.list().lastAutoSwitchAtMs, 0);
+    failLaunch = false;
+    const scheduled = await store.switchAccount(b.id, { auto: true });
+    assert.equal(scheduled.activeId, a.id);
+    assert.equal(scheduled.switchPending, true);
+    const pendingId = launch.credentialSwitch.switchId;
+    assert.equal(launch.credentialSwitch.expectedHash, b.hash);
+    active = b;
+    writeFileSync(ackPath, JSON.stringify({ state: 'ready', switchId: pendingId, at: clock }));
+    let backupsBefore = backups.length;
+    assert.equal(store.syncActive({ email: b.email, lsAddress: 'different' }).pendingSwitchIgnored, true);
+    assert.equal(backups.length, backupsBefore);
+    assert.equal(store.list().activeId, a.id);
+
+    writeFileSync(ackPath, JSON.stringify({ state: 'restored', appliedSwitchId: pendingId, at: clock }));
+    assert.equal(store.syncActive({ email: b.email, lsAddress: 'different' }).pendingSwitchIgnored, true);
+    writeFileSync(ackPath, JSON.stringify({ state: 'launched', ok: true, appliedSwitchId: pendingId, at: clock }));
+    assert.equal(store.syncActive({ email: a.email, lsAddress: 'different' }).pendingSwitchIgnored, true);
+    clock += 21_000;
+    const cached = store.syncActive({ email: a.email, lsAddress: 'different' });
+    assert.equal(cached.switchMismatch.reason, 'desktop-account-mismatch');
+    assert.equal(cached.activeId, a.id);
+    assert.equal(cached.accounts.find(v => v.id === b.id).hasCredential, true);
+    assert.equal(cached.switchPending, undefined);
+    assert.equal(backups.length, backupsBefore);
+    assert.throws(() => store.switchAccount(b.id, { auto: true }), /冷却中/);
+
+    await store.switchAccount(b.id);
+    active = { ...b, hash: 'bbbbbbbbbbb1' }; // Legitimate access-token rotation preserves the account owner.
+    writeFileSync(ackPath, JSON.stringify({ state: 'launched', ok: true, appliedSwitchId: launch.credentialSwitch.switchId, at: clock }));
+    const confirmed = store.syncActive({ email: b.email.toUpperCase(), lsAddress: 'old-session' });
+    assert.equal(confirmed.activeId, b.id);
+    assert.equal(confirmed.canRecordQuota, true);
+    assert.equal(confirmed.switchPending, undefined);
+    assert.equal(backups.at(-1), b.id);
+
+    await store.switchAccount(a.id);
+    writeFileSync(ackPath, JSON.stringify({ state: 'launched', ok: false, failedSwitchId: launch.credentialSwitch.switchId, reason: 'credential-readback-mismatch', at: clock }));
+    const failed = store.syncActive({ email: '' });
+    assert.equal(failed.switchMismatch.reason, 'credential-readback-mismatch');
+    assert.equal(failed.switchPending, undefined);
+    assert.equal(failed.accounts.find(v => v.id === a.id).hasCredential, true);
+    await store.switchAccount(a.id);
+    clock += 5 * 60 * 1000;
+    assert.equal(store.syncActive({ email: '' }).switchMismatch.reason, 'switch-confirmation-timeout');
+    assert.equal(store.list().activeId, b.id);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
