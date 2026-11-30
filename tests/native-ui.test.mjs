@@ -10439,6 +10439,22 @@ test('SubagentWorkspaceView user prompt bubble uses crisp self-contained rounded
   // 3. SubagentWorkspaceView bubble DOM does not inherit conflicting native agy-user-bubble-frame / p-px / max-w-full classes
   assert.doesNotMatch(panelsSrc, /className:'agy-user-bubble-frame[^']*pt-ext-user-bubble-frame'/);
   assert.match(panelsSrc, /className:'pt-ext-user-bubble-frame','data-testid':`agy-subws-prompt-frame-\$\{ti\}`/);
+
+  // 4. Flex step/markdown/tool containers enforce min-width:0, max-width:100%, and overflow-wrap:anywhere so long URLs/code blocks never expand the column and clip bubbles or text
+  assert.match(panelsSrc, /\.pt-subws-col,\.pt-subws-feed-inner\{[^}]*max-width:min\(680px,100%\);width:100%;min-width:0;[^}]*box-sizing:border-box/);
+  assert.match(panelsSrc, /\.pt-subws-step\{[^}]*width:100%;min-width:0;max-width:100%;box-sizing:border-box/);
+  assert.match(panelsSrc, /\.pt-ext-native-md-host,\.pt-ext-native-md,\.pt-subws-md\{width:100%;min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word;box-sizing:border-box\}/);
+  assert.match(panelsSrc, /\.pt-ext-native-md pre,\.pt-ext-native-md table,\.pt-subws-md pre\{max-width:100%;overflow-x:auto;box-sizing:border-box\}/);
+  assert.match(panelsSrc, /\.pt-ext-native-md a,\.pt-ext-native-md code,\.pt-subws-md a,\.pt-subws-md code\{overflow-wrap:anywhere;word-break:break-word\}/);
+  assert.match(panelsSrc, /\.pt-ext-native-md pre code,\.pt-subws-md pre code\{white-space:pre;overflow-wrap:normal;word-break:normal\}/);
+  for (const cls of ['.pt-subws-think-body', '.pt-subws-tool', '.pt-subws-tool-detail', '.pt-subws-pre', '.pt-subws-files-card', '.pt-subws-details']) {
+    const escaped = cls.replace('.', '\\.');
+    assert.match(panelsSrc, new RegExp(`${escaped}\\{[^}]*min-width:0;max-width:100%;box-sizing:border-box`), `${cls} must enforce min-width:0;max-width:100%;box-sizing:border-box`);
+  }
+
+  // 5. No unverified Material Symbols names (format_quote / public) are passed to dq
+  assert.doesNotMatch(panelsSrc, /icon\(\s*['"]format_quote['"]/);
+  assert.doesNotMatch(panelsSrc, /['"]public['"]/);
 });
 
 test('SubagentWorkspaceView selection quote renders clamped floating pill, attaches/removes composer chips, serializes blockquotes on send, and clears on session switch', async () => {
@@ -10688,6 +10704,15 @@ test('SubagentWorkspaceView selection quote renders clamped floating pill, attac
     let quoteBtn = findByTestId(tree, 'agy-subws-quote-btn');
     assert.ok(quoteBtn, 'Floating quote pill must render on valid message-body selection');
     assert.equal(collectText(quoteBtn), '引用');
+    const findNode = (node, pred) => {
+      if (!node || typeof node !== 'object') return null;
+      if (Array.isArray(node)) return node.reduce((hit, n) => hit || findNode(n, pred), null);
+      if (pred(node)) return node;
+      return findNode(node.children, pred);
+    };
+    const pillSvg = findNode(quoteBtn, n => n.type === 'svg');
+    assert.ok(pillSvg, 'Floating quote pill must render an inline <svg> icon instead of Material font format_quote');
+    assert.equal(findNode(quoteBtn, n => n.type === 'icon' && n.props?.name === 'format_quote'), null);
     assert.equal(quoteBtn.props.style.left, '48px', 'Left coordinate clamps cleanly inside pane bounds');
     assert.equal(quoteBtn.props.style.top, '43px', 'Top flips below selection when above would clip header');
 
@@ -10729,6 +10754,9 @@ test('SubagentWorkspaceView selection quote renders clamped floating pill, attac
     assert.equal(removedRanges, 1);
     assert.equal(focusCount, 1, 'Attaching quote must focus follow-up textarea');
     assert.equal(collectText(findByTestId(tree, 'agy-subws-quote-chip-text-0')), 'Line 1 bug in parser Line 2 detail');
+    const firstChip = findByTestId(tree, 'agy-subws-quote-chip-0');
+    assert.ok(findNode(firstChip, n => n.type === 'svg'), 'Quote chip must render an inline <svg> icon instead of Material font format_quote');
+    assert.equal(findNode(firstChip, n => n.type === 'icon' && n.props?.name === 'format_quote'), null);
     assert.equal(findByTestId(tree, 'agy-ext-subagent-send').props.disabled, false, 'Send button enables with attached quote');
 
     // Attach a second quote and verify English label too
