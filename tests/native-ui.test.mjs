@@ -10845,3 +10845,13 @@ test('SubagentWorkspaceView selection quote renders clamped floating pill, attac
     panels.dispose();
   }
 });
+
+test('QuickPopover and Page Settings panels prevent flex-shrink clipping on direct children', () => {
+  const panelsSrc = readFileSync('lib/native-panels.js', 'utf8');
+  // Unconditional .pt-settings-panel>* flex:none ensures TP cards inside QuickPopover (.pt-qp) never shrink-clip bottom rows
+  assert.match(panelsSrc, /(?:^|\n)\s*\.pt-settings-panel>\*\{box-sizing:border-box;flex:none;width:100%\}/);
+  assert.match(panelsSrc, /\.pt-page \.pt-settings-panel>\*\{max-width:var\(--pt-page-width\);margin-inline:auto\}/);
+  // Non-settings QuickPopover scroll children also never flex-shrink, while .pt-settings stays flex:1;min-height:0
+  assert.match(panelsSrc, /\.pt-qp-scroll>\*:not\(\.pt-settings\)\{flex:none\}/);
+  assert.match(panelsSrc, /\.pt-settings,\.pt-settings-panel\{flex:1;min-width:0;min-height:0\}/);
+});
