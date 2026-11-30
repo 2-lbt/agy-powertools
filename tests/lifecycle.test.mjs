@@ -233,7 +233,7 @@ test('release includes locale modules, Beta AI runtime files, static Windows rel
   const names = new Set(original.files.map(file=>file.path));
   for (const lang of ['index','fr','ja','ko','de','es','ru','vi','pt-BR','tr']) assert.ok(names.has(`lib/locales/${lang}.mjs`));
   assert.ok(names.has('lib/atomic-fs.mjs'));
-  for (const betaFile of ['lib/ai-provider.mjs','lib/translator.mjs','lib/intent-predictor.mjs','lib/native-beta-ai.js']) {
+  for (const betaFile of ['lib/ai-provider.mjs','lib/model-context.mjs','lib/external-compaction.mjs','lib/relaunch-worker.mjs','lib/translator.mjs','lib/intent-predictor.mjs','lib/native-beta-ai.js']) {
     assert.ok(names.has(betaFile), `missing required Beta file ${betaFile}`);
     const stripped = structuredClone(original);
     stripped.files = stripped.files.filter(f => f.path !== betaFile);
