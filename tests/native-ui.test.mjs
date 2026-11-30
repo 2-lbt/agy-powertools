@@ -10240,6 +10240,22 @@ test('per-session external subagents: docked aux pane hides on empty session B, 
   assert.ok(statusCalls.some(c => c.conversationId === 'conv-b'));
   assert.ok(statusCalls.some(c => c.conversationId === 'conv-c'));
 
+  // 7. GPT P1.2: filterWorkersForConv in native-ui strictly excludes legacy unscoped records even if payload carries conversationId
+  workersByConv['conv-a'] = {
+    ok: true,
+    conversationId: 'conv-a',
+    active: [{ sessionId: 'sub_a1', parentConversationId: 'conv-a', role: 'Alpha Auditor', status: 'running' }],
+    recent: [{ sessionId: 'sub_legacy_1', role: 'Legacy Unscoped', status: 'completed' }],
+    totalActiveCount: 1,
+    totalRecentCount: 1
+  };
+  p.context.location.pathname = '/c/conv-a';
+  await env.refreshState();
+  await new Promise(r => setImmediate(r));
+  const convASeed = env.externalWorkersForConversation('conv-a');
+  assert.deepEqual(convASeed.active.map(w => w.sessionId), ['sub_a1']);
+  assert.deepEqual(convASeed.recent, [], 'Scoped conversation cache must not implicitly include legacy unscoped records');
+
   p.context.__agyPowertools.dispose();
 });
 
@@ -10402,4 +10418,25 @@ test('Requests table formats timestamps as 19-char YYYY-MM-DD HH:mm:ss across lo
     assert.doesNotMatch(text, /\d+시 \d+분 \d+초/);
   }
   panels.dispose();
+});
+
+test('SubagentWorkspaceView user prompt bubble uses crisp self-contained rounded border with parent containment and breathing room (no corner clipping)', () => {
+  const panelsSrc = readFileSync('lib/native-panels.js', 'utf8');
+
+  // 1. Scroll host, column, turn, and bubble row prevent horizontal overflow and provide edge breathing room in docked & fullscreen modes
+  assert.match(panelsSrc, /\.pt-subws-scroll\{[^}]*overflow-y:auto;overflow-x:hidden;[^}]*box-sizing:border-box/);
+  assert.match(panelsSrc, /\.pt-subws-page\[data-mode=docked\] \.pt-subws-scroll\{padding:12px 16px\}/);
+  assert.match(panelsSrc, /\.pt-subws-col,\.pt-subws-feed-inner\{[^}]*min-width:0;[^}]*box-sizing:border-box/);
+  assert.match(panelsSrc, /\.pt-subws-turn\{[^}]*width:100%;min-width:0;box-sizing:border-box/);
+  assert.match(panelsSrc, /\.pt-ext-user-bubble-row\{[^}]*padding:1px 2px;box-sizing:border-box/);
+
+  // 2. Bubble frame uses a real 1px border + border-radius:12px + overflow:hidden + background-clip:padding-box (no fragile p-px / 12px-vs-11px seam)
+  assert.match(panelsSrc, /\.pt-ext-user-bubble-frame\{[^}]*max-width:88%;min-width:0;[^}]*border-radius:12px;border:1px solid [^;]+;padding:0;[^}]*background-clip:padding-box;overflow:hidden;box-sizing:border-box/);
+  assert.match(panelsSrc, /\.pt-ext-user-bubble-inner\{[^}]*border-radius:inherit;background:transparent;[^}]*overflow-wrap:anywhere;min-width:0;max-width:100%;box-sizing:border-box/);
+  assert.match(panelsSrc, /html\[data-agy-user-bubble\] \.pt-ext-user-bubble-frame\{border-color:color-mix\([^}]*!important;background:color-mix\([^}]*!important\}/);
+  assert.match(panelsSrc, /html\[data-agy-user-bubble\] \.pt-ext-user-bubble-inner\{background:transparent!important\}/);
+
+  // 3. SubagentWorkspaceView bubble DOM does not inherit conflicting native agy-user-bubble-frame / p-px / max-w-full classes
+  assert.doesNotMatch(panelsSrc, /className:'agy-user-bubble-frame[^']*pt-ext-user-bubble-frame'/);
+  assert.match(panelsSrc, /className:'pt-ext-user-bubble-frame','data-testid':`agy-subws-prompt-frame-\$\{ti\}`/);
 });

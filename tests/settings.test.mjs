@@ -32,6 +32,8 @@ test('settings persist, merge safely, and reject unknown options without changin
   try {
     const store = createSettingsStore(directory);
     assert.deepEqual(store.get(), DEFAULT_SETTINGS);
+    assert.equal(DEFAULT_SETTINGS.customCssEnabled, false);
+    assert.equal(store.get().customCssEnabled, false);
     store.set({ customFont: '  Maple Mono NF CN  ' });
     assert.equal(createSettingsStore(directory).get().customFont, 'Maple Mono NF CN');
     for (const weight of [300,400,500,600,700,0]) {

@@ -4668,10 +4668,10 @@ test('Docked Subagent Pane, Native Markdown/ErrorBoundary fallback, Native k0 Co
   dockedTree = ui.renderDockedSubagentPane({ initialSessionId: 'sub_dock_a' });
   assert.equal(ui.find(dockedTree, 'agy-subws-perm-popover'), null);
 
-  // Native user bubble frame class & inner class
-  const bubbleFrames = ui.findAll(dockedTree, n => typeof n.props?.className === 'string' && n.props.className.includes('agy-user-bubble-frame'));
-  assert.equal(bubbleFrames.length, 1);
-  assert.ok(bubbleFrames[0].props.className.includes('relative p-px rounded-xl bg-card-border min-w-0 max-w-full'));
+  // Self-contained user bubble frame & inner classes (no conflicting native agy-user-bubble-frame / p-px / max-w-full)
+  const bubbleFrame = ui.find(dockedTree, 'agy-subws-prompt-frame-0');
+  assert.ok(bubbleFrame, 'Subagent prompt renders self-contained frame wrapper');
+  assert.equal(bubbleFrame.props.className, 'pt-ext-user-bubble-frame');
   assert.equal(ui.find(dockedTree, 'agy-subws-prompt-0').props.className, 'pt-ext-user-bubble-inner');
 
   // Native c4 markdown was invoked with exact contract
@@ -5781,4 +5781,62 @@ test('per-session Overview clear and LRU detail cache isolate conversations clea
   const dockC = ui.renderSubagentWorkspace({ initialSessionId: cDone.sessionId, conversationId: 'conv-c', mode: 'docked' });
   assert.equal(ui.collectText(ui.find(dockC, 'agy-subws-prompt-0')), 'Cached C Prompt', 'Clearing conv-a must not evict conv-c cached detail');
   assert.equal(ui.find(dockC, 'agy-subws-loading'), null);
+});
+
+test('GPT P1.2: scoped per-conversation view strictly excludes legacy unscoped records even when response carries conversationId, while All conversations views and clears them', async () => {
+  const workerA = { sessionId: 'sub_scoped_a', parentConversationId: 'conv-a', role: 'Scoped A', status: 'completed', turns: [{ prompt: 'Scoped A prompt', steps: [] }] };
+  const workerLegacy = { sessionId: 'sub_legacy_unscoped', role: 'Legacy Unscoped', status: 'completed', turns: [{ prompt: 'Legacy prompt', steps: [] }] };
+  const clearCalls = [];
+  let legacyCleared = false;
+  const runEffects = [];
+
+  const ui = createPanelHarness(null, { enabled: true, language: 'zh-CN', externalSubagents: true }, {
+    state: () => ({ conversationId: 'conv-a', contextWindow: { maxTokens: 200000 } }),
+    useEffect: fn => runEffects.push(fn),
+    // Simulate a server-scoped seed whose conversationId matches 'conv-a' yet contains an unscoped legacy record
+    externalWorkers: () => ({
+      conversationId: 'conv-a',
+      active: [],
+      recent: legacyCleared ? [workerA] : [workerA, workerLegacy],
+      totalActiveCount: 0,
+      totalRecentCount: legacyCleared ? 1 : 2
+    }),
+    externalWorkerDetail: id => (id === workerA.sessionId ? workerA : id === workerLegacy.sessionId ? workerLegacy : null),
+    getExternalWorkerStatus: async opts => {
+      const cid = String(opts?.conversationId || '').trim();
+      const recent = legacyCleared ? [workerA] : [workerA, workerLegacy];
+      return cid
+        ? { ok: true, conversationId: cid, active: [], recent, totalActiveCount: 0, totalRecentCount: recent.length }
+        : { ok: true, active: [], recent, totalActiveCount: 0, totalRecentCount: recent.length };
+    },
+    clearExternalWorkers: async opts => {
+      clearCalls.push(opts ? { ...opts } : {});
+      if (!opts?.conversationId) legacyCleared = true;
+      return { ok: true, clearedCount: 1, active: [], recent: [] };
+    }
+  });
+
+  // 1. OverviewExternalWorkers for conv-a strictly excludes unscoped legacy record even though seed.conversationId === 'conv-a'
+  const ovTree = ui.renderOverviewExternalWorkers();
+  assert.ok(ui.find(ovTree, 'agy-external-worker-row-sub_scoped_a'));
+  assert.equal(ui.find(ovTree, 'agy-external-worker-row-sub_legacy_unscoped'), null, 'Scoped overview must not implicitly include legacy unscoped records');
+
+  // 2. Docked SubagentWorkspaceView in "当前会话" strictly excludes legacy record from sidebar & detail view
+  let dockedTree = ui.renderDockedSubagentPane({ initialSessionId: 'sub_legacy_unscoped', conversationId: 'conv-a' });
+  const scopedSide = ui.find(dockedTree, 'agy-subws-sidebar');
+  assert.ok(ui.find(scopedSide, 'agy-subws-side-row-sub_scoped_a'));
+  assert.equal(ui.find(scopedSide, 'agy-subws-side-row-sub_legacy_unscoped'), null, 'Scoped sidebar must strictly exclude legacy unscoped records');
+  assert.equal(ui.find(dockedTree, 'agy-subws-prompt-0'), null, 'Scoped detail view must not render legacy unscoped session detail');
+
+  // 3. Switching to "全部会话" shows legacy unscoped record cleanly and clears it via unscoped clearExternalWorkers()
+  ui.find(scopedSide, 'agy-subws-scope-all').props.onClick();
+  dockedTree = ui.renderDockedSubagentPane({ initialSessionId: 'sub_legacy_unscoped', conversationId: 'conv-a' });
+  const allSide = ui.find(dockedTree, 'agy-subws-sidebar');
+  assert.ok(ui.find(allSide, 'agy-subws-side-row-sub_scoped_a'));
+  assert.ok(ui.find(allSide, 'agy-subws-side-row-sub_legacy_unscoped'));
+  assert.equal(ui.collectText(ui.find(dockedTree, 'agy-subws-prompt-0')), 'Legacy prompt');
+
+  ui.find(allSide, 'agy-subws-clear').props.onClick();
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(clearCalls.at(-1), {}, 'Clearing in All conversations scope sends unscoped clear request');
 });

@@ -2457,6 +2457,156 @@ test('per-session attribution resolves parentConversationId via explicit, transc
   }
 });
 
+test('resolveParentConversationId disambiguates concurrent identical requests cleanly and prefers live active-context over completed/stale transcripts', () => {
+  const tmp = makeTempDir('agy-ext-concurrent-scope-');
+  try {
+    const appDataDir = join(tmp.dir, 'app');
+    const dataDir = join(appDataDir, 'plugin_data', 'agy-powertools');
+    const wsShared = join(tmp.dir, 'repo-shared');
+    const wsOther = join(tmp.dir, 'repo-other');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(wsShared, { recursive: true });
+    mkdirSync(wsOther, { recursive: true });
+
+    const nowMs = Date.now();
+    const writeTranscript = (convId, steps, ageMs = 0) => {
+      const logDir = join(appDataDir, 'brain', convId, '.system_generated', 'logs');
+      mkdirSync(logDir, { recursive: true });
+      const fp = join(logDir, 'transcript.jsonl');
+      writeFileSync(fp, steps.map(s => JSON.stringify(s)).join('\n') + '\n', 'utf8');
+      if (ageMs > 0) {
+        const ts = new Date(nowMs - ageMs);
+        utimesSync(fp, ts, ts);
+      }
+    };
+
+    // 1. Two concurrent conversations invoke identical prompt/role/cwd in-flight (different mtimes: 500ms vs 200ms)
+    writeTranscript('conv-conc-a', [
+      { step_index: 0, type: 'USER_INPUT', content: 'Run check' },
+      {
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        content: '',
+        tool_calls: [{ name: 'external_worker_run', args: { prompt: 'Run identical lint check', role: 'Linter', cwd: wsShared } }]
+      }
+    ], 500);
+    writeTranscript('conv-conc-b', [
+      { step_index: 0, type: 'USER_INPUT', content: 'Run check' },
+      {
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        content: '',
+        tool_calls: [{ name: 'external_worker_run', args: { prompt: 'Run identical lint check', role: 'Linter', cwd: wsShared } }]
+      }
+    ], 200);
+
+    // Without active-context: equal content score tie must return '' (unscoped), never newer mtime conv-conc-b
+    assert.equal(
+      resolveParentConversationId({ prompt: 'Run identical lint check', role: 'Linter', cwd: wsShared, dataDir, appDataDir, now: () => nowMs }),
+      '',
+      'Concurrent identical in-flight requests must return unscoped instead of guessing newer transcript'
+    );
+
+    // With active-context listing BOTH conversations running (one focused): still ambiguous -> return ''
+    writeActiveConversationContext(dataDir, {
+      activeConversationId: 'conv-conc-b',
+      runningConversationIds: ['conv-conc-a', 'conv-conc-b'],
+      windows: [
+        { targetId: 'w1', conversationId: 'conv-conc-a', focused: false, cwd: wsShared, updatedAt: nowMs - 100 },
+        { targetId: 'w2', conversationId: 'conv-conc-b', focused: true, cwd: wsShared, updatedAt: nowMs }
+      ],
+      updatedAt: nowMs
+    });
+    assert.equal(
+      resolveParentConversationId({ prompt: 'Run identical lint check', role: 'Linter', cwd: wsShared, dataDir, appDataDir, now: () => nowMs }),
+      '',
+      'Concurrent identical requests across two running conversations must return unscoped'
+    );
+
+    // Explicit _meta / arg still resolves cleanly even during concurrent identical requests
+    assert.equal(
+      resolveParentConversationId({ meta: { conversationId: 'conv-conc-a' }, prompt: 'Run identical lint check', role: 'Linter', cwd: wsShared, dataDir, appDataDir, now: () => nowMs }),
+      'conv-conc-a'
+    );
+
+    // 2. Two concurrently running conversations in the SAME workspace without transcript match must NOT guess focused window
+    assert.equal(
+      resolveParentConversationId({ prompt: 'Unflushed prompt', cwd: wsShared, dataDir, appDataDir, now: () => nowMs }),
+      '',
+      'Conflicting concurrent running conversations in the same cwd must return unscoped'
+    );
+
+    // 3. Two concurrently running conversations in DIFFERENT workspaces disambiguate cleanly by cwd when all running windows have known cwds
+    writeActiveConversationContext(dataDir, {
+      activeConversationId: 'conv-conc-b',
+      runningConversationIds: ['conv-conc-a', 'conv-conc-b'],
+      windows: [
+        { targetId: 'w1', conversationId: 'conv-conc-a', focused: false, cwd: wsOther, updatedAt: nowMs - 100 },
+        { targetId: 'w2', conversationId: 'conv-conc-b', focused: true, cwd: wsShared, updatedAt: nowMs }
+      ],
+      updatedAt: nowMs
+    });
+    assert.equal(
+      resolveParentConversationId({ prompt: 'Unflushed prompt', cwd: wsOther, dataDir, appDataDir, now: () => nowMs }),
+      'conv-conc-a'
+    );
+
+    // 4. Live active-context single running conversation takes precedence over recent completed (!isInFlight) or stale orphaned in-flight transcripts
+    writeTranscript('conv-recent-done', [
+      { step_index: 0, type: 'USER_INPUT', content: 'Done earlier' },
+      {
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        content: '',
+        tool_calls: [{ name: 'external_worker_run', args: { prompt: 'Run build suite', role: 'Builder', cwd: wsShared } }]
+      },
+      { step_index: 2, type: 'GENERIC', content: 'finished' }
+    ], 4000);
+    writeTranscript('conv-stale-orphan', [
+      { step_index: 0, type: 'USER_INPUT', content: 'Orphaned run' },
+      {
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        content: '',
+        tool_calls: [{ name: 'external_worker_run', args: { prompt: 'Run orphan task', role: 'Orphan', cwd: wsShared } }]
+      }
+    ], 60_000);
+    writeActiveConversationContext(dataDir, {
+      activeConversationId: 'conv-live-single',
+      runningConversationIds: ['conv-live-single'],
+      windows: [{ targetId: 'w1', conversationId: 'conv-live-single', focused: true, cwd: wsShared, updatedAt: nowMs }],
+      updatedAt: nowMs
+    });
+    assert.equal(
+      resolveParentConversationId({ prompt: 'Run build suite', role: 'Builder', cwd: wsShared, dataDir, appDataDir, now: () => nowMs }),
+      'conv-live-single',
+      'Live single running active-context must beat recently completed transcript with same prompt'
+    );
+    assert.equal(
+      resolveParentConversationId({ prompt: 'Run orphan task', role: 'Orphan', cwd: wsShared, dataDir, appDataDir, now: () => nowMs }),
+      'conv-live-single',
+      'Live single running active-context must beat stale orphaned in-flight transcript'
+    );
+
+    // 5. Unique sessionId match in transcript resolves directly (e.g. external_worker_continue)
+    writeTranscript('conv-sid-owner', [
+      { step_index: 0, type: 'USER_INPUT', content: 'Continue' },
+      {
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        content: '',
+        tool_calls: [{ name: 'external_worker_continue', args: { sessionId: 'ext_unique_sid_42', prompt: 'Follow up' } }]
+      }
+    ], 1000);
+    assert.equal(
+      resolveParentConversationId({ toolName: 'external_worker_continue', sessionId: 'ext_unique_sid_42', prompt: 'Follow up', dataDir, appDataDir, now: () => nowMs }),
+      'conv-sid-owner'
+    );
+  } finally {
+    tmp.clean();
+  }
+});
+
 test('cleanup invariants: deleted files gone, zero-hook hooks.json, clean mcp_config key, zero middle dots, zero shell-true, zero local paths', () => {
   for (const deleted of [
     'lib/chatgpt-siwc.mjs',

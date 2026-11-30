@@ -363,32 +363,125 @@ test('CustomCssSetting renders inline safety/recovery hint and formats AI prompt
   }
 });
 
-test('customCssEnabled setting defaults to true, persists, and survives portable export/import', () => {
+test('customCssEnabled defaults to false: zero style injection on boot, editor hidden in Settings until toggled ON, and survives portable export/import', async () => {
   const tmp = makeTempDir();
   try {
-    assert.equal(DEFAULT_SETTINGS.customCssEnabled, true);
+    assert.equal(DEFAULT_SETTINGS.customCssEnabled, false);
     const store = createSettingsStore(tmp.dir);
-    assert.equal(store.get().customCssEnabled, true);
-    store.set({ customCssEnabled: false });
     assert.equal(store.get().customCssEnabled, false);
 
-    const exported = exportSettingsPayload(store.get(), { pluginVersion: '2.19.1' });
-    assert.equal(exported.settings.customCssEnabled, false);
-    const sanitized = sanitizeImportedSettings(JSON.stringify(exported));
-    assert.equal(sanitized.patch.customCssEnabled, false);
+    // Hub with default settings (customCssEnabled: false) injects zero <style> even if customCss text is present
+    const { ctx, document, env } = makeHubVm({ initialSettings: { customCssEnabled: false }, customCss: '.default-off { color: red; }', customCssRevision: 1 });
+    try {
+      assert.equal(document.getElementById('agy-powertools-custom-css'), undefined, 'Default OFF must not inject custom CSS <style>');
+      assert.equal(ctx.__agyCustomCssAppliedActive, false);
+      await env().change({ customCssEnabled: true });
+      assert.equal(document.getElementById('agy-powertools-custom-css')?.textContent, '.default-off { color: red; }');
+      assert.equal(ctx.__agyCustomCssAppliedActive, true);
+    } finally {
+      ctx.__agyPowertools.dispose();
+    }
+
+    // Settings UI hides Custom CSS editor & skips disk load while customCssEnabled is false
+    let loadCalls = 0;
+    const React = {
+      createElement(type, props, ...children) {
+        return { type, props: { ...(props || {}), children: children.length <= 1 ? children[0] : children } };
+      },
+      useState(init) { return [typeof init === 'function' ? init() : init, () => {}]; },
+      useEffect(fn) { fn(); },
+      useMemo(fn) { return fn(); },
+      useRef(init) { return { current: init }; },
+      useCallback(fn) { return fn; },
+      useSyncExternalStore(_sub, getSnap) { return getSnap(); }
+    };
+    const renderTree = el => {
+      if (!el || typeof el !== 'object') return el;
+      if (Array.isArray(el)) return el.map(renderTree);
+      if (typeof el.type === 'function') return renderTree(el.type(el.props || {}));
+      const nextProps = { ...(el.props || {}) };
+      if ('children' in nextProps) nextProps.children = renderTree(nextProps.children);
+      if ('rightElement' in nextProps) nextProps.rightElement = renderTree(nextProps.rightElement);
+      return { ...el, props: nextProps };
+    };
+    const findNodes = (tree, pred, out = []) => {
+      if (!tree || typeof tree !== 'object') return out;
+      if (Array.isArray(tree)) { for (const item of tree) findNodes(item, pred, out); return out; }
+      if (pred(tree)) out.push(tree);
+      if (tree.props?.children) findNodes(tree.props.children, pred, out);
+      if (tree.props?.rightElement) findNodes(tree.props.rightElement, pred, out);
+      return out;
+    };
+    const noopComp = props => React.createElement('div', props, props?.children);
+    const panelCtx = vm.createContext({
+      React,
+      B: noopComp, Uy: noopComp, XP: noopComp, UP: noopComp, TP: noopComp, VP: noopComp,
+      HC: noopComp, IC: noopComp, JC: noopComp, KC: noopComp, GC: noopComp,
+      dq: noopComp, k0: noopComp, Sy: noopComp, kT: noopComp, lT: noopComp, mT: noopComp, nT: noopComp, um: noopComp, HU: noopComp,
+      document: { head: { append() {} }, createElement: () => ({ dataset: {}, remove() {} }), getElementById: () => null },
+      __agyToZhTw: toZhTw,
+      __agyI18n: { t: s => s, uiText: (zh, en, l) => l === 'en' ? en : zh },
+      setTimeout: () => 1, clearTimeout() {}
+    });
+    vm.runInContext(readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8'), panelCtx);
+    const panels = panelCtx.__agyPanels({
+      adapter: { capabilities: () => ({}) },
+      bindings: { Uy: noopComp, XP: noopComp, UP: noopComp, TP: noopComp, VP: noopComp, HC: noopComp, IC: noopComp, JC: noopComp, dq: noopComp, k0: noopComp },
+      t: s => s, version: '2.19.1', defaults: DEFAULT_SETTINGS,
+      options: () => ({ ...DEFAULT_SETTINGS, language: 'zh-CN', enabled: true }),
+      customCssText: () => '.saved { color: red; }',
+      loadCustomCss: async () => { loadCalls += 1; return { ok: true, css: '.saved { color: red; }' }; },
+      saveCustomCss: async css => ({ ok: true, css }),
+      change: async () => {}, subscribe: () => () => {}, revision: () => 0,
+      settingsError: () => '', customFontError: () => '', customFontNotice: () => '',
+      proxyStatus: () => null, updateNotice: () => null, updateInstallState: () => null,
+      state: () => null, dashboard: () => null, account: () => null, accounts: () => null, estimates: () => [], fxRate: () => 7
+    });
+    try {
+      const settingsTree = renderTree(React.createElement(panels.Settings, {}));
+      assert.equal(findNodes(settingsTree, n => n.props?.['data-testid'] === 'agy-setting-customCssEnabled')[0]?.props?.checked, false);
+      assert.equal(findNodes(settingsTree, n => n.props?.['data-testid'] === 'agy-setting-row-customCssEditor').length, 0, 'Editor must be hidden when customCssEnabled is false');
+      assert.equal(findNodes(settingsTree, n => n.props?.['data-testid'] === 'agy-custom-css-toggle-editor').length, 0, 'Edit toggle button must be hidden when customCssEnabled is false');
+      assert.equal(loadCalls, 0, 'Settings mount must not read custom.css from disk when customCssEnabled is false');
+    } finally {
+      panels.dispose();
+    }
+
+    store.set({ customCssEnabled: true });
+    assert.equal(store.get().customCssEnabled, true);
+    const exportedTrue = exportSettingsPayload(store.get(), { pluginVersion: '2.19.1' });
+    assert.equal(exportedTrue.settings.customCssEnabled, true);
+    assert.equal(sanitizeImportedSettings(JSON.stringify(exportedTrue)).patch.customCssEnabled, true);
+
+    store.set({ customCssEnabled: false });
+    assert.equal(store.get().customCssEnabled, false);
+    const exportedFalse = exportSettingsPayload(store.get(), { pluginVersion: '2.19.1' });
+    assert.equal(exportedFalse.settings.customCssEnabled, false);
+    assert.equal(sanitizeImportedSettings(JSON.stringify(exportedFalse)).patch.customCssEnabled, false);
   } finally {
     tmp.clean();
   }
 });
 
-test('nativeSource and swarmI18nSource embed custom.css and respect enabled/customCssEnabled kill-switches', () => {
+test('nativeSource and swarmI18nSource skip custom.css when default off and embed when enabled', () => {
   const tmp = makeTempDir();
   try {
     const css = '.agy-row-actions [data-testid="conversation-archive-button"]{display:none!important;}';
     saveCustomCss(tmp.dir, css);
 
-    const hubCode = nativeSource('https://127.0.0.1:1088', [], { dataDir: tmp.dir });
-    assert.ok(hubCode.includes(`globalThis.__agyCustomCss=${JSON.stringify(css)};`));
+    // Default off: zero custom CSS embedded in Hub or Swarm
+    const hubDefault = nativeSource('https://127.0.0.1:1088', [], { dataDir: tmp.dir });
+    assert.ok(hubDefault.includes('globalThis.__agyCustomCss="";'));
+    const swarmDefault = swarmI18nSource(undefined, { dataDir: tmp.dir });
+    assert.ok(swarmDefault.includes('let active = false;'));
+    assert.ok(swarmDefault.includes('applyCss("");'));
+
+    // Enabled: embeds custom.css cleanly
+    const hubActive = nativeSource('https://127.0.0.1:1088', [], {
+      dataDir: tmp.dir,
+      settingsObj: { ...DEFAULT_SETTINGS, enabled: true, customCssEnabled: true }
+    });
+    assert.ok(hubActive.includes(`globalThis.__agyCustomCss=${JSON.stringify(css)};`));
 
     const swarmActive = swarmI18nSource({ enabled: true, customCssEnabled: true, language: 'zh-CN' }, { dataDir: tmp.dir });
     assert.ok(swarmActive.includes("const styleId = 'agy-powertools-custom-css';"));
@@ -397,6 +490,7 @@ test('nativeSource and swarmI18nSource embed custom.css and respect enabled/cust
 
     const swarmPaused = swarmI18nSource({ enabled: true, customCssEnabled: false, language: 'zh-CN' }, { dataDir: tmp.dir });
     assert.ok(swarmPaused.includes('let active = false;'));
+    assert.ok(swarmPaused.includes('applyCss("");'));
   } finally {
     tmp.clean();
   }
@@ -525,20 +619,38 @@ test('native-host customCss.get/set RPCs work even when disabled and hot-reload 
 
     const missedBroadcast = hubEvals.length;
     await host.check();
-    assert.ok(hubEvals.slice(missedBroadcast).includes(`globalThis.__agyApplyCustomCss?.(${JSON.stringify(rule1)},false,1);`));
+    assert.ok(hubEvals.slice(missedBroadcast).includes('globalThis.__agyApplyCustomCss?.("",false,1);'));
     hubCssState = { cssReady: true, cssRev: 1, cssActive: true };
     const wrongActive = hubEvals.length;
     await host.check();
-    assert.ok(hubEvals.slice(wrongActive).includes(`globalThis.__agyApplyCustomCss?.(${JSON.stringify(rule1)},false,1);`));
+    assert.ok(hubEvals.slice(wrongActive).includes('globalThis.__agyApplyCustomCss?.("",false,1);'));
+    hubCssState = { cssReady: true, cssRev: 1, cssActive: false };
 
-    // 2. External file modification on disk triggers hot-reload broadcast on next poll
+    // 2. While disabled (enabled: false or customCssEnabled: false), disk edits do NOT trigger 4s poll broadcasts
+    const ruleOff = '.ignored-while-off { color: purple; }\n';
+    writeFileSync(join(tmp.dir, 'custom.css'), ruleOff, 'utf8');
+    const offHubBefore = hubEvals.length;
+    const offSwarmBefore = swarmEvals.length;
+    await host.check();
+    assert.equal(hubEvals.slice(offHubBefore).some(e => e.includes(JSON.stringify(ruleOff))), false, 'Disabled state must skip 4s custom.css disk polling');
+    assert.equal(swarmEvals.slice(offSwarmBefore).some(e => e.includes(JSON.stringify(ruleOff))), false);
+
+    // 3. Enabling Powertools + customCssEnabled immediately applies current disk CSS and enables 4s hot-reload polling
+    const enableHubBefore = hubEvals.length;
+    const enableSwarmBefore = swarmEvals.length;
+    await invokeRpc(30, { method: 'settings.set', settings: { enabled: true, customCssEnabled: true } });
+    assert.ok(hubEvals.slice(enableHubBefore).some(e => e.includes('__agyApplyCustomCss?.(') && e.includes(JSON.stringify(ruleOff)) && e.includes(',true,')));
+    assert.ok(swarmEvals.slice(enableSwarmBefore).some(e => e.includes('__agyApplyCustomCss?.(') && e.includes(JSON.stringify(ruleOff)) && e.includes(',true,')));
+    hubCssState = { cssReady: true, cssRev: 2, cssActive: true };
+
+    // External file modification on disk triggers hot-reload broadcast on next poll when enabled
     const rule2 = '.surface-composer-card { border-radius: 16px !important; }\n';
     writeFileSync(join(tmp.dir, 'custom.css'), rule2, 'utf8');
     const prevHubCount = hubEvals.length;
     const prevSwarmCount = swarmEvals.length;
     await host.check();
-    assert.ok(hubEvals.slice(prevHubCount).some(e => e.includes('__agyApplyCustomCss?.(') && e.includes(JSON.stringify(rule2))));
-    assert.ok(swarmEvals.slice(prevSwarmCount).some(e => e.includes('__agyApplyCustomCss?.(') && e.includes(JSON.stringify(rule2))));
+    assert.ok(hubEvals.slice(prevHubCount).some(e => e.includes('__agyApplyCustomCss?.(') && e.includes(JSON.stringify(rule2)) && e.includes(',true,')));
+    assert.ok(swarmEvals.slice(prevSwarmCount).some(e => e.includes('__agyApplyCustomCss?.(') && e.includes(JSON.stringify(rule2)) && e.includes(',true,')));
   } finally {
     globalThis.fetch = origFetch;
     await host?.();
