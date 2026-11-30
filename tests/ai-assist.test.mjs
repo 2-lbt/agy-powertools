@@ -119,23 +119,34 @@ test('AI_PROTOCOLS, AI_PROVIDERS alias, DEFAULT_BASE_URLS, and isLoopbackHost en
   }
 });
 
-test('validateAiEndpoint supports all 4 protocols, accepts protocol or provider, and enforces URL & key invariants', () => {
-  // Invariant 1: remote http: strictly forbidden even WITH apiKey
+test('validateAiEndpoint supports all 4 protocols, accepts protocol or provider, allows http:// and https:// for LAN/NAS/remote gateways, and enforces URL & key invariants', () => {
+  // Issue #201: both http: and https: are allowed for LAN/NAS/remote custom gateways across all 4 protocols
   for (const protocol of AI_PROTOCOLS) {
-    const res = validateAiEndpoint({ protocol, baseUrl: 'http://api.example.com/v1', apiKey: 'sk-test' });
-    assert.equal(res.ok, false);
-    assert.equal(res.code, 'remote-http-disallowed');
-  }
-  assert.equal(
-    validateAiEndpoint({ protocol: 'openai', baseUrl: 'http://127.0.0.1.nip.io/v1', apiKey: 'sk-test' }).code,
-    'remote-http-disallowed'
-  );
+    const lanRes = validateAiEndpoint({ protocol, baseUrl: 'http://192.168.1.50:8080/v1/', apiKey: 'sk-lan' });
+    assert.equal(lanRes.ok, true);
+    assert.equal(lanRes.protocol, protocol);
+    assert.equal(lanRes.origin, 'http://192.168.1.50:8080');
+    assert.equal(lanRes.baseUrl, 'http://192.168.1.50:8080/v1');
+    assert.equal(lanRes.isLoopback, false);
 
-  // Invariant 2: non-loopback endpoints strictly require non-empty apiKey when requireKeyForRemote === true
+    const remoteHttpRes = validateAiEndpoint({ protocol, baseUrl: 'http://api.example.com/v1', apiKey: 'sk-test' });
+    assert.equal(remoteHttpRes.ok, true);
+    assert.equal(remoteHttpRes.origin, 'http://api.example.com');
+    assert.equal(remoteHttpRes.baseUrl, 'http://api.example.com/v1');
+    assert.equal(remoteHttpRes.isLoopback, false);
+  }
+  const nipIo = validateAiEndpoint({ protocol: 'openai', baseUrl: 'http://127.0.0.1.nip.io/v1', apiKey: 'sk-test' });
+  assert.equal(nipIo.ok, true);
+  assert.equal(nipIo.isLoopback, false);
+
+  // Non-loopback endpoints (both http: and https:) still require non-empty apiKey when requireKeyForRemote === true
   for (const protocol of AI_PROTOCOLS) {
-    const res = validateAiEndpoint({ protocol, baseUrl: 'https://remote.example.com/v1', apiKey: '   ' });
-    assert.equal(res.ok, false);
-    assert.equal(res.code, 'api-key-required');
+    const httpsNoKey = validateAiEndpoint({ protocol, baseUrl: 'https://remote.example.com/v1', apiKey: '   ' });
+    assert.equal(httpsNoKey.ok, false);
+    assert.equal(httpsNoKey.code, 'api-key-required');
+    const httpNoKey = validateAiEndpoint({ protocol, baseUrl: 'http://192.168.1.50:8080/v1', apiKey: '   ' });
+    assert.equal(httpNoKey.ok, false);
+    assert.equal(httpNoKey.code, 'api-key-required');
   }
 
   // Removed chatgpt-siwc protocol is rejected cleanly
@@ -453,10 +464,23 @@ test('testConnection verifies connectivity across all 4 protocols with maxTokens
   assert.equal(loopbackRes.ok, true);
   assert.equal(loopbackRes.model, 'local-qwen');
 
-  // Invalid remote HTTP fails cleanly
-  const invalid = await testConnection({ protocol: 'openai', baseUrl: 'http://remote.example.com/v1', apiKey: 'sk-1' });
+  // Non-loopback LAN/remote HTTP gateway works cleanly when API key is provided
+  const lanHttpRes = await testConnection({
+    protocol: 'openai',
+    baseUrl: 'http://192.168.1.50:8080/v1',
+    apiKey: 'sk-lan',
+    fetcher: async url => {
+      assert.equal(url, 'http://192.168.1.50:8080/v1/models');
+      return makeJsonResponse({ data: [{ id: 'nas-qwen' }] });
+    }
+  });
+  assert.equal(lanHttpRes.ok, true);
+  assert.equal(lanHttpRes.model, 'nas-qwen');
+
+  // Unsupported URL scheme still fails cleanly
+  const invalid = await testConnection({ protocol: 'openai', baseUrl: 'ftp://remote.example.com/v1', apiKey: 'sk-1' });
   assert.equal(invalid.ok, false);
-  assert.equal(invalid.code, 'remote-http-disallowed');
+  assert.equal(invalid.code, 'unsupported-protocol');
 });
 
 test('completeText handles all 4 protocols and filters thinking / reasoning blocks cleanly', async () => {
@@ -890,13 +914,28 @@ test('parseModelRef, formatModelRef, and createAiProvidersStore manage CRUD, val
     assert.equal(store.resolveModel('bare-model-only').code, 'provider-required');
     assert.equal(store.resolveModel('prov_missing::gpt-4o').code, 'provider-not-found');
 
-    // Rejects invalid inputs (empty name, ollama protocol, remote HTTP, query/creds in URL, control chars in key)
+    // Rejects invalid inputs (empty name, ollama protocol, unsupported protocol, query/creds in URL, control chars in key)
     assert.equal(store.upsert({ name: '   ', protocol: 'openai' }).code, 'invalid-name');
     assert.equal(store.upsert({ name: 'Ollama', protocol: 'ollama', baseUrl: 'http://127.0.0.1:11434' }).code, 'invalid-protocol');
-    assert.equal(store.upsert({ name: 'Bad HTTP', protocol: 'openai', baseUrl: 'http://remote.example.com/v1' }).code, 'remote-http-disallowed');
+    assert.equal(store.upsert({ name: 'Bad Scheme', protocol: 'openai', baseUrl: 'ftp://remote.example.com/v1' }).code, 'unsupported-protocol');
     assert.equal(store.upsert({ name: 'Bad Creds', protocol: 'openai', baseUrl: 'https://user:pass@api.openai.com/v1' }).code, 'credentials-in-url-disallowed');
     assert.equal(store.upsert({ name: 'Bad Query', protocol: 'openai', baseUrl: 'https://api.openai.com/v1?x=1' }).code, 'query-disallowed');
     assert.equal(store.upsert({ name: 'Bad Key', protocol: 'openai', apiKey: 'sk-1\r\nX: 1' }).code, 'invalid-api-key');
+
+    // Accepts LAN/NAS/remote HTTP custom gateway (Issue #201) and persists exact http:// scheme
+    const lanHttpProv = store.upsert({
+      name: 'NAS Gateway',
+      protocol: 'openai',
+      baseUrl: 'http://192.168.1.50:8080/v1/',
+      apiKey: 'sk-nas-key',
+      models: ['qwen3-coder']
+    });
+    assert.equal(lanHttpProv.ok, true);
+    assert.equal(lanHttpProv.provider.baseUrl, 'http://192.168.1.50:8080/v1');
+    const resolvedLan = store.resolveModel(formatModelRef(lanHttpProv.provider.id, 'qwen3-coder'));
+    assert.equal(resolvedLan.ok, true);
+    assert.equal(resolvedLan.baseUrl, 'http://192.168.1.50:8080/v1');
+    assert.equal(store.remove(lanHttpProv.provider.id).removed, true);
 
     // Enforce max 50 providers
     for (let i = store.list().length; i < 50; i++) {
@@ -4447,6 +4486,59 @@ test('JSON malformed tool args and truncated tool finish reasons reject without 
   const fnResponses = capturedGeminiBody.contents[2].parts.map(p => p.functionResponse);
   assert.equal(fnResponses[0].id, 'real_id_1');
   assert.equal(Object.hasOwn(fnResponses[1], 'id'), false);
+});
+
+test('Issue #201: LAN/NAS/remote http:// custom gateways work across listModels, completeText, and completeAgentTurn without scheme rewriting', async () => {
+  const seenUrls = [];
+  const lanBase = 'http://192.168.1.50:8080/v1';
+  const modelsRes = await listModels({
+    protocol: 'openai',
+    baseUrl: lanBase,
+    apiKey: 'sk-lan-key',
+    fetcher: async url => {
+      seenUrls.push(url);
+      return makeJsonResponse({ data: [{ id: 'lan-model' }] });
+    }
+  });
+  assert.equal(modelsRes.ok, true);
+  assert.deepEqual(modelsRes.models, ['lan-model']);
+
+  const textRes = await completeText({
+    protocol: 'openai',
+    baseUrl: 'http://nas.local:3000/v1',
+    apiKey: 'sk-nas-key',
+    model: 'lan-model',
+    prompt: 'Ping',
+    fetcher: async url => {
+      seenUrls.push(url);
+      return makeJsonResponse({ choices: [{ message: { content: 'Pong over HTTP' } }] });
+    }
+  });
+  assert.equal(textRes, 'Pong over HTTP');
+
+  const agentRes = await completeAgentTurn({
+    protocol: 'anthropic',
+    baseUrl: 'http://gateway.internal:4000/v1',
+    apiKey: 'sk-gw-key',
+    model: 'claude-sonnet-4',
+    stream: false,
+    messages: [{ role: 'user', content: 'Check' }],
+    fetcher: async url => {
+      seenUrls.push(url);
+      return makeJsonResponse({
+        id: 'msg_http_1',
+        content: [{ type: 'text', text: 'OK over HTTP' }],
+        usage: { input_tokens: 10, output_tokens: 5 }
+      });
+    }
+  });
+  assert.equal(agentRes.ok, true, agentRes.error);
+  assert.equal(agentRes.text, 'OK over HTTP');
+  assert.deepEqual(seenUrls, [
+    'http://192.168.1.50:8080/v1/models',
+    'http://nas.local:3000/v1/chat/completions',
+    'http://gateway.internal:4000/v1/messages'
+  ]);
 });
 
 // ============================================================================

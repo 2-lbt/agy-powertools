@@ -6822,17 +6822,26 @@ test('Beta AI backend RPCs: zero-byte injection when off, lazy beta.ensureLoaded
     assert.equal(loaded.ok, true);
     assert.equal(evalExprs.some(e => e.includes('if(!globalThis.__agyBetaAi)') && e.includes('mountBetaAi')), true);
 
-    // 3. Local provider store CRUD + strict remote HTTP rejection
+    // 3. Local provider store CRUD + URL scheme validation (Issue #201 allows LAN/remote http:// directly)
     const secret = 'sk-super-secret-token-98765';
     const emptyList = await rpc('beta.providersList');
     assert.equal(emptyList.ok, true);
     assert.deepEqual(emptyList.providers, []);
 
-    const badHttp = await rpc('beta.providerSave', {
-      provider: { name: 'Bad', protocol: 'openai', baseUrl: 'http://remote.example.com/v1', apiKey: secret, models: [] }
+    const badScheme = await rpc('beta.providerSave', {
+      provider: { name: 'Bad', protocol: 'openai', baseUrl: 'ftp://remote.example.com/v1', apiKey: secret, models: [] }
     });
-    assert.equal(badHttp.ok, false);
-    assert.equal(badHttp.code, 'remote-http-disallowed');
+    assert.equal(badScheme.ok, false);
+    assert.equal(badScheme.code, 'unsupported-protocol');
+
+    const lanHttp = await rpc('beta.providerSave', {
+      provider: { name: 'LAN Gateway', protocol: 'openai', baseUrl: 'http://192.168.1.50:8080/v1', apiKey: secret, models: ['local-llm'] }
+    });
+    assert.equal(lanHttp.ok, true);
+    assert.equal(lanHttp.provider.baseUrl, 'http://192.168.1.50:8080/v1');
+    const delLan = await rpc('beta.providerDelete', { providerId: lanHttp.provider.id });
+    assert.equal(delLan.ok, true);
+    assert.equal(delLan.removed, true);
 
     const saved = await rpc('beta.providerSave', {
       provider: { name: 'My Relay', protocol: 'openai', baseUrl: 'https://api.openai.com/v1', apiKey: secret, models: ['gpt-4o-mini', 'gpt-4.1-mini'] }
