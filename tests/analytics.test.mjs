@@ -975,8 +975,10 @@ test('CHECKPOINT (step_type=23) compaction classification, enum resolution, fork
       'user@example.com',
       { pricingMode: 'standard' }
     );
-    // 2 regular Gemini gens + 4 priced Gemini compactions (Hydrogen, Argon, Neon, Carbon) = 6 (Flash 3.5 & Claude excluded from Gemini priced pool)
-    assert.equal(obs.estimates[0].observedRequests, 6);
+    // The unpriced Flash checkpoint still counts toward the Gemini pool alongside the two generations and four Gemini compactions.
+    assert.equal(obs.estimates[0].observedRequests, 7);
+    assert.ok(obs.estimates[0].estimateTokens > 0);
+    assert.equal(obs.estimates[0].estimateUsd, null);
     assert.ok(obs.estimates[0].observedCostUsd > autoCost + zeroCost);
 
     // Cache anomaly guard: genuine compaction resets baseline; non-compaction checkpoint does NOT reset baseline
