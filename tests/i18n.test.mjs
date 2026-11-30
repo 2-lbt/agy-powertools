@@ -1551,3 +1551,69 @@ test('Wave 5 (v2.18.1 / PR #162/#166/#167/#168/#171/#172/#175) UI strings and dy
     }
   }
 });
+
+test('PR #187 Custom CSS editor and recovery hint localize cleanly across all 12 languages without forbidden dots', () => {
+  const source = readFileSync('lib/native-i18n.js', 'utf8');
+  const doc = { nodeType: 9, createTreeWalker: () => ({ nextNode: () => null }), querySelectorAll: () => [] };
+  const ctx = vm.createContext({
+    document: doc,
+    NodeFilter: { SHOW_TEXT: 4 },
+    MutationObserver: class { observe() {} disconnect() {} },
+    __agyToZhTw: toZhTw
+  });
+  vm.runInContext(source, ctx);
+  const { uiText } = ctx.__agyI18n;
+  const forbiddenDot = /[\u00b7\u2022\u2027\u30fb]/u;
+
+  const pairs = [
+    ['自定义样式 (CSS)', '自訂樣式 (CSS)', 'Custom CSS'],
+    ['持久化保存为本地 custom.css，更新插件不会被覆盖，支持修改后自动热生效。', '持久化儲存為本機 custom.css，更新外掛不會被覆蓋，支援修改後自動熱生效。', 'Saved locally in custom.css, preserved across plugin updates, and hot-reloaded automatically.'],
+    ['启用自定义样式', '啟用自訂樣式', 'Enable custom CSS'],
+    ['已复制 custom.css 文件路径', '已複製 custom.css 檔案路徑', 'Copied custom.css file path'],
+    ['复制 AI 定制提示词', '複製 AI 定制提示詞', 'Copy AI prompt'],
+    ['已复制 AI 定制提示词，粘贴给 AI 并描述你的界面想法即可自动修改。', '已複製 AI 定制提示詞，貼上給 AI 並描述你的介面想法即可自動修改。', 'Copied AI customization prompt. Paste it to an AI and describe the UI tweak you want.'],
+    ['自定义样式编辑器', '自訂樣式編輯器', 'Custom CSS editor'],
+    ['已重新读取 custom.css', '已重新讀取 custom.css', 'Reloaded custom.css'],
+    ['读取 custom.css 失败', '讀取 custom.css 失敗', 'Failed to read custom.css'],
+    ['自定义样式已保存并生效', '自訂樣式已儲存並生效', 'Custom CSS saved and applied'],
+    ['自定义样式已保存（关闭状态）', '自訂樣式已儲存（關閉狀態）', 'Custom CSS saved (disabled)'],
+    ['自定义样式已清空', '自訂樣式已清空', 'Custom CSS cleared'],
+    ['保存自定义样式失败', '儲存自訂樣式失敗', 'Failed to save custom CSS'],
+    ['未保存', '未儲存', 'Unsaved'],
+    ['保存并应用', '儲存並應用', 'Save & apply'],
+    [
+      '/* 示例：隐藏侧栏会话行悬停时的归档按钮（三点更多菜单保留） */\n.agy-row-actions [data-testid="conversation-archive-button"] {\n  display: none !important;\n}',
+      '/* 示例：隱藏側邊欄會話行懸停時的歸檔按鈕（三點更多選單保留） */\n.agy-row-actions [data-testid="conversation-archive-button"] {\n  display: none !important;\n}',
+      '/* Example: hide the sidebar row hover archive button (kept in the more menu) */\n.agy-row-actions [data-testid="conversation-archive-button"] {\n  display: none !important;\n}'
+    ],
+    [
+      '恢复提示：请勿隐藏 [data-agy-management-page]。若规则意外隐藏了设置页，可清空或删除 Powertools 数据目录中的 custom.css，或通过 Sidecar 关闭恢复。',
+      '恢復提示：請勿隱藏 [data-agy-management-page]。若規則意外隱藏了設定頁，可清空或刪除 Powertools 資料目錄中的 custom.css，或透過 Sidecar 關閉恢復。',
+      'Recovery tip: avoid hiding [data-agy-management-page]. If a rule hides Settings, clear or delete custom.css in the Powertools data folder, or disable via Sidecar.'
+    ]
+  ];
+
+  assert.equal(toZhTw('请帮我通过编辑气泡样式，约 4 秒生效且不遮挡按钮'), '請幫我透過編輯氣泡樣式，約 4 秒生效且不遮擋按鈕');
+  assert.doesNotMatch(readFileSync('lib/zh-tw.mjs', 'utf8'), forbiddenDot);
+
+  for (const [zh, tw, en] of pairs) {
+    assert.equal(uiText(zh, en, 'zh-CN'), zh);
+    assert.equal(uiText(zh, en, 'zh-TW'), tw);
+    assert.equal(uiText(zh, en, 'en'), en);
+    assert.doesNotMatch(zh, forbiddenDot);
+    assert.doesNotMatch(tw, forbiddenDot);
+    assert.doesNotMatch(en, forbiddenDot);
+  }
+
+  for (const lang of packLanguages) {
+    const pack = getLocalePack(lang);
+    ctx.__agyLocalePack = pack;
+    for (const [zh, , en] of pairs) {
+      assert.ok(Object.hasOwn(pack.uiEntries, en) && pack.uiEntries[en]?.trim(), `${lang}: missing uiEntries[${en}]`);
+      const rendered = uiText(zh, en, lang);
+      assert.equal(rendered, pack.uiEntries[en], `${lang}: uiText mismatch for ${en}`);
+      assert.notEqual(rendered, en, `${lang}: untranslated ${en}`);
+      assert.doesNotMatch(rendered, forbiddenDot, `${lang}: forbidden dot in ${en}`);
+    }
+  }
+});
