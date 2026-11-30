@@ -1731,16 +1731,17 @@ test('Update channel selector strings localize cleanly across all 12 languages w
   const pairs = [
     ['更新渠道', '更新渠道', 'Update channel', true],
     [
-      '稳定版仅推送正式发布版本；尝鲜版可提前体验 Beta 预发布版本，切回稳定版不会强制降级。',
-      '穩定版僅推送正式發布版本；嘗鮮版可提前體驗 Beta 預發布版本，切回穩定版不會強制降級。',
+      '稳定版仅推送正式发布版本；测试版 (Beta) 可提前体验预发布版本，切回稳定版不会强制降级。',
+      '穩定版僅推送正式發布版本；測試版 (Beta) 可提前體驗預發布版本，切回穩定版不會強制降級。',
       'Stable receives official releases only; Beta receives pre-releases early. Switching back to Stable will not downgrade.',
       true
     ],
     ['稳定版 (Stable)', '穩定版 (Stable)', 'Stable', false],
-    ['尝鲜版 (Beta)', '嘗鮮版 (Beta)', 'Beta', false]
+    ['测试版 (Beta)', '測試版 (Beta)', 'Beta', false]
   ];
 
-  assert.equal(toZhTw('尝鲜版'), '嘗鮮版');
+  assert.equal(toZhTw('稳定版 (Stable)'), '穩定版 (Stable)');
+  assert.equal(toZhTw('测试版 (Beta)'), '測試版 (Beta)');
   for (const [zh, tw, en] of pairs) {
     assert.equal(uiText(zh, en, 'zh-CN'), zh);
     assert.equal(uiText(zh, en, 'zh-TW'), tw);

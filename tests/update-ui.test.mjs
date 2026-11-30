@@ -949,7 +949,9 @@ test('Settings search matches updateChannel keywords without rendering empty sea
   };
 
   let tree = renderSettings();
-  for (const query of ['更新渠道', 'Update channel', 'Stable', 'Beta', 'channel']) {
+  assert.equal(find(tree, 'agy-update-channel-select-stable').children[0], '稳定版 (Stable)');
+  assert.equal(find(tree, 'agy-update-channel-select-beta').children[0], '测试版 (Beta)');
+  for (const query of ['更新渠道', 'Update channel', '稳定版', '测试版', 'Stable', 'Beta', 'channel']) {
     find(tree, 'agy-settings-search').props.onChange({ target: { value: query } });
     tree = renderSettings();
     assert.equal(find(tree, 'agy-settings-search-empty'), null, `query "${query}" must not show empty search state`);
