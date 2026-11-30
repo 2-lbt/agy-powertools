@@ -260,6 +260,10 @@ function createPanelHarness(accountsData, opts = {}, hooks = {}) {
     createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
     Fragment: 'fragment',
     useId: () => 'tip-1',
+    useRef: initial => {
+      if (!componentStates.has(activeComponent)) componentStates.set(activeComponent, []);
+      return componentStates.get(activeComponent)[hookIdx++] ??= { current: initial };
+    },
     useState: init => {
       if (!componentStates.has(activeComponent)) componentStates.set(activeComponent, []);
       const states = componentStates.get(activeComponent);
@@ -3996,15 +4000,17 @@ test('v2.18.0 UI: 4-protocol Providers, minimal 3-control Subagents Settings, na
   assert.ok(summaryText.includes('12.4K tok'));
   assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(summaryText), false);
 
-  // Completed turn collapses thinking & tool calls behind a native-style work disclosure row; expanding reveals thinking & tool toggles
-  assert.equal(ui.find(wsTree, 'agy-subws-work-body-0'), null, 'Completed turn work starts collapsed like native Antigravity');
-  ui.find(wsTree, 'agy-subws-work-toggle-0').props.onClick();
-  wsTree = ui.renderPage();
-
   assert.equal(ui.find(wsTree, 'agy-subws-thinking-body-0-0'), null, 'Thinking starts collapsed');
   ui.find(wsTree, 'agy-subws-thinking-toggle-0-0').props.onClick();
   wsTree = ui.renderPage();
   assert.ok(ui.collectText(ui.find(wsTree, 'agy-subws-thinking-body-0-0')).includes('font-weight declarations'));
+
+  assert.equal(ui.find(wsTree, 'agy-subws-tool-group-list-0-tg-0'), null, 'Completed tool group starts auto-collapsed like main conversation');
+  const groupToggle = ui.find(wsTree, 'agy-subws-tool-group-toggle-0-tg-0');
+  assert.ok(groupToggle, 'Completed tool steps are grouped into a single native collapsible');
+  assert.ok(ui.collectText(groupToggle).includes('探索文件，编辑文件'), `Unexpected group summary: ${ui.collectText(groupToggle)}`);
+  groupToggle.props.onClick();
+  wsTree = ui.renderPage();
 
   assert.equal(ui.find(wsTree, 'agy-subws-tool-detail-0-0-1'), null, 'Tool call detail starts collapsed');
   const toolToggle = ui.find(wsTree, 'agy-subws-tool-toggle-0-0-1');
@@ -4675,9 +4681,10 @@ test('Docked Subagent Pane, Native Markdown/ErrorBoundary fallback, Native k0 Co
   assert.equal(nativeMdCalls.at(-1).disableBrowserPreview, true);
   assert.equal(nativeMdCalls.at(-1).className, 'pt-ext-native-md');
 
-  // Native k0 collapsible used for Thinking, Tool call, and Changed files card
+  // Native k0 collapsible used for Thinking, Tool group, Tool call, and Changed files card
   const k0Ids = k0Calls.map(c => c.dataTestId);
   assert.ok(k0Ids.includes('agy-subws-thinking-toggle-0-0'), 'Thinking uses native k0');
+  assert.ok(k0Ids.includes('agy-subws-tool-group-toggle-0-tg-0'), 'Tool group uses native k0 with b0c contract');
   assert.ok(k0Ids.includes('agy-subws-tool-toggle-0-0-0'), 'Tool call uses native k0');
   assert.ok(k0Ids.includes('agy-subws-files-toggle-0'), 'Changed files card uses native k0');
   assert.ok(k0Calls.every(c => c.defaultExpanded === false && c.triggerIsFn === true), 'k0 uses defaultExpanded: false and render-function trigger');
@@ -5267,4 +5274,511 @@ test('OverviewExternalWorkers, DockedSubagentPane, and Settings isolate subagent
   assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(ui.collectText(dockedTree)), false);
   assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(ui.collectText(settingsTree)), false);
   for (const c of cleanups) c();
+});
+
+test('SubagentWorkspaceView merges consecutive silent tool steps into native k0 b0c tool groups with live auto-expand/auto-collapse and native thought duration', () => {
+  const k0Records = [];
+  const MockK0 = props => {
+    k0Records.push({
+      dataTestId: props.dataTestId,
+      defaultExpanded: props.defaultExpanded,
+      isActive: props.isActive,
+      maxHeight: props.maxHeight,
+      autoScroll: props.autoScroll,
+      smoothScroll: props.smoothScroll
+    });
+    const trig = typeof props.trigger === 'function' ? props.trigger(Boolean(props.isActive)) : props.trigger;
+    return { type: 'native-k0', props: { 'data-testid': props.dataTestId, isActive: props.isActive }, children: [trig, ...(props.children || [])] };
+  };
+
+  const nowTs = Date.now();
+  let currentSession = {
+    sessionId: 'sub_grp_live',
+    role: 'Custom UI Author',
+    backend: 'api',
+    providerName: 'Magpie',
+    model: 'ar/gpt-6.2-sol',
+    permission: 'workspace-exec',
+    status: 'running',
+    phase: 'tool',
+    startedAt: nowTs - 80_000,
+    durationMs: 80_000,
+    turns: [
+      {
+        id: 't_live',
+        prompt: 'Inspect files and run tests',
+        status: 'running',
+        startedAt: nowTs - 80_000,
+        steps: [
+          {
+            index: 1,
+            startedAt: nowTs - 80_000,
+            thinking: 'Planning read order',
+            thinkingDurationMs: 8000,
+            toolCalls: [
+              { name: 'read_file', path: 'lib/native-ui.js', durationMs: 100, ok: true },
+              { name: 'search_files', path: 'lib', durationMs: 120, ok: true }
+            ],
+            text: ''
+          },
+          {
+            index: 2,
+            startedAt: nowTs - 50_000,
+            thinking: '',
+            toolCalls: [
+              { name: 'run_command', summary: 'exit 0', durationMs: 1400, ok: true },
+              { name: 'edit_file', path: 'lib/native-panels.js', added: 5, removed: 2, durationMs: 80, ok: false }
+            ],
+            text: ''
+          }
+        ]
+      }
+    ]
+  };
+
+  const ui = createPanelHarness(
+    null,
+    { enabled: true, language: 'zh-CN', externalSubagents: true, externalPermission: 'workspace-exec' },
+    {
+      bindings: { k0: MockK0 },
+      k0: MockK0,
+      // Simulate the status list lagging behind the detail response.
+      externalWorkers: () => ({ active: [{ ...currentSession, status: 'running' }], recent: [] }),
+      externalWorkerDetail: () => currentSession
+    }
+  );
+
+  // 1. Running multi-step silent exploration merges into 1 native k0 group with isActive: true, maxHeight: 500, autoScroll: true, and elapsed timer
+  k0Records.length = 0;
+  let tree = ui.renderSubagentWorkspace({ initialSessionId: 'sub_grp_live', mode: 'docked' });
+  const liveText = ui.collectText(tree);
+  assert.ok(liveText.includes('思考了 8 秒'), `Expected native thought duration, got: ${liveText}`);
+  const groupCalls = k0Records.filter(r => r.dataTestId === 'agy-subws-tool-group-toggle-0-tg-0');
+  assert.equal(groupCalls.length, 1, 'Consecutive silent steps must merge into 1 single tool group');
+  assert.equal(groupCalls[0].isActive, true, 'Running trailing tool group passes isActive: true for native auto-expand');
+  assert.equal(groupCalls[0].maxHeight, 500);
+  assert.equal(groupCalls[0].autoScroll, true);
+  assert.equal(groupCalls[0].smoothScroll, false);
+  const elapsedNode = ui.find(tree, 'tool-group-elapsed');
+  assert.ok(elapsedNode, 'Running tool group renders native tool-group-elapsed timer');
+
+  // 2. Completing the turn flips isActive to false (native auto-collapse), shows combined summary and failure count badge
+  currentSession = {
+    ...currentSession,
+    status: 'completed',
+    phase: 'completed',
+    turns: [{
+      ...currentSession.turns[0],
+      status: 'completed'
+    }]
+  };
+  ui.unmountComponent('subagent-workspace');
+  k0Records.length = 0;
+  tree = ui.renderSubagentWorkspace({ initialSessionId: 'sub_grp_live', mode: 'docked' });
+  const doneFullText = ui.collectText(tree);
+  const doneGroup = k0Records.find(r => r.dataTestId === 'agy-subws-tool-group-toggle-0-tg-0');
+  assert.equal(doneGroup.isActive, false, 'Completed tool group flips isActive to false for native auto-collapse');
+  assert.ok(doneFullText.includes('探索文件，运行命令，编辑文件'), `Expected combined label, got: ${doneFullText}`);
+  assert.ok(doneFullText.includes('1 项失败'), `Expected failure badge on collapsed group, got: ${doneFullText}`);
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(doneFullText), false);
+});
+
+test('Subagent drawer keeps its in-flight detail across a status flip and restores cached sessions on switch', async t => {
+  const a = { sessionId: 'sub_cache_a', role: 'A', status: 'running', phase: 'thinking' };
+  const b = { sessionId: 'sub_cache_b', role: 'B', status: 'completed' };
+  const requests = [];
+  let finishStatus, detailSeed = null;
+  const freshStatus = new Promise(resolve => { finishStatus = resolve; });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const effects = [];
+  const intervals = new Set();
+  let queued = [];
+  const ui = createPanelHarness(null, { enabled: true, language: 'zh-CN', externalSubagents: true }, {
+    useEffect: (effect, deps) => queued.push({ effect, deps }),
+    setInterval(fn, delay) { const timer = { fn, delay }; intervals.add(timer); return timer; },
+    clearInterval: timer => intervals.delete(timer),
+    externalWorkers: () => ({ active: [], recent: [{ ...a, status: 'completed', durationMs: 900_000 }, b] }),
+    externalWorkerDetail: () => detailSeed,
+    getExternalWorkerStatus: () => freshStatus,
+    getExternalWorkerDetail: sid => new Promise(resolve => { requests.push({ sid, resolve }); })
+  });
+  const unmount = () => {
+    for (const entry of effects.splice(0)) entry.cleanup?.();
+    ui.unmountComponent('subagent-workspace');
+  };
+  t.after(unmount);
+  const render = (initialSessionId = a.sessionId) => {
+    queued = [];
+    const tree = ui.renderSubagentWorkspace({ initialSessionId });
+    queued.forEach(({ effect, deps }, i) => {
+      const prev = effects[i];
+      if (deps && prev?.deps?.length === deps.length && deps.every((dep, j) => Object.is(dep, prev.deps[j]))) return;
+      prev?.cleanup?.();
+      effects[i] = { deps, cleanup: effect() };
+    });
+    return tree;
+  };
+  let tree = render();
+  assert.equal(ui.collectText(ui.find(tree, 'agy-subws-loading')), '正在加载对话记录…');
+  assert.deepEqual(requests.map(req => req.sid), [a.sessionId]);
+  assert.deepEqual([...intervals].map(timer => timer.delay), [8000]);
+
+  finishStatus({ ok: true, active: [a], recent: [b] });
+  await settle();
+  tree = render();
+  assert.match(ui.collectText(tree), /停止/, 'new status takes effect while detail is pending');
+  assert.deepEqual([...intervals].map(timer => timer.delay), [1200, 1000]);
+  assert.deepEqual(requests.map(req => req.sid), [a.sessionId], 'the running cadence must not restart detail');
+
+  const detailFor = row => ({
+    ...row,
+    role: `${row.role} conversation title`,
+    turns: [{ prompt: `Prompt ${row.role}`, steps: [{ text: `Step ${row.role}` }] }]
+  });
+  requests[0].resolve({ ok: true, session: detailFor(a) });
+  await settle();
+  tree = render();
+  assert.equal(ui.find(tree, 'agy-subws-loading'), null);
+  assert.match(ui.collectText(tree), /A conversation title/);
+  assert.equal(ui.collectText(ui.find(tree, 'agy-subws-prompt-0')), 'Prompt A');
+  assert.equal(ui.collectText(ui.find(tree, 'agy-subws-step-text-0-0')), 'Step A');
+
+  tree = render(b.sessionId);
+  assert.doesNotMatch(ui.collectText(tree), /A conversation title|Prompt A|Step A/, 'the first render for B cannot show conversation A');
+  assert.ok(ui.find(tree, 'agy-subws-loading'));
+  assert.equal(requests[1].sid, b.sessionId);
+  requests[1].resolve({ ok: true, session: detailFor(b) });
+  await settle();
+  tree = render(b.sessionId);
+  assert.equal(ui.collectText(ui.find(tree, 'agy-subws-prompt-0')), 'Prompt B');
+
+  tree = render();
+  assert.equal(ui.collectText(ui.find(tree, 'agy-subws-prompt-0')), 'Prompt A', 'the cached detail renders before its new request resolves');
+  assert.equal(ui.collectText(ui.find(tree, 'agy-subws-step-text-0-0')), 'Step A');
+
+  unmount();
+  detailSeed = detailFor({ ...a, role: 'Stale snapshot', status: 'completed' });
+  tree = render();
+  assert.equal(ui.collectText(ui.find(tree, 'agy-subws-prompt-0')), 'Prompt A', 'reopening prefers the cached detail to the stale seed');
+
+  assert.deepEqual(requests.slice(2).map(req => req.sid), [a.sessionId, a.sessionId]);
+  const [slow, fast] = requests.slice(2); // The slow request started before unmount.
+  fast.resolve({ ok: true, session: detailFor({ ...a, role: 'New snapshot' }) });
+  await settle();
+  slow.resolve({ ok: true, session: detailSeed });
+  await settle();
+
+  unmount();
+  tree = render();
+  assert.equal(ui.collectText(ui.find(tree, 'agy-subws-prompt-0')), 'Prompt New snapshot', 'the unmounted drawer cannot replace newer cached detail');
+});
+
+test('Subagent drawer shows loading on the first frame for a known session without list or detail', () => {
+  const ui = createPanelHarness(null, { enabled: true, language: 'zh-CN', externalSubagents: true }, {
+    useEffect: () => {},
+    externalWorkers: () => ({ active: [], recent: [] }),
+    externalWorkerDetail: () => null
+  });
+  const tree = ui.renderSubagentWorkspace({ initialSessionId: 'sub_pending' });
+  assert.equal(ui.find(tree, 'agy-subws-empty'), null);
+  assert.equal(ui.collectText(ui.find(tree, 'agy-subws-loading')), '正在加载对话记录…');
+
+  ui.unmountComponent('subagent-workspace');
+  const empty = ui.renderSubagentWorkspace({});
+  assert.ok(ui.find(empty, 'agy-subws-empty'));
+  assert.equal(ui.find(empty, 'agy-subws-loading'), null);
+});
+
+test('Overview and workspace share clear state, preserve the running selection, and ignore late polls', async () => {
+  const first = { sessionId: 'sub_first', role: 'First running', status: 'running' };
+  const live = { sessionId: 'sub_live', role: 'Keep running', status: 'running' };
+  const active = [first, live];
+  const stale = { sessionId: 'sub_stale', role: 'Stale history', status: 'stale' };
+  const old = { ok: true, active, recent: [stale] };
+  const late = Promise.withResolvers();
+  let nextClear = Promise.withResolvers();
+  let clearCalls = 0;
+  const effects = [];
+  const ui = createPanelHarness(null, { externalSubagents: true }, {
+    useEffect: effect => { effects.push(effect); },
+    externalWorkers: () => old,
+    getExternalWorkerStatus: () => late.promise,
+    clearExternalWorkers: () => { clearCalls++; return nextClear.promise; }
+  });
+  const overview = () => ui.renderOverviewExternalWorkers();
+  const workspace = () => ui.renderSubagentWorkspace({ initialSessionId: live.sessionId });
+  const findOv = id => ui.find(overview(), `agy-external-overview-${id}`);
+  const findWs = id => ui.find(workspace(), `agy-subws-${id}`);
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const click = node => node.props.onClick();
+  click(findOv('toggle'));
+  const collapsed = overview();
+  const clean = ui.find(collapsed, 'agy-external-overview-clear');
+  const toggle = ui.find(collapsed, 'agy-external-overview-toggle');
+  assert.equal(toggle.props['aria-expanded'], false);
+  assert.ok(ui.findAll(collapsed, n => n.children?.includes(clean) && n.children?.includes(toggle)).length);
+  assert.ok(findWs('clear'), 'Running work never blocks clearing history');
+  const cleanups = effects.splice(0).map(effect => effect()).filter(fn => typeof fn === 'function');
+  try {
+    click(clean);
+    click(findWs('clear'));
+    assert.equal(clearCalls, 1);
+    assert.equal(findOv('clear').props.disabled, true);
+    assert.equal(findWs('clear').props.disabled, true);
+    nextClear.resolve({ ok: false, error: 'Could not read snapshot' });
+    await tick();
+    assert.ok(findOv('clear-error'));
+    assert.ok(findWs('clear-error'));
+    assert.ok(findWs('side-row-sub_stale'));
+    assert.equal(findOv('toggle').props['aria-expanded'], false);
+
+    nextClear = Promise.withResolvers();
+    click(findOv('clear'));
+    nextClear.resolve({ ok: true, active });
+    await tick();
+    late.resolve(old);
+    await tick();
+    assert.equal(clearCalls, 2);
+    assert.equal(findOv('toggle').props['aria-expanded'], false);
+    assert.equal(findOv('clear'), null);
+    assert.equal(findWs('clear'), null);
+    assert.equal(findWs('side-row-sub_stale'), null);
+    assert.equal(findWs('side-row-sub_live').props['data-active'], 'true');
+    assert.ok(ui.find(workspace(), 'agy-ext-subagent-stop'));
+  } finally { cleanups.forEach(fn => fn()); }
+
+  const staleUi = createPanelHarness(null, { externalSubagents: true }, {
+    externalWorkers: () => ({ active: [], recent: [stale] }),
+    clearExternalWorkers: async () => ({ ok: true, active: [] }),
+    externalWorkerDetail: () => ({ ...stale, status: 'running', turns: [{ status: 'running', prompt: 'Saved prompt' }] })
+  });
+  const history = staleUi.renderSubagentWorkspace({ initialSessionId: stale.sessionId });
+  assert.ok(staleUi.find(history, 'agy-subws-clear'));
+  assert.ok(staleUi.find(history, 'agy-subws-prompt-0'));
+  assert.equal(staleUi.find(history, 'agy-ext-subagent-stop'), null);
+  click(staleUi.find(history, 'agy-subws-clear'));
+  await tick();
+  assert.equal(staleUi.renderOverviewExternalWorkers(), null);
+});
+
+test('clearing history retains the selected stale session and accepts its pending detail', async t => {
+  const stale = { sessionId: 'sub_retained', role: 'Retained stale', status: 'stale' };
+  const done = { sessionId: 'sub_deleted', role: 'Removed completion', status: 'completed' };
+  const pending = Promise.withResolvers();
+  const effects = [];
+  let queued = [];
+  let requests = 0;
+  const ui = createPanelHarness(null, { enabled: true, externalSubagents: true }, {
+    useEffect: (effect, deps) => queued.push({ effect, deps }),
+    externalWorkers: () => ({ active: [], recent: [stale, done] }),
+    getExternalWorkerDetail: () => { requests++; return pending.promise; },
+    clearExternalWorkers: async () => ({ ok: true, active: [], recent: [stale] })
+  });
+  t.after(() => effects.forEach(entry => entry.cleanup?.()));
+  const render = () => {
+    queued = [];
+    const tree = ui.renderSubagentWorkspace({ initialSessionId: stale.sessionId });
+    queued.forEach(({ effect, deps }, i) => {
+      const prev = effects[i];
+      if (deps && prev?.deps?.length === deps.length && deps.every((dep, j) => Object.is(dep, prev.deps[j]))) return;
+      prev?.cleanup?.();
+      effects[i] = { deps, cleanup: effect() };
+    });
+    return tree;
+  };
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  const tree = render();
+  assert.equal(requests, 1);
+  ui.find(tree, 'agy-subws-clear').props.onClick();
+  await tick();
+  render(); // Apply the selection effect for the clear response.
+  const cleared = render();
+  assert.equal(ui.find(cleared, 'agy-subws-side-row-sub_deleted'), null);
+  assert.equal(ui.find(cleared, 'agy-subws-side-row-sub_retained').props['data-active'], 'true');
+  pending.resolve({ ok: true, session: { ...stale, turns: [{ prompt: 'Retained prompt' }] } });
+  await tick();
+  assert.equal(ui.collectText(ui.find(render(), 'agy-subws-prompt-0')), 'Retained prompt');
+  ui.unmountComponent('subagent-workspace');
+  const reopened = ui.renderSubagentWorkspace({ initialSessionId: stale.sessionId });
+  assert.equal(ui.collectText(ui.find(reopened, 'agy-subws-prompt-0')), 'Retained prompt');
+  assert.ok(ui.find(ui.renderOverviewExternalWorkers(), 'agy-external-worker-row-sub_retained'));
+});
+
+test('opening a new session from Overview does not replay an earlier clear', async t => {
+  const a = { sessionId: 'sub_retained_a', role: 'Retained A', status: 'stale' };
+  const b = { sessionId: 'sub_new_b', role: 'New B', status: 'running' };
+  let status = { ok: true, active: [], recent: [a] };
+  let openedId;
+  const effects = [];
+  const cleanups = [];
+  const ui = createPanelHarness(null, { enabled: true, externalSubagents: true }, {
+    useEffect: effect => effects.push(effect),
+    externalWorkers: () => status,
+    getExternalWorkerStatus: async () => status,
+    clearExternalWorkers: async () => status,
+    openExternalSubagent: id => { openedId = id; }
+  });
+  t.after(() => cleanups.reverse().forEach(cleanup => cleanup()));
+  const flushEffects = () => {
+    for (const effect of effects.splice(0)) {
+      const cleanup = effect();
+      if (typeof cleanup === 'function') cleanups.push(cleanup);
+    }
+  };
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  ui.find(ui.renderOverviewExternalWorkers(), 'agy-external-overview-clear').props.onClick();
+  await tick();
+
+  status = { ...status, active: [b] };
+  ui.renderOverviewExternalWorkers();
+  flushEffects();
+  await tick();
+  ui.find(ui.renderOverviewExternalWorkers(), `agy-external-worker-row-${b.sessionId}`).props.onClick();
+  assert.equal(openedId, b.sessionId);
+  effects.length = 0;
+
+  const workspace = () => ui.renderSubagentWorkspace({ initialSessionId: openedId });
+  assert.equal(ui.find(workspace(), `agy-subws-side-row-${b.sessionId}`).props['data-active'], 'true');
+  flushEffects();
+  assert.equal(ui.find(workspace(), `agy-subws-side-row-${b.sessionId}`).props['data-active'], 'true');
+});
+
+test('Subagent drawer isolates manual tool groups across sessions with NativeK0 and details', () => {
+  for (const native of [true, false]) {
+    const a = { sessionId: 'sub_ui_a', role: 'Worker A', status: 'running' };
+    const b = { sessionId: 'sub_ui_b', role: 'Worker B', status: 'running' };
+    const nativeGroups = new Map();
+    const MockK0 = ({ key, dataTestId, defaultExpanded, isActive, trigger, children }) => {
+      let group = nativeGroups.get(dataTestId);
+      if (!group || group.key !== key) {
+        group = { key, open: defaultExpanded };
+        nativeGroups.set(dataTestId, group);
+      }
+      return {
+        type: 'native-k0',
+        props: { 'data-testid': dataTestId, 'aria-expanded': group.open, isActive, onClick: () => { group.open = !group.open; } },
+        children: [trigger(group.open), group.open && children]
+      };
+    };
+    const ui = createPanelHarness(null, { enabled: true, language: 'zh-CN', externalSubagents: true }, {
+      ...(native ? { bindings: { k0: MockK0 }, k0: MockK0 } : {}),
+      externalWorkers: () => ({ active: [a, b], recent: [] }),
+      externalWorkerDetail: sid => ({ ...(sid === a.sessionId ? a : b), turns: [{
+        id: 'same-turn', status: 'running', steps: [
+          { toolCalls: [{ name: 'run_command', status: 'running', ok: null }, { name: 'read_file', ok: false }] },
+          { thinking: 'Streaming the next step' }
+        ]
+      }] })
+    });
+    const render = () => ui.renderSubagentWorkspace({ initialSessionId: a.sessionId });
+    const toggle = tree => ui.find(tree, 'agy-subws-tool-group-toggle-0-tg-0');
+    const click = node => node.props.onClick({ preventDefault() {} });
+    const switchTo = (tree, role) => {
+      const sidebar = ui.find(tree, 'agy-subws-sidebar');
+      return click(ui.findAll(sidebar, n => typeof n.props?.onClick === 'function' && ui.collectText(n).includes(role))[0]);
+    };
+
+    let tree = render();
+    assert.equal(toggle(tree).props['aria-expanded'], true);
+    const list = ui.find(tree, 'agy-subws-tool-group-list-0-tg-0');
+    assert.ok(ui.find(list, 'agy-subws-thinking-toggle-0-1'), 'streaming thinking stays in the active tool group');
+    const row = ui.find(list, 'agy-subws-tool-0-0-0');
+    assert.notEqual(row.props['data-ok'], 'false');
+    const icons = ui.findAll(row, n => n.type === 'icon');
+    assert.deepEqual(icons.map(n => n.props.name), ['progress_activity']);
+    assert.equal(icons[0].props.style.color, 'var(--muted-foreground)');
+    const failed = ui.find(list, 'agy-subws-tool-0-0-1');
+    assert.equal(failed.props['data-ok'], 'false');
+    assert.equal(ui.findAll(failed, n => n.type === 'icon')[0].props.name, 'error');
+
+    click(toggle(tree));
+    tree = render();
+    assert.equal(toggle(tree).props['aria-expanded'], false, 'manual collapse in A takes effect');
+    switchTo(tree, b.role);
+    tree = render();
+    assert.equal(toggle(tree).props['aria-expanded'], true, `A must not collapse B (${native ? 'NativeK0' : 'details'})`);
+    switchTo(tree, a.role);
+    assert.equal(toggle(render()).props['aria-expanded'], true, 'A also starts fresh when reselected');
+    ui.unmountComponent('subagent-workspace');
+  }
+});
+
+test('per-session Overview clear and LRU detail cache isolate conversations cleanly while syncing shared Overview and Docked clear state', async t => {
+  let currentConvId = 'conv-a';
+  const aLive = { sessionId: 'sub_a_live', parentConversationId: 'conv-a', role: 'A Live', status: 'running' };
+  const aDone = { sessionId: 'sub_a_done', parentConversationId: 'conv-a', role: 'A Done', status: 'completed' };
+  const cDone = { sessionId: 'sub_c_done', parentConversationId: 'conv-c', role: 'C Done', status: 'completed' };
+  const clearPayloads = [];
+  const detailReqs = [];
+  let clearResult = { ok: false, error: 'Disk locked' };
+  const effects = [];
+  let queued = [];
+  const ui = createPanelHarness(null, { enabled: true, language: 'zh-CN', externalSubagents: true }, {
+    state: () => ({ conversationId: currentConvId }),
+    useEffect: (effect, deps) => queued.push({ effect, deps }),
+    externalWorkers: () => ({
+      active: [aLive],
+      recent: [aDone, cDone],
+      totalActiveCount: 1,
+      totalRecentCount: 2
+    }),
+    getExternalWorkerDetail: sid => new Promise(resolve => { detailReqs.push({ sid, resolve }); }),
+    clearExternalWorkers: async opts => {
+      clearPayloads.push(opts ? { ...opts } : {});
+      return clearResult;
+    }
+  });
+  t.after(() => effects.forEach(entry => entry.cleanup?.()));
+  const flush = () => {
+    queued.forEach(({ effect, deps }, i) => {
+      const prev = effects[i];
+      if (deps && prev?.deps?.length === deps.length && deps.every((dep, j) => Object.is(dep, prev.deps[j]))) return;
+      prev?.cleanup?.();
+      effects[i] = { deps, cleanup: effect() };
+    });
+    queued = [];
+  };
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+
+  // Warm LRU detail cache for conv-c worker first
+  currentConvId = 'conv-c';
+  ui.renderSubagentWorkspace({ initialSessionId: cDone.sessionId, conversationId: 'conv-c', mode: 'docked' });
+  flush();
+  assert.equal(detailReqs.at(-1)?.sid, cDone.sessionId);
+  detailReqs.at(-1).resolve({ ok: true, session: { ...cDone, turns: [{ prompt: 'Cached C Prompt', steps: [] }] } });
+  await tick();
+
+  // Switch to conv-a: Overview and Docked pane share scoped clear button & error state even while aLive is running
+  currentConvId = 'conv-a';
+  const ovA = ui.renderOverviewExternalWorkers();
+  const dockA = ui.renderSubagentWorkspace({ initialSessionId: aLive.sessionId, conversationId: 'conv-a', mode: 'docked' });
+  assert.ok(ui.find(ovA, 'agy-external-overview-clear'), 'Overview shows clear button for conv-a even while aLive is running');
+  assert.ok(ui.find(dockA, 'agy-subws-clear'), 'Docked pane shows clear button for conv-a even while aLive is running');
+
+  // Failed clear surfaces shared error in conv-a Overview + Docked, but does NOT bleed into conv-c
+  ui.find(ovA, 'agy-external-overview-clear').props.onClick();
+  await tick();
+  assert.deepEqual(clearPayloads.at(-1), { conversationId: 'conv-a' });
+  assert.ok(ui.find(ui.renderOverviewExternalWorkers(), 'agy-external-overview-clear-error'));
+  assert.ok(ui.find(ui.renderSubagentWorkspace({ initialSessionId: aLive.sessionId, conversationId: 'conv-a', mode: 'docked' }), 'agy-subws-clear-error'));
+  currentConvId = 'conv-c';
+  assert.equal(ui.find(ui.renderOverviewExternalWorkers(), 'agy-external-overview-clear-error'), null, 'conv-a clear error must not bleed into conv-c');
+
+  // Successful scoped clear in conv-a keeps aLive selected, clears aDone, and leaves conv-c's cached LRU detail warm!
+  currentConvId = 'conv-a';
+  clearResult = { ok: true, active: [aLive], recent: [] };
+  ui.find(ui.renderOverviewExternalWorkers(), 'agy-external-overview-clear').props.onClick();
+  await tick();
+  const ovAfter = ui.renderOverviewExternalWorkers();
+  const dockAfter = ui.renderSubagentWorkspace({ initialSessionId: aLive.sessionId, conversationId: 'conv-a', mode: 'docked' });
+  assert.equal(ui.find(ovAfter, 'agy-external-worker-row-sub_a_done'), null);
+  assert.ok(ui.find(ovAfter, 'agy-external-worker-row-sub_a_live'));
+  assert.equal(ui.find(dockAfter, 'agy-subws-side-row-sub_a_done'), null);
+  assert.equal(ui.find(dockAfter, 'agy-subws-side-row-sub_a_live').props['data-active'], 'true');
+
+  // Switching back to conv-c immediately renders Cached C Prompt from LRU cache without loading flash
+  currentConvId = 'conv-c';
+  const dockC = ui.renderSubagentWorkspace({ initialSessionId: cDone.sessionId, conversationId: 'conv-c', mode: 'docked' });
+  assert.equal(ui.collectText(ui.find(dockC, 'agy-subws-prompt-0')), 'Cached C Prompt', 'Clearing conv-a must not evict conv-c cached detail');
+  assert.equal(ui.find(dockC, 'agy-subws-loading'), null);
 });

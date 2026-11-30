@@ -8874,30 +8874,50 @@ test('v2.18.0 native-ui env exposes External Subagents RPC & navigation helpers 
 test('overview mounts OverviewExternalWorkers between progress and overviewQuota only when externalSubagents is enabled', async () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-ov-ext';
-  const children = [];
   let insertCount = 0;
   let env = null;
-  const syncSiblings = () => {
-    for (let i = 0; i < children.length; i++) children[i].nextSibling = children[i + 1] || null;
+  let floating = true;
+  const makeNode = (className = '') => {
+    const attrs = new Map(), css = new Map();
+    return {
+      isConnected: true, className, dataset: {}, children: [],
+      contains(node) { return this === node || this.children.some(child => child.contains?.(node)); },
+      setAttribute: (key, value) => attrs.set(key, value),
+      hasAttribute: key => attrs.has(key),
+      removeAttribute: key => attrs.delete(key),
+      style: { setProperty: (k, v) => css.set(k, v), getPropertyValue: k => css.get(k), removeProperty: k => css.delete(k) },
+      insertBefore(node, before) {
+        insertCount++;
+        if (node.parentElement) node.remove();
+        assert.ok(!before || this.children.includes(before), 'reference node must share the parent');
+        this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, node);
+        node.parentElement = this;
+        node.isConnected = true;
+        const sync = () => this.children.forEach((child, i) => { child.nextSibling = this.children[i + 1] || null; });
+        node.remove = () => {
+          this.children.splice(this.children.indexOf(node), 1);
+          node.isConnected = false;
+          node.parentElement = null;
+          sync();
+        };
+        sync();
+      }
+    };
   };
-  const overview = {
-    isConnected: true,
-    insertBefore(node, before) {
-      insertCount++;
-      const idx = children.indexOf(node);
-      if (idx >= 0) children.splice(idx, 1);
-      node.isConnected = true;
-      node.remove = () => {
-        const pos = children.indexOf(node);
-        if (pos >= 0) children.splice(pos, 1);
-        node.isConnected = false;
-        syncSiblings();
-      };
-      if (before && children.includes(before)) children.splice(children.indexOf(before), 0, node);
-      else children.push(node);
-      syncSiblings();
-    }
-  };
+  const overview = makeNode('flex flex-col');
+  const toolbar = makeNode(), trigger = makeNode(), row = makeNode(), sash = makeNode();
+  let nativeRows = [row];
+  const triggerWrap = makeNode();
+  const body = makeNode('overflow-y-auto');
+  const intermediate = makeNode('flex flex-col');
+  overview.insertBefore(toolbar, null);
+  toolbar.insertBefore(trigger, null);
+  overview.insertBefore(sash, null);
+  overview.insertBefore(row, null);
+  overview.querySelector = sel => sel === '[data-testid="overview-panel-customize-trigger"]' ? trigger : null;
+  overview.querySelectorAll = sel => sel.includes('overview-panel-row-') ? nativeRows : [];
+  overview.getBoundingClientRect = () => ({ top: 93 });
+  overview.closest = sel => floating && sel.includes('overview-panel-host-overlay') ? overview : null;
   let observerCb = null;
   let scheduled = null;
   p.context.MutationObserver = class {
@@ -8935,18 +8955,70 @@ test('overview mounts OverviewExternalWorkers between progress and overviewQuota
   vm.runInContext(source, p.context);
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
-  assert.equal(children.map(c => c.dataset.agyPowertoolsRoot).join(','), 'progress,overview-external-workers,overview-quota');
-  const stableCount = insertCount;
-  for (let i = 0; i < 4; i++) {
+  const kinds = node => node.children.map(c => c.dataset.agyPowertoolsRoot).filter(Boolean);
+  const all = ['progress', 'overview-external-workers', 'overview-quota'];
+  assert.deepEqual(kinds(overview), all);
+  const pin = toolbar.children[0];
+  assert.deepEqual(toolbar.children, [pin, trigger]);
+  assert.deepEqual(kinds(toolbar), ['overview-pin']);
+  assert.ok(overview.hasAttribute('data-agy-ov-scroll'));
+  assert.ok(toolbar.hasAttribute('data-agy-ov-toolbar'));
+  assert.equal(sash.hasAttribute('data-agy-ov-toolbar'), false);
+  assert.ok(overview.hasAttribute('data-agy-ov-floating'));
+  assert.equal(overview.style.getPropertyValue('--pt-ov-top'), '93px');
+  const css = p.nodes.find(el => el.dataset?.agyDensityStyle === '')?.textContent || '';
+  assert.match(css, /data-agy-ov-scroll[^}]*flex:1 1 auto;min-height:0[^;]*;overflow-y:auto[^;]*;overscroll-behavior:contain/);
+  assert.match(css, /max-block-size:calc\(100vh - var\(--pt-ov-top,72px\) - 16px\)/);
+  floating = false;
+  overview.insertBefore(intermediate, null);
+  intermediate.insertBefore(body, null);
+  body.insertBefore(row, null);
+  body.scrollHeight = body.clientHeight = 120;
+  const remount = () => {
     observerCb?.([{ target: { closest: () => null } }]);
     scheduled?.();
-  }
+  };
+  toolbar.insertBefore(triggerWrap, null);
+  triggerWrap.insertBefore(trigger, null);
+  remount();
+  assert.ok(toolbar.hasAttribute('data-agy-ov-toolbar') === false, 'separate scroll body leaves toolbar outside scroll');
+  assert.deepEqual(kinds(triggerWrap), ['overview-pin']);
+  row.remove();
+  nativeRows = [];
+  remount();
+  assert.deepEqual(kinds(body), all, 'empty native body remains the scroll host');
+  assert.ok(body.hasAttribute('data-agy-ov-native-scroll'));
+  body.remove();
+  remount();
+  assert.ok(toolbar.hasAttribute('data-agy-ov-toolbar'), 'outer toolbar is sticky despite nested trigger');
+  assert.equal(triggerWrap.hasAttribute('data-agy-ov-toolbar'), false);
+  assert.deepEqual(kinds(triggerWrap), ['overview-pin']);
+  intermediate.insertBefore(body, null);
+  body.insertBefore(row, body.children[0]);
+  nativeRows = [row];
+  remount();
+  assert.deepEqual(kinds(body), all);
+  assert.equal(body.children[0], row);
+  assert.deepEqual(kinds(overview), []);
+  assert.deepEqual(toolbar.children, [triggerWrap]);
+  assert.equal(overview.hasAttribute('data-agy-ov-floating'), false);
+  assert.equal(overview.hasAttribute('data-agy-ov-scroll'), false);
+  assert.ok(intermediate.hasAttribute('data-agy-ov-flex'));
+  assert.ok(body.hasAttribute('data-agy-ov-native-scroll'));
+  const stableCount = insertCount;
+  for (let i = 0; i < 4; i++) remount();
   assert.equal(insertCount, stableCount, 'Repeated mount cycles must cause zero insertBefore ping-pong');
 
   // Turning externalSubagents off unmounts overview-external-workers cleanly
   await env.change({ externalSubagents: false });
-  assert.equal(children.map(c => c.dataset.agyPowertoolsRoot).join(','), 'progress,overview-quota');
+  assert.deepEqual(kinds(body), ['progress', 'overview-quota']);
+  await env.change({ externalSubagents: true });
+  assert.deepEqual(kinds(body), all);
   p.context.__agyPowertools.dispose();
+  assert.deepEqual(body.children, [row]);
+  assert.deepEqual(toolbar.children, [triggerWrap]);
+  assert.deepEqual(triggerWrap.children, [trigger]);
+  assert.equal(body.hasAttribute('data-agy-ov-native-scroll'), false);
 });
 
 test('docked aux pane split mounts inside aux-pane-split, respects width persistence & native aux overlay, and cleans up on close/toggle/dispose', async () => {
