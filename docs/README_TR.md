@@ -215,6 +215,23 @@ Her ayar **Powertools -> Ayarlar** altında canlı olarak uygulanır ve otomatik
 <a id="surum-notlari"></a>
 ## Sürüm Notları
 
+### v2.19.1
+
+**Yeni Özellikler**
+- `custom-css` Varsayılan olarak kapalı, kalıcı ve anında yeniden yüklenen Özel CSS düzenleyicisi (`custom.css`) ile AI istem yardımcısı eklendi (#184 / PR #187, teşekkürler `@csszyft`)
+- `subagent` Metin seçiminde açılan yüzen "Alıntıla" düğmesi ve devam mesajı giriş kutusu alıntı etiketleri, yerel daraltılabilir araç grupları, 24 öğelik LRU ayrıntı önbelleği ve tamamlananları temizleme düğmesi eklendi (PR #185, teşekkürler `@csszyft`)
+- `subagent` Kalp atışı zaman aşımı/yeniden deneme destekli 4 protokollü Direct-API SSE akışı ve model bağlam penceresi kataloğuyla otomatik bağlam sıkıştırma eklendi (PR #185, teşekkürler `@csszyft`)
+- `turn-meta` Bağımsız manuel `/compact` tur maliyeti kullanıcı balonunun altında sağa hizalı olarak gösterildi ve sıkıştırma tahminlerini bozmamak için boş, başarısız veya 429 yanıtları filtrelendi (PR #190, teşekkürler `@csszyft`)
+- `updates` **Ayarlar -> Hakkında** bölümündeki sürüm notları `docs/README_<LANG>.md` dosyalarından 12 dilin tamamı için iki dilli geri dönüş ve engellemeyen tembel yükleme desteğiyle yerelleştirildi (PR #198, teşekkürler `@nhattuan612`)
+
+**Hata Düzeltmeleri**
+- `update` Sürümler arası paket doğrulaması (`crossVersion`) ayrıştırıldı, "İndiriliyor..." durumunda takılı kalmak yerine güncelleme hatalarının doğrudan gösterilmesi sağlandı, `update-worker.log` ile ölü çalışan hızlı hata tespiti eklendi ve indirme güncelleme şeridine kapatma düğmesi yerleştirildi (#177, #193, #197 / PR #191, teşekkürler `@jakero`)
+- `subagent` Sağdaki Powertools alt ajan genel bakışı ve sabitlenmiş yan panel kesin biçimde etkin sohbete kapsamlandırıldı (boş oturum geçişlerinde otomatik gizleme, sohbet başına geri yükleme ve satır içi "Mevcut / Tümü" geçişiyle), eşzamanlı üst oturum ilişkilendirmesi güçlendirildi, kullanıcı balonu köşe kırpılması ile flex yatay taşması düzeltildi ve "Alıntıla" ile "Web Araması" için satır içi SVG simgeleri kullanıldı
+- `subagent` Windows npm genel `codex.exe` shim algılaması Store MSIX ACL ipucuyla düzeltildi (#176 / PR #186, teşekkürler `@GavinYeow123`), sabit kodlanmış `maxTokens` üst sınırları boş akıl yürütme korumasıyla kaldırıldı (PR #178, teşekkürler `@csszyft`), Gemini `thoughtSignature` ile yerel `functionCall.id` alanları açık `syntheticId` etiketiyle korundu (#181 / PR #194, teşekkürler `@BigApple12138`) ve doğrudan `http://` özel AI sağlayıcı uç noktalarına izin verildi (#201)
+- `ssh` & `translate` `lib/native-client.js` içindeki eksik `reconnectSshWindow` dışa aktarımı (#170 / PR #171, teşekkürler `@qimengdunjia`), `lib/translator.mjs` içindeki `useCache`/`kind: 'title'` ve Sidecar ayar senkronizasyonu geri yüklendi (PR #175, teşekkürler `@everlst`)
+- `accounts` Windows yeniden başlatma güvenliği güçlendirildi (Junction/reparse-point denetimleri, makbuz doğrulaması, `runSwitchExclusive` kilidi, Win32 `1168` ayrımı) ve hesap değiştirme yeniden başlatmalarında gönderilmemiş giriş kutusu taslakları VBScript olmadan korundu (#188 / PR #189, teşekkürler `@csszyft`)
+- `ui` & `i18n` Beta Ayarları bölüm başlıklarındaki yinelemeler ("Çeviri" / "Yardım ve ajanlar") kaldırıldı, QuickPopover Ayarları flex-shrink kırpılması ile tüm dillerde "İstekler" tablosundaki zaman damgası/model sütunu çakışması düzeltildi (PR #199, teşekkürler `@jakero`) ve 12 dilin tamamındaki eksik yerel arayüz çevirileri tamamlandı (PR #192, teşekkürler `@Assistest`)
+
 ### v2.19.0
 
 **Yeni Özellikler**

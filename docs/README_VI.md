@@ -229,6 +229,23 @@ Mọi thiết lập áp dụng trực tiếp trong **Powertools -> Cài đặt**
 <a id="lich-su-phien-ban"></a>
 ## Lịch sử phiên bản
 
+### v2.19.1
+
+**Tính năng mới**
+- `custom-css` Bổ sung trình chỉnh sửa CSS tùy chỉnh (`custom.css`) dạng chọn tham gia (mặc định tắt), lưu bền vững, nạp lại tức thì và kèm trình trợ giúp prompt AI (#184 / PR #187, cảm ơn `@csszyft`)
+- `subagent` Bổ sung nút nổi "Trích dẫn" khi bôi đen văn bản kèm thẻ chip trích dẫn ở ô nhập tiếp theo, nhóm công cụ thu gọn gốc, bộ nhớ đệm chi tiết LRU 24 mục và nút xóa tác vụ đã hoàn thành (PR #185, cảm ơn `@csszyft`)
+- `subagent` Bổ sung luồng SSE qua API trực tiếp cho cả 4 giao thức với thời gian chờ/thử lại theo tín hiệu nhịp tim (heartbeat) và nén ngữ cảnh tự động dựa trên danh mục cửa sổ ngữ cảnh theo mô hình (PR #185, cảm ơn `@csszyft`)
+- `turn-meta` Hiển thị chi phí lượt `/compact` thủ công độc lập căn phải ngay dưới bong bóng người dùng và lọc bỏ các lần sinh trống, thất bại hoặc lỗi 429 để tránh làm lệch ước tính nén ngữ cảnh (PR #190, cảm ơn `@csszyft`)
+- `updates` Bản địa hóa ghi chú phát hành trong **Cài đặt -> Giới thiệu** trên toàn bộ 12 ngôn ngữ từ `docs/README_<LANG>.md` với cơ chế dự phòng song ngữ và tải trì hoãn không chặn giao diện (PR #198, cảm ơn `@nhattuan612`)
+
+**Sửa lỗi**
+- `update` Tách rời bước xác thực gói liên phiên bản (`crossVersion`), hiển thị trực tiếp lỗi cập nhật thay vì treo ở trạng thái "Đang tải xuống...", bổ sung `update-worker.log` cùng cơ chế báo lỗi nhanh khi worker dừng đột ngột và thêm nút đóng cho biểu ngữ đang tải cập nhật (#177, #193, #197 / PR #191, cảm ơn `@jakero`)
+- `subagent` Giới hạn chặt chẽ phần tổng quan tác nhân phụ Powertools bên phải và khung bên gắn cố định theo đúng hội thoại đang mở (tự động ẩn khi chuyển sang phiên trống kèm khôi phục theo từng hội thoại và nút chuyển nội tuyến "Hiện tại / Tất cả"), gia cố cơ chế gán phiên cha khi chạy song song, sửa lỗi cắt góc bong bóng người dùng và tràn ngang flex, đồng thời dùng biểu tượng SVG nội tuyến cho "Trích dẫn" và "Tìm kiếm web"
+- `subagent` Sửa lỗi phát hiện tệp shim `codex.exe` toàn cục của npm trên Windows kèm gợi ý ACL cho Store MSIX (#176 / PR #186, cảm ơn `@GavinYeow123`), gỡ bỏ giới hạn `maxTokens` cố định kèm lớp bảo vệ tránh suy nghĩ rỗng (PR #178, cảm ơn `@csszyft`), giữ nguyên `thoughtSignature` của Gemini và `functionCall.id` gốc với gắn thẻ `syntheticId` tường minh (#181 / PR #194, cảm ơn `@BigApple12138`), và cho phép điểm cuối `http://` trực tiếp cho nhà cung cấp AI tùy chỉnh (#201)
+- `ssh` & `translate` Khôi phục hàm xuất `reconnectSshWindow` bị thiếu trong `lib/native-client.js` (#170 / PR #171, cảm ơn `@qimengdunjia`), `useCache`/`kind: 'title'` trong `lib/translator.mjs` và đồng bộ cài đặt Sidecar (PR #175, cảm ơn `@everlst`)
+- `accounts` Gia cố bảo mật khởi chạy lại trên Windows (kiểm tra Junction/reparse-point, xác thực biên nhận, khóa loại trừ `runSwitchExclusive`, phân biệt mã lỗi Win32 `1168`) và giữ lại bản nháp chưa gửi trong ô nhập liệu qua các lần khởi chạy lại khi đổi tài khoản mà không dùng VBScript (#188 / PR #189, cảm ơn `@csszyft`)
+- `ui` & `i18n` Loại bỏ tiêu đề mục bị trùng trong Cài đặt Beta ("Dịch thuật" / "Hỗ trợ & Tác nhân"), sửa lỗi cắt xén do flex-shrink trong Cài đặt QuickPopover, sửa lỗi chồng lấn cột thời gian và mô hình trên bảng Request ở mọi ngôn ngữ (PR #199, cảm ơn `@jakero`) và bổ sung đầy đủ các bản dịch giao diện gốc còn thiếu trên cả 12 ngôn ngữ (PR #192, cảm ơn `@Assistest`)
+
 ### v2.19.0
 
 **Tính năng mới**

@@ -113,7 +113,7 @@
 - **Overview progress and taskbar unread badges**: Parses native step checklists in Overview with a 3D particle orb, 20-dot progress bar, collapsible quotas, narrow-window pinning, and single-line subagent stats; shows `(N)` unread counts in the window title when background chats finish.
 - **Multi-account switching and no-TUN proxy (off by default)**: Isolates multiple Google accounts locally via Windows Credential Manager, macOS Keychain, or Linux Secret Service (with optional auto-switch on depletion); routes only Antigravity through HTTP/SOCKS5 with one-click proxy auto-detection, connectivity testing, and Force HTTP/1.1.
 - **SSH remote and WSL2 support**: Reads remote session and dashboard telemetry in desktop `SSH` windows over local OpenSSH without installing anything on the server; handles Windows + WSL2 cross-system CDP bridging (NAT and Mirrored), credential isolation, and relaunches.
-- **Experimental AI features (off by default)**: Includes **Subagents (Powertools)** (delegate local repository tasks via official MCP to local OpenAI Codex or custom provider models with a docked side pane, full-screen workspace, context ring, speed telemetry, and provider-native web search), Thinking translation (built-in login-free translation or custom AI streaming, bilingual view, optional step summary translation), composer `Tab` intent prediction, and multi-protocol custom providers (OpenAI, OpenAI Responses, Anthropic, Gemini).
+- **Experimental AI features (off by default)**: Includes **Subagents (Powertools)** (delegate local repository tasks via official MCP to local OpenAI Codex or custom provider models with per-conversation scoping, selection Quote chips, native collapsible tool groups, 4-protocol SSE streaming, automatic context compaction, docked side pane, full-screen workspace, and provider-native web search), Thinking translation (built-in login-free translation or custom AI streaming, bilingual view, optional step summary translation), auto-translate new conversation titles, composer `Tab` intent prediction, and multi-protocol custom providers (OpenAI, OpenAI Responses, Anthropic, Gemini over `http://` or `https://`).
 
 ---
 
@@ -192,6 +192,7 @@ Every option applies live across the 6 categorized tabs in **Powertools -> Setti
 | Local font and weight | Client defaults | Search local fonts and set independent font weight (built-in terminal keeps client font) |
 | Compact layout | On | Tightens line height (`1.4`), block spacing, and tool rows while keeping client font size |
 | Tint user message bubbles | Off | Adds tint and border to user bubbles (Accent, 5 presets, custom color, `10%-100%` blend slider) |
+| Custom CSS | Off | Saves local `custom.css` preserved across plugin updates with hot reload and one-click AI prompt helper |
 | Titlebar quick overview | Off | Adds a top-right titlebar trigger to open the full 6-tab popover over your current chat |
 
 ### Motion & Sidebar
@@ -243,9 +244,10 @@ Every option applies live across the 6 categorized tabs in **Powertools -> Setti
 | Setting | Default | Description |
 | --- | --- | --- |
 | Thinking translation | Off | Translates thinking blocks via built-in free engine or custom AI model (translated-only or bilingual, optional step summary translation) |
+| Auto-translate new conversation titles | Off | Translates auto-generated non-target-language titles of new conversations without touching history or user edits |
 | Composer intent prediction | Off | Shows inline `Tab` follow-up suggestions in idle empty composers (requires a custom AI model) |
-| Subagents (Powertools) | Off | Delegates local repository tasks via official MCP to local OpenAI Codex (dynamic models & per-model reasoning effort) or custom providers, with docked pane, native tab, and full-screen workspace |
-| Custom providers & model selection | - | Manage OpenAI, OpenAI Responses, Anthropic, and Gemini providers and assign models per task |
+| Subagents (Powertools) | Off | Delegates local repository tasks via official MCP to local OpenAI Codex or custom providers with per-session isolation, selection quote chips, collapsible tool groups, 4-protocol SSE streaming, and auto-compaction |
+| Custom providers & model selection | - | Manage OpenAI, OpenAI Responses, Anthropic, and Gemini providers (`http://` and `https://`) and assign models per task |
 
 ### Environment variables & paths
 
@@ -262,6 +264,27 @@ Every option applies live across the 6 categorized tabs in **Powertools -> Setti
 ---
 
 ## Changelog
+
+### v2.19.1
+
+**Features**
+- `custom-css` Add an opt-in (off by default) persistent hot-reloaded Custom CSS editor (`custom.css`) under General settings with inline recovery tip and AI prompt helper (#184 / PR #187, thanks `@csszyft`)
+- `subagent` Add a floating selection Quote pill and follow-up composer quote chips, native collapsible tool groups, a 24-item LRU detail cache, and clear-completed controls in Subagent Workspace (PR #185, thanks `@csszyft`)
+- `subagent` Upgrade Direct-API subagents to 4-protocol SSE streaming with heartbeat timeouts and transient retries, plus a model context window catalog and automatic context compaction (PR #185, thanks `@csszyft`)
+- `turn-meta` Display standalone manual `/compact` turn cost right-aligned under the user bubble and filter empty/failed/429 generations from skewing compaction estimates (PR #190, thanks `@csszyft`)
+- `updates` Localize release notes in Settings -> About across all 12 languages from `docs/README_<LANG>.md` with bilingual fallback and non-blocking lazy loading (PR #198, thanks `@nhattuan612`)
+
+**Bug Fixes**
+- `update` Decouple cross-version package validation (`crossVersion`), surface update errors instead of hanging on "Downloading...", add `update-worker.log` and dead-worker fast-fail, and add a close button to the downloading banner (#177 / #193 / #197 / PR #191, thanks `@jakero`)
+- `subagent` Strictly scope right-hand Powertools subagents and docked pane per active conversation (auto-hiding on empty sessions with per-chat restore and Current/All toggle), harden concurrent parent attribution, fix user bubble corner clipping and flex horizontal overflow, and render inline SVG Quote and Web Search icons
+- `subagent` Fix Windows npm global `codex.exe` shim detection with Store MSIX ACL hints (#176 / PR #186, thanks `@GavinYeow123`), remove hardcoded `maxTokens` caps with empty-reasoning guards (PR #178, thanks `@csszyft`), preserve Gemini `thoughtSignature` and native `functionCall.id` with explicit `syntheticId` tagging (#181 / PR #194, thanks `@BigApple12138`), and allow direct `http://` custom provider endpoints (#201)
+- `ssh` / `translate` Restore missing `reconnectSshWindow` export (#170 / PR #171, thanks `@qimengdunjia`), translator `useCache`/`kind: 'title'` options, and sidecar settings sync plus `paths.home` propagation (PR #175, thanks `@everlst`)
+- `accounts` Harden Windows account-switch relaunches (Junction/reparse-point blocking, receipt validation, `runSwitchExclusive` mutex, Win32 `1168` error handling) and preserve unsent composer drafts across relaunches without VBScript (#188 / PR #189, thanks `@csszyft`)
+- `ui` / `i18n` Prevent Requests table timestamp and model column overlap across locales (PR #199, thanks `@jakero`), complete missing native UI translations across all 12 languages (PR #192, thanks `@Assistest`), and prevent QuickPopover Settings cards from flex-shrink clipping
+
+**Improvements**
+- `settings` Group Beta Settings toggles under Translation and Assistance & agents to remove redundant outer section headings
+- `updates` Keep background `update.autoCheck` non-blocking, prevent stale-closure clobbering across language switches, and add TTL negative caching plus in-flight deduplication for localized release notes
 
 ### v2.19.0
 

@@ -224,6 +224,23 @@ sh ./install.sh
 
 ## 변경 이력
 
+### v2.19.1
+
+**새 기능**
+- `custom-css` 기본 꺼짐 선택형으로 영구 저장 및 핫 리로드를 지원하는 사용자 지정 CSS 편집기(`custom.css`)와 AI 프롬프트 도우미를 추가 (#184 / PR #187, `@csszyft` 감사)
+- `subagent` 텍스트 선택 시 표시되는 플로팅「인용」버튼과 후속 입력창 인용 칩, 네이티브 접이식 도구 그룹, 24개 항목 LRU 상세 캐시 및 완료 항목 정리 버튼을 추가 (PR #185, `@csszyft` 감사)
+- `subagent` 하트비트 타임아웃과 재시도를 지원하는 4대 프로토콜 Direct-API SSE 스트리밍 및 모델 컨텍스트 창 카탈로그 기반 자동 컨텍스트 압축을 추가 (PR #185, `@csszyft` 감사)
+- `turn-meta` 단독 수동 `/compact` 턴 비용을 사용자 말풍선 아래 오른쪽 정렬로 표시하고 빈 응답, 실패, 429 생성 기록을 걸러내어 압축 추정치 왜곡을 방지 (PR #190, `@csszyft` 감사)
+- `updates` **설정 -> 정보**의 릴리스 노트를 `docs/README_<LANG>.md`에서 전체 12개 언어로 현지화하고 이중 언어 폴백 및 비차단 지연 로딩을 지원 (PR #198, `@nhattuan612` 감사)
+
+**버그 수정**
+- `update` 버전 간 패키지 검증(`crossVersion`)을 분리하고「다운로드 중...」상태에서 멈추는 대신 업데이트 오류를 직접 표시하며, `update-worker.log` 및 워커 비정상 종료 시 빠른 실패 처리와 다운로드 배너 닫기 버튼을 추가 (#177, #193, #197 / PR #191, `@jakero` 감사)
+- `subagent` 오른쪽 Powertools 서브에이전트 개요와 도킹 사이드바를 현재 활성 대화로 엄격히 제한(빈 세션 전환 시 자동 숨김, 대화별 상태 복원 및 인라인「현재 / 전체」전환 지원)하고, 동시 상위 세션 귀속 판별을 강화하며, 사용자 말풍선 모서리 잘림과 Flex 가로 넘침을 수정하고「인용」및「웹 검색」에 인라인 SVG 아이콘을 적용
+- `subagent` Windows npm 전역 `codex.exe` 심(shim) 감지를 수정하고 Store MSIX ACL 안내를 추가(#176 / PR #186, `@GavinYeow123` 감사), 하드코딩된 `maxTokens` 상한을 제거하고 빈 추론 보호를 적용(PR #178, `@csszyft` 감사), Gemini `thoughtSignature`와 네이티브 `functionCall.id`를 명시적 `syntheticId` 태그와 함께 보존(#181 / PR #194, `@BigApple12138` 감사), 그리고 직접 `http://` 사용자 지정 AI 제공자 엔드포인트를 허용 (#201)
+- `ssh` & `translate` `lib/native-client.js`에서 누락된 `reconnectSshWindow` 내보내기(#170 / PR #171, `@qimengdunjia` 감사), `lib/translator.mjs`의 `useCache`/`kind: 'title'`, 그리고 Sidecar 설정 동기화를 복원 (PR #175, `@everlst` 감사)
+- `accounts` Windows 재시작 보안을 강화(Junction/재분석 지점 검사, 영수증 검증, `runSwitchExclusive` 뮤텍스, Win32 `1168` 오류 구분)하고 VBScript 없이 계정 전환 재시작 후에도 미전송 입력창 초안을 보존 (#188 / PR #189, `@csszyft` 감사)
+- `ui` & `i18n` Beta 설정의 중복 섹션 제목(「번역」/「지원 및 에이전트」)을 제거하고, QuickPopover 설정의 flex-shrink 잘림 및 모든 언어의「요청」표에서 타임스탬프 열과 모델 열 겹침 문제를 수정(PR #199, `@jakero` 감사)했으며, 전체 12개 언어에서 누락된 네이티브 UI 번역을 보완 (PR #192, `@Assistest` 감사)
+
 ### v2.19.0
 
 **새 기능**

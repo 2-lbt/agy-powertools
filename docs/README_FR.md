@@ -224,6 +224,23 @@ Chaque réglage s'applique en temps réel dans **Powertools -> Paramètres** et 
 
 ## Historique des versions
 
+### v2.19.1
+
+**Nouveautés**
+- `custom-css` Ajoute un éditeur de CSS personnalisé (`custom.css`) optionnel (désactivé par défaut), persistant et rechargé à chaud, accompagné d'un assistant de prompts IA (#184 / PR #187, merci `@csszyft`)
+- `subagent` Ajoute un bouton flottant « Citer » sur la sélection avec des puces de citation dans la zone de suivi, des groupes d'outils repliables natifs, un cache LRU de détails de 24 entrées et un bouton pour effacer les tâches terminées (PR #185, merci `@csszyft`)
+- `subagent` Ajoute le streaming SSE Direct-API sur les 4 protocoles avec délais d'expiration/relances par heartbeat ainsi que la compaction automatique du contexte avec catalogue des fenêtres de contexte par modèle (PR #185, merci `@csszyft`)
+- `turn-meta` Affiche le coût des tours manuels autonomes `/compact` aligné à droite sous la bulle utilisateur et filtre les générations vides, en échec ou 429 pour éviter de fausser les estimations de compaction (PR #190, merci `@csszyft`)
+- `updates` Localise les notes de version dans **Paramètres -> À propos** pour les 12 langues depuis `docs/README_<LANG>.md` avec repli bilingue et chargement différé non bloquant (PR #198, merci `@nhattuan612`)
+
+**Corrections**
+- `update` Découple la validation de paquet inter-versions (`crossVersion`), affiche les erreurs de mise à jour au lieu de rester bloqué sur « Téléchargement... », ajoute `update-worker.log` avec échec rapide en cas de worker mort, et ajoute un bouton de fermeture à la bannière de téléchargement (#177, #193, #197 / PR #191, merci `@jakero`)
+- `subagent` Restreint strictement l'aperçu droit et le volet ancré des sous-agents Powertools à la conversation active (masquage automatique lors du passage à une session vide, restauration par conversation et bascule intégrée « Actuelle / Tout »), renforce l'attribution concurrente à la session parente, corrige le rognage des coins des bulles utilisateur ainsi que le débordement horizontal flex, et remplace les icônes de « Citer » et « Recherche web » par des SVG intégrés
+- `subagent` Corrige la détection du shim npm global `codex.exe` sous Windows avec indication ACL Store MSIX (#176 / PR #186, merci `@GavinYeow123`), supprime les plafonds `maxTokens` codés en dur avec protection contre le raisonnement vide (PR #178, merci `@csszyft`), préserve `thoughtSignature` de Gemini et `functionCall.id` natif avec marquage explicite `syntheticId` (#181 / PR #194, merci `@BigApple12138`), et autorise les points de terminaison `http://` directs pour les fournisseurs IA personnalisés (#201)
+- `ssh` & `translate` Restaure l'export manquant `reconnectSshWindow` dans `lib/native-client.js` (#170 / PR #171, merci `@qimengdunjia`), `useCache`/`kind: 'title'` dans `lib/translator.mjs` ainsi que la synchronisation des paramètres Sidecar (PR #175, merci `@everlst`)
+- `accounts` Renforce la sécurité du redémarrage sous Windows (vérifications Junction/point d'analyse, validation des reçus, mutex `runSwitchExclusive`, distinction du code Win32 `1168`) et préserve les brouillons non envoyés de la zone de saisie lors des redémarrages de changement de compte sans VBScript (#188 / PR #189, merci `@csszyft`)
+- `ui` & `i18n` Supprime les en-têtes de section dupliqués dans les paramètres Beta (« Traduction » / « Assistance et agents »), corrige le rognage lié à flex-shrink dans les paramètres QuickPopover, corrige le chevauchement des colonnes d'horodatage et de modèle dans le tableau « Requêtes » sur toutes les langues (PR #199, merci `@jakero`), et complète les traductions manquantes de l'interface native pour les 12 langues (PR #192, merci `@Assistest`)
+
 ### v2.19.0
 
 **Nouveautés**
