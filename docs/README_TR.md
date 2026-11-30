@@ -215,6 +215,13 @@ Her ayar **Powertools -> Ayarlar** altında canlı olarak uygulanır ve otomatik
 <a id="surum-notlari"></a>
 ## Sürüm Notları
 
+### v2.19.3
+
+**Hata Düzeltmeleri**
+- `sync` `set-dir --disable` veya `add-ssh --disable` verildiğinde `scripts/sync.mjs` betiğinin anında eşitleme çalıştırması düzeltildi; eşitleme koordinatöründe yerel anlık görüntü dışa aktarımları sıraya alındı ve yayımlamadan önce etkinleştirme bayrağı ile yapılandırma sürümünün yeniden denetlenmesi sağlandı (#180, teşekkürler @csszyft)
+- `quota` Fiyatlandırılmamış model isteklerinin token sayıları, istek sayıları ve kontrol noktalarından düşürülmesi durdurularak yeni eklenen modellerin yanlış uzak kullanım farkı algılaması tetiklemesi önlendi; fiyatlandırma sağlanana kadar USD tahmini duraklatılırken token tahminleri etkin tutuldu (#182, teşekkürler @csszyft)
+- `subagent` Seri MCP dağıtımı altında anında engellemeyen başlatma ve durum denetimleri için `external_worker_run` içinde `waitMs: 0` ve `async: true` desteği eklendi; belirtilmeyen `cwd` değerinin eklenti kurulum dizinine geri dönmesi önlendi (#183, teşekkürler @GavinYeow123)
+
 ### v2.19.2
 
 **Yeni Özellikler**

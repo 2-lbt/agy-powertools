@@ -229,6 +229,13 @@ Mọi thiết lập áp dụng trực tiếp trong **Powertools -> Cài đặt**
 <a id="lich-su-phien-ban"></a>
 ## Lịch sử phiên bản
 
+### v2.19.3
+
+**Sửa lỗi**
+- `sync` Sửa lỗi `scripts/sync.mjs` vẫn chạy đồng bộ ngay lập tức khi truyền `set-dir --disable` hoặc `add-ssh --disable`; tuần tự hóa việc xuất bản chụp cục bộ trong bộ điều phối đồng bộ và kiểm tra lại cờ bật cùng phiên bản cấu hình trước khi xuất bản (#180, cảm ơn @csszyft)
+- `quota` Ngừng loại bỏ các yêu cầu từ mô hình chưa có giá khỏi bộ đếm token, bộ đếm yêu cầu và mốc kiểm tra để các mô hình mới thêm không kích hoạt nhầm phát hiện chênh lệch từ xa; giữ ước tính token hoạt động trong khi tạm dừng ngoại suy USD cho đến khi có bảng giá (#182, cảm ơn @csszyft)
+- `subagent` Hỗ trợ `waitMs: 0` và `async: true` trong `external_worker_run` để khởi chạy tức thì không chặn và kiểm tra trạng thái khi điều phối MCP tuần tự, đồng thời ngăn việc lược bỏ `cwd` tự quay về thư mục cài đặt plugin (#183, cảm ơn @GavinYeow123)
+
 ### v2.19.2
 
 **Tính năng mới**

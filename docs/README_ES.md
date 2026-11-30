@@ -224,6 +224,13 @@ Cada ajuste se aplica al instante en **Powertools -> Configuración** y se guard
 
 ## Registro de cambios
 
+### v2.19.3
+
+**Correcciones**
+- `sync` Corrige que `scripts/sync.mjs` ejecutara una sincronización inmediata al pasar `set-dir --disable` o `add-ssh --disable`; serializa las exportaciones de instantáneas locales en el coordinador de sincronización y vuelve a comprobar el indicador de activación y la versión de configuración antes de publicar (#180, gracias a @csszyft)
+- `quota` Deja de descartar solicitudes de modelos sin precio de los conteos de tokens, conteos de solicitudes y puntos de control para que los modelos recién añadidos no activen falsas detecciones de brecha remota; mantiene activas las estimaciones de tokens mientras pausa la extrapolación en USD hasta que haya precios disponibles (#182, gracias a @csszyft)
+- `subagent` Admite `waitMs: 0` y `async: true` en `external_worker_run` para el inicio inmediato no bloqueante y consultas de estado bajo despacho MCP en serie, e impide que un `cwd` omitido recurra por defecto al directorio de instalación del plugin (#183, gracias a @GavinYeow123)
+
 ### v2.19.2
 
 **Novedades**

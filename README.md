@@ -266,6 +266,13 @@ sh ./install.sh
 
 ## 更新日志
 
+### v2.19.3
+
+**问题修复**
+- `sync` 修复 `scripts/sync.mjs` 使用 `set-dir --disable` 或 `add-ssh --disable` 时仍执行立即同步的问题；协调器现对快照写入做串行队列保护，并在写入前复核同步开关与配置版本（#180，感谢 @csszyft）
+- `quota` 修复未收录在价表中的新模型请求被跳过导致 Token 与请求数漏计及误判远端缺口的问题；周期含未定价请求时仍保留 Token 估算并暂停美元估算，价表补齐后自动恢复（#182，感谢 @csszyft）
+- `subagent` `external_worker_run` 支持 `waitMs: 0` 与 `async: true` 立即返回 `sessionId`，避免宿主串行派发 MCP 调用时多路子智能体排队等待；省略 `cwd` 时仅在所属会话工作区明确唯一时推断路径，不再回退至插件目录（#183，感谢 @GavinYeow123）
+
 ### v2.19.2
 
 **新功能**

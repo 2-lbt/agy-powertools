@@ -224,6 +224,13 @@ Alle Einstellungen greifen sofort unter **Powertools -> Einstellungen** und werd
 
 ## Changelog
 
+### v2.19.3
+
+**Fehlerbehebungen**
+- `sync` Behebt, dass `scripts/sync.mjs` bei Übergabe von `set-dir --disable` oder `add-ssh --disable` sofort eine Synchronisierung ausführte; der Sync-Koordinator verarbeitet lokale Snapshot-Exporte nun seriell und prüft vor der Veröffentlichung erneut Aktivierungsstatus und Konfigurationsversion (#180, danke an @csszyft)
+- `quota` Verhindert das Verwerfen von Anfragen unbepreister Modelle aus Token-Zählern, Anfragezählern und Checkpoints, sodass neu hinzugefügte Modelle keine falsche Remote-Lücken-Erkennung auslösen; Token-Schätzungen bleiben aktiv, während die USD-Hochrechnung pausiert, bis Preise vorliegen (#182, danke an @csszyft)
+- `subagent` Unterstützt `waitMs: 0` und `async: true` in `external_worker_run` für sofortigen nicht-blockierenden Start und Statusabfragen bei serieller MCP-Ausführung und verhindert, dass ein ausgelassenes `cwd` auf das Plugin-Installationsverzeichnis zurückfällt (#183, danke an @GavinYeow123)
+
 ### v2.19.2
 
 **Neue Funktionen**

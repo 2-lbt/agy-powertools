@@ -266,6 +266,13 @@ Every option applies live across the 6 categorized tabs in **Powertools -> Setti
 
 ## Changelog
 
+### v2.19.3
+
+**Bug Fixes**
+- `sync` Fix `scripts/sync.mjs` running an immediate sync when `set-dir --disable` or `add-ssh --disable` is passed; serialize local snapshot exports in the sync coordinator and re-check the enabled flag and config version before publishing (#180, thanks @csszyft)
+- `quota` Stop dropping unpriced model requests from token counts, request counts, and checkpoints so newly added models do not trigger false remote-gap detection; keep token estimates active while pausing USD extrapolation until pricing is available (#182, thanks @csszyft)
+- `subagent` Support `waitMs: 0` and `async: true` in `external_worker_run` for immediate non-blocking launch and status checks under serial MCP dispatch, and prevent omitted `cwd` from falling back to the plugin install directory (#183, thanks @GavinYeow123)
+
 ### v2.19.2
 
 **Features**

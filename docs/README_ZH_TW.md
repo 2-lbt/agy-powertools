@@ -224,6 +224,13 @@ sh ./install.sh
 
 ## 更新日誌
 
+### v2.19.3
+
+**問題修正**
+- `sync` 修正 `scripts/sync.mjs` 傳入 `set-dir --disable` 或 `add-ssh --disable` 時仍執行立即同步的問題；同步協調器現將本機快照匯出排入佇列循序處理，並於發布前重新確認啟用狀態與設定版本（#180，感謝 @csszyft）
+- `quota` 修正未收錄定價的新模型請求遭略過導致 Token 數、請求數與檢查點漏計及誤判遠端消耗缺口的問題；週期內含未定價請求時仍維持 Token 估算並暫停美元推算，待定價補齊後自動恢復（#182，感謝 @csszyft）
+- `subagent` `external_worker_run` 支援 `waitMs: 0` 與 `async: true` 以在序列式 MCP 派發下立即非阻塞啟動並查詢狀態，且省略 `cwd` 時不再回退至外掛安裝目錄（#183，感謝 @GavinYeow123）
+
 ### v2.19.2
 
 **新功能**
