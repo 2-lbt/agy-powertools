@@ -634,3 +634,311 @@ test('floating update banner exposes close button during installing states witho
 
   h.ctx.__agyPowertools.dispose();
 });
+
+test('About renders updateChannel selector, displays Beta badge for prerelease updates, resets stale notice/localizedMap on channel switch, and handles prerelease completed versions', async () => {
+  const states = [];
+  const effects = [];
+  const calls = [];
+  const changeCalls = [];
+  const syncedNotices = [];
+  let index = 0;
+  let currentOpts = { enabled: true, language: 'fr', updateChannel: 'stable', autoCheckUpdates: true, autoInstallUpdates: false };
+  let currentNotice = null;
+  let currentVersion = '2.19.1';
+  let statusReply = { status: 'idle' };
+  let checkReply = { status: 'available', version: '2.20.0-beta.1', channel: 'beta', prerelease: true, canInstall: true, notes: '## English Release Notes\n- Beta preview feature', releaseUrl: 'https://github.com/test/project/releases/tag/v2.20.0-beta.1' };
+  let localizeReply = { version: '2.20.0-beta.1', language: 'fr', notes: '- Aperçu bêta en français' };
+
+  const React = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    Fragment: 'fragment',
+    useState: initial => {
+      const n = index++;
+      if (!(n in states)) states[n] = typeof initial === 'function' ? initial() : initial;
+      return [states[n], value => { states[n] = typeof value === 'function' ? value(states[n]) : value; }];
+    },
+    useEffect: effect => effects.push(effect)
+  };
+  const context = vm.createContext({
+    React,
+    document: { createElement: () => ({ dataset: {}, remove() {} }), head: { append() {} } },
+    URL,
+    setInterval: () => 1,
+    clearInterval() {},
+    UP: 'row', TP: 'card', VP: 'section', Uy: 'button', XP: 'switch', k0: 'disclosure', dq: 'icon',
+    kT: 'menu', lT: 'menu-trigger', mT: 'menu-content', nT: 'menu-item'
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8'), context);
+
+  const panels = context.__agyPanels({
+    get version() { return currentVersion; },
+    project: { name: 'Agy Powertools' },
+    t: value => value,
+    options: () => currentOpts,
+    updateNotice: () => currentNotice,
+    syncUpdateNotice: next => {
+      syncedNotices.push(next);
+      currentNotice = next;
+    },
+    change: async patch => {
+      changeCalls.push(patch);
+      currentOpts = { ...currentOpts, ...patch };
+    },
+    request: async (method, payload) => {
+      calls.push({ method, payload });
+      if (method === 'update.check') return checkReply;
+      if (method === 'update.localizeNotes') return localizeReply;
+      return statusReply;
+    }
+  });
+
+  const expand = node => {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(expand);
+    if (typeof node.type === 'function') return expand(node.type({ ...(node.props || {}), children: node.children }));
+    const nextProps = { ...(node.props || {}) };
+    for (const k of ['label', 'description', 'rightElement']) {
+      if (nextProps[k] && typeof nextProps[k] === 'object') nextProps[k] = expand(nextProps[k]);
+    }
+    return { ...node, props: nextProps, children: (node.children || []).map(expand) };
+  };
+  const render = () => { index = 0; effects.length = 0; return expand(panels.About()); };
+  const find = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (node.props?.['data-testid'] === id) return node;
+    for (const value of [...(node.children || []), node.props?.label, node.props?.description, node.props?.rightElement]) {
+      for (const item of Array.isArray(value) ? value : [value]) {
+        const hit = find(item, id);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
+  const collectText = node => node == null || typeof node === 'boolean' ? '' : typeof node === 'string' || typeof node === 'number' ? String(node) : Array.isArray(node) ? node.map(collectText).join('') : typeof node === 'object' ? collectText(node.children) : '';
+
+  // 1. Update channel selector renders in About with Stable / Beta options
+  let tree = render();
+  const channelRow = find(tree, 'agy-setting-row-updateChannel');
+  assert.ok(channelRow, 'expected updateChannel row in About');
+  assert.ok(find(channelRow, 'agy-update-channel-select'));
+  const stableOpt = find(channelRow, 'agy-update-channel-select-stable');
+  const betaOpt = find(channelRow, 'agy-update-channel-select-beta');
+  assert.ok(stableOpt && betaOpt);
+  assert.equal(stableOpt.props.selected, true);
+  assert.equal(betaOpt.props.selected, false);
+  assert.doesNotMatch(collectText(channelRow), /[\u00b7\u2022\u2027\u30fb]/u);
+
+  // 2. Switching to Beta calls env.change({ updateChannel: 'beta' }) and clears stale notice
+  betaOpt.props.onClick();
+  await tick();
+  assert.deepEqual({ ...changeCalls.at(-1) }, { updateChannel: 'beta' });
+  assert.equal(syncedNotices.at(-1), null);
+
+  // 3. Checking on Beta shows prerelease Beta pill and caches localized notes under channel key
+  tree = render();
+  assert.equal(find(tree, 'agy-update-channel-select-beta').props.selected, true);
+  find(tree, 'agy-check-update').props.onClick();
+  await tick();
+  tree = render();
+  const betaBadge = find(tree, 'agy-about-prerelease-badge');
+  assert.ok(betaBadge, 'expected subtle Beta pill for prerelease update');
+  assert.equal(collectText(betaBadge), 'Beta');
+  assert.ok(collectText(find(tree, 'agy-update-status')).includes('2.20.0-beta.1'));
+  assert.doesNotMatch(collectText(find(tree, 'agy-update-status')), /[\u00b7\u2022\u2027\u30fb]/u);
+
+  // Trigger localized notes fetch for beta prerelease
+  effects[3]?.();
+  await tick();
+  tree = render();
+  assert.match(collectText(find(tree, 'agy-release-notes-body')), /Aperçu bêta/);
+
+  // 4. Switching back to Stable clears stale beta notice, hides Beta badge, and prevents stale localizedMap reuse
+  find(tree, 'agy-update-channel-select-stable').props.onClick();
+  await tick();
+  assert.deepEqual({ ...changeCalls.at(-1) }, { updateChannel: 'stable' });
+  assert.equal(syncedNotices.at(-1), null);
+  tree = render();
+  assert.equal(find(tree, 'agy-about-prerelease-badge'), null, 'switching channel must clear stale Beta pill');
+  assert.equal(find(tree, 'agy-install-update'), null, 'switching channel must clear stale beta install button');
+  assert.ok(find(tree, 'agy-check-update'));
+
+  // 5. Checking on Stable with non-prerelease update renders no Beta badge and requests fresh localized notes
+  checkReply = { status: 'available', version: '2.20.0', channel: 'stable', prerelease: false, canInstall: true, notes: '## English Release Notes\n- Stable release', releaseUrl: 'https://github.com/test/project/releases/tag/v2.20.0' };
+  localizeReply = { version: '2.20.0', language: 'fr', notes: '- Version stable en français' };
+  find(tree, 'agy-check-update').props.onClick();
+  await tick();
+  tree = render();
+  assert.equal(find(tree, 'agy-about-prerelease-badge'), null, 'stable release must not show Beta pill');
+  effects[3]?.();
+  await tick();
+  tree = render();
+  assert.match(collectText(find(tree, 'agy-release-notes-body')), /Version stable/);
+
+  // 6. Prerelease completed state comparison: 2.19.1 < 2.20.0-beta.1 keeps completed status; 2.20.0-beta.1 >= 2.20.0-beta.1 clears it
+  statusReply = { status: 'completed', version: '2.20.0-beta.1' };
+  effects[0]?.();
+  await tick();
+  tree = render();
+  assert.ok(find(tree, 'agy-install-status'), '2.19.1 < 2.20.0-beta.1 must NOT treat completed beta as stale');
+  currentVersion = '2.20.0-beta.1';
+  tree = render();
+  assert.equal(find(tree, 'agy-install-status'), null, 'running 2.20.0-beta.1 must treat completed 2.20.0-beta.1 as stale');
+});
+
+test('floating update banner shows Beta tag for prerelease updates, supports prerelease semver, and clears on channel switch', async () => {
+  const settings = { enabled: true, autoCheckUpdates: true, autoInstallUpdates: false, updateChannel: 'beta', language: 'zh-CN' };
+  let autoCheckReply = {
+    status: 'available',
+    version: '2.99.0-beta.1',
+    channel: 'beta',
+    prerelease: true,
+    canInstall: true,
+    dismissedVersion: '',
+    releaseUrl: 'https://github.com/test/repo/releases/tag/v2.99.0-beta.1'
+  };
+  let autoCheckCalls = 0;
+  const h = createUpdateBannerHarness({
+    settings,
+    onHost(msg, reply) {
+      if (msg.method === 'settings.get') reply({ ...settings });
+      else if (msg.method === 'settings.set') {
+        Object.assign(settings, msg.settings || {});
+        reply({ ...settings });
+      }
+      else if (msg.method === 'update.autoCheck') {
+        autoCheckCalls++;
+        reply(autoCheckReply);
+      }
+      else reply({});
+    }
+  });
+  await tick();
+
+  // 1. Prerelease version 2.99.0-beta.1 > 2.19.1 displays banner with subtle Beta tag and zero forbidden dots
+  await h.env().checkForUpdateNotice({ force: true });
+  await tick();
+  const betaBanner = h.activeBanner();
+  assert.ok(betaBanner, 'prerelease update must trigger floating update banner');
+  const verNode = h.walk(betaBanner, n => n.dataset?.testid === 'agy-update-banner-version');
+  const betaTag = h.walk(betaBanner, n => n.dataset?.testid === 'agy-update-banner-beta');
+  assert.ok(verNode && verNode.textContent.includes('2.99.0-beta.1'));
+  assert.ok(betaTag, 'expected Beta tag next to prerelease version in banner');
+  assert.equal(betaTag.textContent, 'Beta');
+  assert.doesNotMatch(h.collectText(betaBanner), /[\u00b7\u2022\u2027\u30fb]/u);
+
+  // 2. Switching updateChannel to stable clears stale beta banner and triggers fresh check for stable channel
+  autoCheckReply = { status: 'current', version: '2.19.1', channel: 'stable' };
+  const callsBeforeSwitch = autoCheckCalls;
+  await h.env().change({ updateChannel: 'stable' });
+  await tick();
+  await tick();
+  assert.equal(h.activeBanner(), null, 'switching back to stable must clear stale beta banner');
+  assert.ok(autoCheckCalls > callsBeforeSwitch, 'switching channel with autoCheckUpdates enabled refreshes update notice');
+
+  // 3. Stable available release renders banner without Beta tag
+  autoCheckReply = {
+    status: 'available',
+    version: '2.99.0',
+    channel: 'stable',
+    prerelease: false,
+    canInstall: true,
+    dismissedVersion: '',
+    releaseUrl: 'https://github.com/test/repo/releases/tag/v2.99.0'
+  };
+  await h.env().checkForUpdateNotice({ force: true });
+  await tick();
+  const stableBanner = h.activeBanner();
+  assert.ok(stableBanner, 'stable update must render floating update banner');
+  assert.equal(h.walk(stableBanner, n => n.dataset?.testid === 'agy-update-banner-beta'), null, 'stable banner must not show Beta tag');
+
+  h.ctx.__agyPowertools.dispose();
+});
+
+test('Settings search matches updateChannel keywords without rendering empty search state', () => {
+  const statesByComp = new Map();
+  let curKey = '', idx = 0;
+  const React = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+    Fragment: 'fragment',
+    useState: initial => {
+      const arr = statesByComp.get(curKey) || [];
+      statesByComp.set(curKey, arr);
+      const n = idx++;
+      if (!(n in arr)) arr[n] = typeof initial === 'function' ? initial() : initial;
+      return [arr[n], v => { arr[n] = typeof v === 'function' ? v(arr[n]) : v; }];
+    },
+    useEffect() {},
+    useLayoutEffect() {},
+    useRef: v => ({ current: v }),
+    useId: () => 'id-test',
+    useSyncExternalStore: (_, get) => get()
+  };
+  const context = vm.createContext({
+    React,
+    document: { createElement: () => ({ dataset: {}, remove() {} }), head: { append() {} } },
+    URL,
+    setInterval: () => 1,
+    clearInterval() {},
+    UP: 'row', TP: 'card', VP: 'section', Uy: 'button', XP: 'switch', k0: 'disclosure', dq: 'icon',
+    kT: 'menu', lT: 'menu-trigger', mT: 'menu-content', nT: 'menu-item', HC: 'pop', IC: 'pop-t', JC: 'pop-c', Sy: 'tip'
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8'), context);
+  const opts = { enabled: true, language: 'zh-CN', updateChannel: 'stable', autoCheckUpdates: true, autoInstallUpdates: false };
+  const panels = context.__agyPanels({
+    version: '2.19.1',
+    project: { name: 'Agy Powertools' },
+    t: v => v,
+    options: () => opts,
+    defaults: opts,
+    state: () => ({ contextWindow: { maxTokens: 0 } }),
+    settingsError: () => '',
+    customFontError: () => '',
+    customFontNotice: () => '',
+    fontInfo: () => ({}),
+    beamPreview: () => false,
+    sidebarBeamPreview: () => false,
+    quotaTone: () => 'normal',
+    updateNotice: () => null,
+    change: async () => {},
+    subscribe: () => () => {},
+    revision: () => 1,
+    request: async () => ({ status: 'idle' })
+  });
+  const expand = node => {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(expand);
+    if (typeof node.type === 'function') {
+      const prevKey = curKey, prevIdx = idx;
+      curKey = node.type.name || 'anon';
+      idx = 0;
+      const out = expand(node.type({ ...(node.props || {}), children: node.children }));
+      curKey = prevKey; idx = prevIdx;
+      return out;
+    }
+    const nextProps = { ...(node.props || {}) };
+    for (const k of ['label', 'description', 'rightElement']) {
+      if (nextProps[k] && typeof nextProps[k] === 'object') nextProps[k] = expand(nextProps[k]);
+    }
+    return { ...node, props: nextProps, children: (node.children || []).map(expand) };
+  };
+  const renderSettings = () => expand({ type: panels.Settings, props: {}, children: [] });
+  const find = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (node.props?.['data-testid'] === id) return node;
+    for (const value of [...(node.children || []), node.props?.label, node.props?.description, node.props?.rightElement]) {
+      for (const item of Array.isArray(value) ? value : [value]) {
+        const hit = find(item, id);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
+
+  let tree = renderSettings();
+  for (const query of ['更新渠道', 'Update channel', 'Stable', 'Beta', 'channel']) {
+    find(tree, 'agy-settings-search').props.onChange({ target: { value: query } });
+    tree = renderSettings();
+    assert.equal(find(tree, 'agy-settings-search-empty'), null, `query "${query}" must not show empty search state`);
+    assert.ok(find(tree, 'agy-setting-row-updateChannel'), `query "${query}" must show updateChannel row in About`);
+  }
+});

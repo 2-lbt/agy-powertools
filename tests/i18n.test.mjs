@@ -1714,3 +1714,51 @@ test('Issue #205 progressOrb toggle strings localize cleanly across all 12 langu
     }
   }
 });
+
+test('Update channel selector strings localize cleanly across all 12 languages with zh-TW parity and zero forbidden dots', () => {
+  const source = readFileSync('lib/native-i18n.js', 'utf8');
+  const doc = { nodeType: 9, createTreeWalker: () => ({ nextNode: () => null }), querySelectorAll: () => [] };
+  const ctx = vm.createContext({
+    document: doc,
+    NodeFilter: { SHOW_TEXT: 4 },
+    MutationObserver: class { observe() {} disconnect() {} },
+    __agyToZhTw: toZhTw
+  });
+  vm.runInContext(source, ctx);
+  const { uiText } = ctx.__agyI18n;
+  const forbiddenDot = /[\u00b7\u2022\u2027\u30fb]/u;
+
+  const pairs = [
+    ['更新渠道', '更新渠道', 'Update channel', true],
+    [
+      '稳定版仅推送正式发布版本；尝鲜版可提前体验 Beta 预发布版本，切回稳定版不会强制降级。',
+      '穩定版僅推送正式發布版本；嘗鮮版可提前體驗 Beta 預發布版本，切回穩定版不會強制降級。',
+      'Stable receives official releases only; Beta receives pre-releases early. Switching back to Stable will not downgrade.',
+      true
+    ],
+    ['稳定版 (Stable)', '穩定版 (Stable)', 'Stable', false],
+    ['尝鲜版 (Beta)', '嘗鮮版 (Beta)', 'Beta', false]
+  ];
+
+  assert.equal(toZhTw('尝鲜版'), '嘗鮮版');
+  for (const [zh, tw, en] of pairs) {
+    assert.equal(uiText(zh, en, 'zh-CN'), zh);
+    assert.equal(uiText(zh, en, 'zh-TW'), tw);
+    assert.equal(uiText(zh, en, 'en'), en);
+    assert.doesNotMatch(zh, forbiddenDot);
+    assert.doesNotMatch(tw, forbiddenDot);
+    assert.doesNotMatch(en, forbiddenDot);
+  }
+
+  for (const lang of packLanguages) {
+    const pack = getLocalePack(lang);
+    ctx.__agyLocalePack = pack;
+    for (const [zh, , en, mustDifferFromEn] of pairs) {
+      assert.ok(Object.hasOwn(pack.uiEntries, en) && pack.uiEntries[en]?.trim(), `${lang}: missing uiEntries[${en}]`);
+      const rendered = uiText(zh, en, lang);
+      assert.equal(rendered, pack.uiEntries[en], `${lang}: uiText mismatch for ${en}`);
+      if (mustDifferFromEn) assert.notEqual(rendered, en, `${lang}: untranslated ${en}`);
+      assert.doesNotMatch(rendered, forbiddenDot, `${lang}: forbidden dot in ${en}`);
+    }
+  }
+});
