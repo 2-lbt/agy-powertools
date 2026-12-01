@@ -8,6 +8,8 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  statSync,
+  truncateSync,
   utimesSync,
   writeFileSync
 } from 'node:fs';
@@ -295,6 +297,57 @@ test('workspace sandbox enforces containment, glob_files, bounded read_file, acc
   } finally {
     root.clean();
   }
+});
+
+test('workspace reads, edits and overwrites reject oversized existing files before loading them', async t => {
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'agy-workspace-file-cap-'));
+  t.after(() => rmSync(workspaceRoot, { recursive: true, force: true }));
+  const path = 'large.txt';
+  const targetFile = join(workspaceRoot, path);
+  const maxBytes = 10 * 1024 * 1024;
+  writeFileSync(targetFile, 'existing');
+  truncateSync(targetFile, maxBytes + 1);
+  const touchedFiles = new Map();
+
+  for (const [name, args] of [
+    ['read_file', { path }],
+    ['write_file', { path, content: 'new content' }],
+    ['edit_file', { path, target: 'existing', replacement: 'changed' }]
+  ]) {
+    const result = await executeWorkspaceTool({ name, args, workspaceRoot, permission: 'workspace-write', touchedFiles });
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'file-too-large');
+    assert.equal(result.sizeBytes, maxBytes + 1);
+    assert.equal(result.maxBytes, maxBytes);
+  }
+  assert.equal(statSync(targetFile).size, maxBytes + 1);
+  assert.equal(touchedFiles.size, 0);
+});
+
+test('workspace search preserves regex matches, rejects oversized patterns, and handles cancellation and deadlines', async t => {
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'agy-workspace-search-'));
+  t.after(() => rmSync(workspaceRoot, { recursive: true, force: true }));
+  mkdirSync(join(workspaceRoot, 'nested'));
+  writeFileSync(join(workspaceRoot, 'nested', 'input.txt'), 'entry 12\nEntry 34\nsomething else');
+  const search = (args, signal) => executeWorkspaceTool({ name: 'search_files', args, workspaceRoot, signal });
+
+  const match = await search({ query: String.raw`^entry \d+$`, isRegex: true, maxResults: 1 });
+  assert.equal(match.ok, true, match.error);
+  assert.equal(match.truncated, true);
+  assert.deepEqual(match.matches, ['nested/input.txt:1: entry 12']);
+  assert.match((await search({ query: 'x'.repeat(1025), isRegex: true })).error, /1024 character limit/);
+  assert.match((await search({ query: '[', isRegex: true })).error, /Invalid regex/);
+
+  const controller = new AbortController();
+  const pending = search({ query: 'entry' }, controller.signal);
+  controller.abort();
+  assert.equal((await pending).code, 'aborted');
+  assert.equal((await search({ query: 'entry', isRegex: true }, controller.signal)).code, 'aborted');
+
+  t.mock.method(AbortSignal, 'timeout', () => AbortSignal.abort(new DOMException('Deadline reached', 'TimeoutError')));
+  const timedOut = await search({ query: '^entry', isRegex: true });
+  assert.equal(timedOut.ok, false);
+  assert.equal(timedOut.code, 'regex-timeout');
 });
 
 test('Direct-API worker gates disabled setting, executes parallel read-only tools, persists v2 timeline with thinking & diffs, supports continueWorker/sendMessage/deleteSession/clearRecentWorkers/abort', async () => {

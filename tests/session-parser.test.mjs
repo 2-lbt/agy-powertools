@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseSessionData } from '../lib/session-parser.mjs';
+import { readDatabase } from '../lib/database.mjs';
 import { pricedSession } from '../lib/native-host.mjs';
 
 // These fixtures only use protobuf integers and length-delimited fields.
@@ -31,6 +33,37 @@ const rates = [
   { model: 'gemini-4-neon', input: 3, cache: 0.3, output: 6 }
 ];
 const closeTo = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-10, `${actual} != ${expected}`);
+
+test('database parse cache keeps 128 entries and evicts the least recently used DB', t => {
+  const appDataDir = mkdtempSync(join(tmpdir(), 'agy-db-lru-'));
+  t.after(() => rmSync(appDataDir, { recursive: true, force: true }));
+  const conversations = join(appDataDir, 'conversations');
+  mkdirSync(conversations);
+  const firstFile = join(conversations, '0.db');
+  const db = new DatabaseSync(firstFile);
+  try {
+    db.exec('CREATE TABLE gen_metadata(idx INTEGER PRIMARY KEY, data BLOB); CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB);');
+  } finally {
+    db.close();
+  }
+  const first = readDatabase(appDataDir, '0');
+  assert.ok(first);
+  let second;
+  for (let i = 1; i < 128; i++) {
+    copyFileSync(firstFile, join(conversations, `${i}.db`));
+    const parsed = readDatabase(appDataDir, String(i));
+    assert.ok(parsed);
+    if (i === 1) second = parsed;
+  }
+  assert.equal(readDatabase(appDataDir, '0'), first);
+  copyFileSync(firstFile, join(conversations, '128.db'));
+  assert.ok(readDatabase(appDataDir, '128'));
+  assert.equal(readDatabase(appDataDir, '0'), first);
+  assert.notEqual(readDatabase(appDataDir, '1'), second);
+  const modified = new Date(Date.now() + 10000);
+  utimesSync(firstFile, modified, modified);
+  assert.notEqual(readDatabase(appDataDir, '0'), first);
+});
 
 function fixture(t, steps, seed, { withPayload = false } = {}) {
   const root = mkdtempSync(join(process.cwd(), '.agy-test-compact-'));

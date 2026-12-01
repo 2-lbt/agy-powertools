@@ -18,6 +18,7 @@ import {
   formatSyncWriteError,
   preparePeerRequests,
   readPeerSnapshots,
+  readPeerSnapshotsAsync,
   resolveSyncDir,
   sanitizePeerRequest,
   SYNC_FORMAT,
@@ -1282,6 +1283,76 @@ test('usage sync preserves and clamps projectName/projectPath and strictly clear
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('sync peer readers cap cached files and drop snapshots outside the active scan', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-peer-cache-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const other = join(root, 'other');
+  mkdirSync(other);
+  const maxEntries = 2 * SYNC_MAX_PEER_FILES;
+  for (let i = 0; i <= maxEntries; i++) {
+    const deviceId = `peer-${String(i).padStart(3, '0')}`;
+    writeFileSync(join(root, `device-${deviceId}.json`), JSON.stringify(buildPeerSnapshot({ deviceId, deviceName: deviceId })));
+  }
+  const options = { maxFilesPerDir: maxEntries + 1 };
+  const syncCache = new Map();
+  const asyncCache = new Map();
+  const first = readPeerSnapshots([root], { ...options, fileCache: syncCache });
+  assert.equal(first.peers.length, maxEntries + 1);
+  assert.deepEqual(await readPeerSnapshotsAsync([root], { ...options, fileCache: asyncCache }), first);
+  for (const cache of [syncCache, asyncCache]) assert.equal(cache.size, maxEntries);
+
+  const removed = syncCache.keys().next().value;
+  rmSync(removed);
+  await readPeerSnapshotsAsync([root], { ...options, fileCache: asyncCache });
+  assert.equal(asyncCache.has(removed), false);
+  readPeerSnapshots([other], { ...options, fileCache: syncCache });
+  await readPeerSnapshotsAsync([other], { ...options, fileCache: asyncCache });
+  assert.equal(syncCache.size, 0);
+  assert.equal(asyncCache.size, 0);
+});
+
+test('a sync config change drops cached peers immediately and removes only unconfigured local SSH snapshots', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-peer-config-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const dataDir = join(root, 'plugin-data');
+  const localPeers = join(dataDir, 'sync-peers');
+  const oldDir = join(root, 'old-share');
+  const newDir = join(root, 'new-share');
+  let settings = { syncEnabled: true, syncDir: oldDir, syncSshHosts: 'keep-host remove-host' };
+  let canResolveSshConfig = true;
+  const coordinator = createUsageSyncCoordinator({
+    dataDir, settingsGetter: () => settings, home: root,
+    remoteBridge: {
+      resolveConnection: host => {
+        if (!canResolveSshConfig) throw new Error('SSH configuration temporarily unavailable');
+        return { host, configFile: host === 'keep-host' ? join(root, 'ssh-config') : '' };
+      },
+      dashboard: async () => ({})
+    }
+  });
+  for (const [dir, deviceId] of [[oldDir, 'old-device'], [newDir, 'new-device'], [localPeers, 'local-peer']]) {
+    writePeerSnapshot(dir, `device-${deviceId}.json`, buildPeerSnapshot({ deviceId, deviceName: deviceId }));
+  }
+  const initial = await coordinator.syncNow();
+  assert.equal(initial.ok, true);
+  const [kept, removed] = initial.sshCollected;
+  const keepFile = join(localPeers, kept.deviceId + '.json');
+  const removeFile = join(localPeers, removed.deviceId + '.json');
+  assert.equal(statSafeExists(keepFile), true);
+  assert.equal(statSafeExists(removeFile), true);
+  assert.ok(initial.status.peers.some(peer => peer.deviceId === 'old-device'));
+
+  settings = { ...settings, syncDir: newDir, syncSshHosts: 'keep-host' };
+  canResolveSshConfig = false;
+  assert.deepEqual(coordinator.mergedDashboard().syncStatus.peers, []);
+  await coordinator.flushPendingSync();
+  const refreshed = await coordinator.status();
+  assert.deepEqual(refreshed.peers.map(peer => peer.deviceId).sort(), [kept.deviceId, 'local-peer', 'new-device'].sort());
+  assert.equal(statSafeExists(keepFile), true);
+  assert.equal(statSafeExists(removeFile), false);
+  assert.equal(statSafeExists(join(oldDir, removed.deviceId + '.json')), true);
 });
 
 function statSafeExists(target) {
