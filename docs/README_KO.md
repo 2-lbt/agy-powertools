@@ -224,6 +224,20 @@ sh ./install.sh
 
 ## 변경 이력
 
+### v2.19.6
+
+**새 기능**
+- `overview` 개요의 「모델 통계」 표에서 「비용」 열 바로 오른쪽에 「평균 TTFT」(`Avg TTFT`) 열을 13개 전체 UI 언어로 추가하고, 실제 스트리밍 샘플이 존재할 경우 버퍼링된 꼬리 플러시(`isBufferedTailFlush`)를 자동으로 제외 (PR #234, @qimengdunjia 감사; 버퍼 꼬리 필터링은 PR #239에서 영감을 받음, @Hi-Jiajun 감사)
+- `sync` 멀티 기기 사용량 동기화 아래에 기본값이 꺼짐인 「공유 할당량 풀 (가족 그룹)」 토글을 추가해 서로 다른 계정으로 하나의 가족 그룹 할당량을 공유하는 동기화 기기 합산을 지원하며, 「모든 계정」 주간 할당량 필터링과 지연 동기화 시 `remoteGapLocked` 복구 문제를 수정 (#237, @Fang-Zang 감사)
+
+**버그 수정 및 안정성**
+- `subagent` MCP stdio 종료 시 150초 이상 지속되는 데드락, Shell/Codex 손자 프로세스 stdio 파이프 멈춤, 상한 없는 `Retry-After` 대기, 컨텍스트 압축 `max_completion_tokens` 폴백 및 UTF-8 경계 잘림, `live-status.json` 프로세스 간 경쟁 상태를 수정 (#244, @GavinYeow123 감사). Codex 비활성 워치독 기본값을 15분으로 상향하고 rollout 파일 증가 하트비트와 설정 가능한 `idleTimeoutMs`를 도입 (#247, @SmileYangzy 감사)
+- `backend` 핵심 백엔드 엣지 케이스 7건을 해결: 계정 다시 불러오기 시 `availableModels` 유지, `parseSessionData`의 `workspace` 내보내기, Codex `app-server` `SIGKILL` 단계적 종료, 번역기의 CRLF Markdown 코드 펜스 처리, 다국어 릴리스 노트 미스 캐시 키 불일치, Sidecar 설정 쓰기 보호, 유한 숫자 및 날짜 검증을 포함한 최장 접두사 모델 요금 매칭 (PR #241, @GavinYeow123 감사)
+- `ui` 완료된 `ProgressOrb` 호버 시 발생하는 60fps RAF 누수, `ComposerWorkingBeam` 2Hz `MutationObserver` 폭주 및 WebGL 컨텍스트 손실 폴백, 숨겨진 창에서의 4Hz 알림 폴링, 사이드바 드래그 크기 조절 상태 고착 문제를 수정 (PR #242, @GavinYeow123 감사). Antigravity 내장 브라우저 `WebContentsView`가 도킹된 서브에이전트 패널을 가리는 현상을 방지 (#248, @SmileYangzy 감사)
+- `windows` Windows 직접 실행 바로가기가 번들된 `%APPDATA%\Antigravity\bin\agy-node.cmd`로 폴백하도록 개선 (PR #240, @statertly-pixel 감사)하고, Windows 재실행 워커를 `cmd.exe`에서 분리해 `conhost.exe`가 남지 않고 깔끔하게 종료되도록 수정 (#238, @sfgawrgarf 감사)
+- `security` 동적으로 갱신되는 i18n 속성을 보존하고 `once -> session` 자동 허용 권한 상승을 차단하며, 프록시 URL 자격 증명 마스킹, IPv6 `CONNECT`, RFC 1928 SOCKS5 처리를 강화 (PR #243, @GavinYeow123 감사). RPC 바인딩 전 명시적 CDP 허브 프로브를 요구하고 원격 또는 미프로브 창의 `file.*` RPC를 보호하며, 직접 교차 출처 리다이렉트 시 `x-api-key`/`x-goog-api-key`를 제거하고 macOS 런처 정리 및 Windows `.cmd`/ADS 검증을 강화 (#246, @GavinYeow123 감사)
+- `perf` 대화 기록 검색을 JSON 이스케이프 쿼리 사전 필터와 정확한 마지막 턴 및 제목 복원을 갖춘 예산 제어 비동기 I/O로 업그레이드하고, DB 파싱 캐시를 128항목 LRU로 확장하며 `subagents.stats` 파일 스탬프 캐싱을 추가. `usage-sync` 캐시 상한 설정과 고아 SSH 스냅샷 정리를 적용하고 워크스페이스 도구에 10 MiB 파일 크기 제한 및 Worker 격리 정규식 타임아웃을 도입 (#245, @GavinYeow123 감사)
+
 ### v2.19.5
 
 **새 기능**

@@ -224,6 +224,20 @@ Cada ajuste se aplica al instante en **Powertools -> Configuración** y se guard
 
 ## Registro de cambios
 
+### v2.19.6
+
+**Novedades**
+- `overview` Añade la columna «TTFT prom.» (`Avg TTFT`) justo después de «Costo» en Estadísticas de modelos de Resumen para los 13 idiomas de la interfaz, excluyendo automáticamente los vaciados finales en búfer (`isBufferedTailFlush`) cuando existen muestras reales en streaming (PR #234, gracias a @qimengdunjia; filtrado de cola en búfer inspirado en PR #239, gracias a @Hi-Jiajun)
+- `sync` Añade el interruptor «Cuota compartida (Grupo familiar)», desactivado por defecto, dentro de Sincronización multidispositivo para dispositivos sincronizados que comparten una misma cuota familiar entre distintas cuentas, y corrige el filtrado de cuota semanal en «Todas las cuentas» junto con la recuperación de `remoteGapLocked` ante sincronizaciones diferidas (#237, gracias a @Fang-Zang)
+
+**Correcciones y fiabilidad**
+- `subagent` Corrige el bloqueo de apagado de más de 150 s en MCP stdio, el cuelgue de tuberías stdio en procesos nietos de Shell/Codex, las esperas sin límite en `Retry-After`, el respaldo de `max_completion_tokens` y el recorte en límites UTF-8 durante la compactación, y las condiciones de carrera entre procesos en `live-status.json` (#244, gracias a @GavinYeow123); eleva a 15 minutos el valor predeterminado del temporizador de inactividad de Codex con latido por crecimiento del archivo rollout e `idleTimeoutMs` configurable (#247, gracias a @SmileYangzy)
+- `backend` Resuelve 7 casos límite clave del backend: persistencia de `availableModels` al recargar cuentas, exportación de `workspace` en `parseSessionData`, escalado a `SIGKILL` en `app-server` de Codex, bloques de código Markdown con CRLF en el traductor, desajuste de clave en la caché negativa de notas de versión localizadas, protección de escritura de ajustes del Sidecar y tarificación de modelos por prefijo más largo con validaciones de números finitos y fechas (PR #241, gracias a @GavinYeow123)
+- `ui` Corrige la fuga de RAF a 60 fps al pasar el cursor sobre `ProgressOrb` completado, la tormenta de `MutationObserver` a 2 Hz y el respaldo ante pérdida de contexto WebGL en `ComposerWorkingBeam`, el sondeo de alertas a 4 Hz en ventanas ocultas y el estado bloqueado al redimensionar la barra lateral arrastrando (PR #242, gracias a @GavinYeow123); impide que la vista `WebContentsView` del navegador integrado de Antigravity tape el panel acoplado de subagentes (#248, gracias a @SmileYangzy)
+- `windows` Usa como respaldo el ejecutable incluido `%APPDATA%\Antigravity\bin\agy-node.cmd` en los accesos directos de lanzamiento directo en Windows (PR #240, gracias a @statertly-pixel) y desacopla el proceso de reinicio de Windows de `cmd.exe` para que `conhost.exe` se cierre limpiamente en lugar de quedar activo (#238, gracias a @sfgawrgarf)
+- `security` Conserva los atributos i18n actualizados dinámicamente, evita la escalada de permiso automático de `once -> session` y refuerza la ocultación de credenciales en URL de proxy, `CONNECT` sobre IPv6 y SOCKS5 según RFC 1928 (PR #243, gracias a @GavinYeow123); exige una sonda explícita del hub CDP antes de enlazar RPC, protege las llamadas RPC `file.*` en ventanas remotas o sin sondear, elimina `x-api-key`/`x-goog-api-key` en redirecciones directas entre orígenes y endurece la limpieza del lanzador en macOS y las comprobaciones `.cmd`/ADS en Windows (#246, gracias a @GavinYeow123)
+- `perf` Mejora la búsqueda en transcripciones con E/S asíncrona con presupuesto, prefiltro de consulta escapada en JSON y recuperación precisa de turnos finales y títulos; amplía la caché de análisis de BD a un LRU de 128 entradas con caché por marca de archivo para `subagents.stats`, acota la caché de `usage-sync` con limpieza de instantáneas SSH huérfanas y aplica límites de archivo de 10 MiB junto con tiempos límite de expresiones regulares aislados en Worker para las herramientas del espacio de trabajo (#245, gracias a @GavinYeow123)
+
 ### v2.19.5
 
 **Novedades**

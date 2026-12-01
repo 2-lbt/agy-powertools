@@ -224,6 +224,20 @@ Chaque réglage s'applique en temps réel dans **Powertools -> Paramètres** et 
 
 ## Historique des versions
 
+### v2.19.6
+
+**Nouveautés**
+- `overview` Ajoute une colonne « TTFT moy. » (`Avg TTFT`) juste après « Coût » dans Statistiques par modèle de l'Aperçu pour l'ensemble des 13 langues d'interface, en excluant automatiquement les vidages de fin mis en tampon (`isBufferedTailFlush`) lorsqu'il existe de vrais échantillons en streaming (PR #234, merci @qimengdunjia ; filtrage de fin en tampon inspiré de la PR #239, merci @Hi-Jiajun)
+- `sync` Ajoute l'interrupteur « Pool de quota partagé (Groupe familial) », désactivé par défaut, dans Synchronisation multi-appareils pour les appareils synchronisés partageant un même quota familial entre différents comptes, tout en corrigeant le filtrage du quota hebdomadaire pour « Tous les comptes » et la reprise de `remoteGapLocked` lors d'une synchronisation différée (#237, merci @Fang-Zang)
+
+**Corrections et fiabilité**
+- `subagent` Corrige l'interblocage d'arrêt de plus de 150 s sur MCP stdio, le blocage des tubes stdio sur les petits-enfants Shell/Codex, les attentes `Retry-After` non plafonnées, le repli `max_completion_tokens` et la coupure aux frontières UTF-8 lors de la compaction, ainsi que les accès concurrents inter-processus sur `live-status.json` (#244, merci @GavinYeow123) ; porte à 15 minutes le délai par défaut du chien de garde d'inactivité Codex avec battement de cœur sur la croissance du fichier rollout et `idleTimeoutMs` configurable (#247, merci @SmileYangzy)
+- `backend` Résout 7 cas limites majeurs du backend : persistance de `availableModels` au rechargement des comptes, export de `workspace` dans `parseSessionData`, escalade vers `SIGKILL` pour `app-server` Codex, blocs de code Markdown CRLF dans le traducteur, incompatibilité de clé dans le cache d'absence des notes de version localisées, garde d'écriture des réglages Sidecar et tarification des modèles par plus long préfixe avec vérifications de nombres finis et de dates (PR #241, merci @GavinYeow123)
+- `ui` Corrige la fuite RAF à 60 ips au survol de `ProgressOrb` terminé, la tempête `MutationObserver` à 2 Hz et le repli sur perte de contexte WebGL dans `ComposerWorkingBeam`, le sondage d'alertes à 4 Hz dans les fenêtres masquées et l'état bloqué lors du redimensionnement de la barre latérale par glisser-déposer (PR #242, merci @GavinYeow123) ; empêche la vue `WebContentsView` du navigateur intégré d'Antigravity de masquer le panneau ancré des sous-agents (#248, merci @SmileYangzy)
+- `windows` Bascule vers le script intégré `%APPDATA%\Antigravity\bin\agy-node.cmd` pour les raccourcis de lancement direct sous Windows (PR #240, merci @statertly-pixel) et détache le worker de relance Windows de `cmd.exe` afin que `conhost.exe` se ferme proprement au lieu de rester ouvert (#238, merci @sfgawrgarf)
+- `security` Préserve les attributs i18n mis à jour dynamiquement, empêche l'escalade d'autorisation automatique `once -> session` et durcit le masquage des identifiants dans les URL de proxy, IPv6 `CONNECT` ainsi que SOCKS5 RFC 1928 (PR #243, merci @GavinYeow123) ; exige un sondage explicite du hub CDP avant la liaison RPC, protège les RPC `file.*` sur les fenêtres distantes ou non sondées, supprime `x-api-key`/`x-goog-api-key` lors des redirections directes inter-origines et renforce le nettoyage du lanceur macOS ainsi que les vérifications `.cmd`/ADS sous Windows (#246, merci @GavinYeow123)
+- `perf` Fait évoluer la recherche dans les transcriptions vers des E/S asynchrones sous budget avec préfiltre de requête échappée en JSON et récupération précise des tours de fin et titres ; porte le cache d'analyse de base de données à un LRU de 128 entrées avec mise en cache par empreinte de fichier pour `subagents.stats`, borne le cache `usage-sync` avec nettoyage des instantanés SSH orphelins et impose une limite de 10 Mio par fichier ainsi que des délais d'expiration d'expressions régulières isolés dans un Worker pour les outils d'espace de travail (#245, merci @GavinYeow123)
+
 ### v2.19.5
 
 **Nouveautés**

@@ -229,6 +229,20 @@ Mọi thiết lập áp dụng trực tiếp trong **Powertools -> Cài đặt**
 <a id="lich-su-phien-ban"></a>
 ## Lịch sử phiên bản
 
+### v2.19.6
+
+**Tính năng mới**
+- `overview` Bổ sung cột "TTFT TB" (`Avg TTFT`) ngay sau cột "Chi phí" trong bảng Thống kê model của Tổng quan trên đầy đủ 13 ngôn ngữ giao diện, tự động loại trừ các mẫu xả đuôi bộ đệm (`isBufferedTailFlush`) khi đã có mẫu truyền trực tiếp thực sự (PR #234, cảm ơn @qimengdunjia; cơ chế lọc xả đuôi bộ đệm lấy cảm hứng từ PR #239, cảm ơn @Hi-Jiajun)
+- `sync` Bổ sung công tắc mặc định tắt "Nhóm hạn mức dùng chung (Nhóm gia đình)" trong mục Đồng bộ mức sử dụng đa thiết bị cho các thiết bị đồng bộ dùng chung một hạn mức gia đình trên nhiều tài khoản khác nhau, đồng thời sửa lỗi lọc hạn mức tuần cho "Tất cả tài khoản" và khôi phục `remoteGapLocked` khi đồng bộ trễ (#237, cảm ơn @Fang-Zang)
+
+**Sửa lỗi và độ tin cậy**
+- `subagent` Sửa lỗi treo khóa chết hơn 150 giây khi đóng MCP stdio, treo đường ống stdio của tiến trình cháu Shell/Codex, thời gian ngủ `Retry-After` không giới hạn, dự phòng `max_completion_tokens` và cắt cụt ranh giới UTF-8 khi nén ngữ cảnh cùng điều kiện tranh chấp đa tiến trình trên `live-status.json` (#244, cảm ơn @GavinYeow123); nâng mặc định bộ giám sát không hoạt động của Codex lên 15 phút kèm nhịp tim theo tăng trưởng tệp rollout và tùy chọn cấu hình `idleTimeoutMs` (#247, cảm ơn @SmileYangzy)
+- `backend` Giải quyết 7 trường hợp biên cốt lõi ở backend: lưu giữ `availableModels` khi tải lại tài khoản, xuất `workspace` trong `parseSessionData`, leo thang `SIGKILL` cho Codex `app-server`, xử lý khối mã Markdown dùng CRLF trong trình dịch, lệch khóa bộ nhớ đệm âm cho ghi chú phát hành bản địa hóa, bảo vệ ghi thiết lập Sidecar và định giá model theo tiền tố dài nhất kèm kiểm tra số hữu hạn/ngày hợp lệ (PR #241, cảm ơn @GavinYeow123)
+- `ui` Sửa rò rỉ RAF 60fps khi di chuột vào `ProgressOrb` đã hoàn tất, bão `MutationObserver` 2Hz và dự phòng khi mất ngữ cảnh WebGL trong `ComposerWorkingBeam`, thăm dò cảnh báo 4Hz khi cửa sổ ẩn và lỗi kẹt trạng thái kéo đổi kích thước thanh bên (PR #242, cảm ơn @GavinYeow123); ngăn `WebContentsView` của trình duyệt tích hợp Antigravity che khuất ngăn tác nhân phụ đang neo (#248, cảm ơn @SmileYangzy)
+- `windows` Dự phòng dùng `%APPDATA%\Antigravity\bin\agy-node.cmd` đi kèm cho lối tắt khởi chạy trực tiếp trên Windows (PR #240, cảm ơn @statertly-pixel) và tách tiến trình khởi động lại Windows khỏi `cmd.exe` để `conhost.exe` đóng gọn thay vì tồn đọng (#238, cảm ơn @sfgawrgarf)
+- `security` Bảo toàn các thuộc tính i18n được cập nhật động, ngăn nâng cấp tự động cho phép từ `once -> session`, đồng thời gia cố ẩn thông tin xác thực trong URL proxy, IPv6 `CONNECT` và RFC 1928 SOCKS5 (PR #243, cảm ơn @GavinYeow123); yêu cầu thăm dò CDP hub tường minh trước khi gắn kết RPC, bảo vệ các RPC `file.*` trên cửa sổ từ xa hoặc chưa thăm dò, loại bỏ `x-api-key`/`x-goog-api-key` khi chuyển hướng trực tiếp khác nguồn, và siết chặt dọn dẹp trình khởi chạy macOS cùng kiểm tra `.cmd`/ADS trên Windows (#246, cảm ơn @GavinYeow123)
+- `perf` Nâng cấp tìm kiếm bản ghi hội thoại lên I/O bất đồng bộ có ngân sách với bộ lọc trước truy vấn thoát JSON và khôi phục chính xác lượt cuối cùng/tiêu đề; nâng bộ nhớ đệm phân tích DB lên LRU 128 mục kèm bộ nhớ đệm theo dấu tệp cho `subagents.stats`, giới hạn bộ nhớ đệm `usage-sync` kèm dọn ảnh chụp SSH mồ côi, và áp đặt giới hạn tệp 10 MiB cùng thời gian chờ biểu thức chính quy cô lập trong Worker cho công cụ không gian làm việc (#245, cảm ơn @GavinYeow123)
+
 ### v2.19.5
 
 **Tính năng mới**

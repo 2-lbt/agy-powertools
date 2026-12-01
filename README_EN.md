@@ -274,6 +274,20 @@ The extensions listed below are maintained and distributed independently by comm
 
 ## Changelog
 
+### v2.19.6
+
+**Features**
+- `overview` Add an `Avg TTFT` column right after `Cost` in Overview Model Statistics across all 13 UI languages, automatically excluding buffered tail flushes (`isBufferedTailFlush`) when genuine streamed samples exist (PR #234, thanks @qimengdunjia; buffered-tail filtering inspired by PR #239, thanks @Hi-Jiajun)
+- `sync` Add a default-off `Shared quota pool (Family Group)` toggle under Multi-device Usage Sync for synced devices sharing one family quota across different accounts, while fixing `All accounts` weekly quota filtering and delayed-sync `remoteGapLocked` recovery (#237, thanks @Fang-Zang)
+
+**Bug Fixes & Reliability**
+- `subagent` Fix MCP stdio 150s+ shutdown deadlock, Shell/Codex grandchild stdio pipe hang, uncapped `Retry-After` sleeps, compaction `max_completion_tokens` fallback and UTF-8 boundary clipping, and `live-status.json` cross-process races (#244, thanks @GavinYeow123); raise Codex inactivity watchdog default to 15 minutes with rollout-file growth heartbeat and configurable `idleTimeoutMs` (#247, thanks @SmileYangzy)
+- `backend` Resolve 7 core backend edge cases: `availableModels` persistence on account reload, `parseSessionData` `workspace` export, Codex `app-server` `SIGKILL` escalation, CRLF markdown fencing in translator, localized release-notes miss-cache key mismatch, Sidecar setting write guard, and longest-prefix model pricing with finite-number/date guards (PR #241, thanks @GavinYeow123)
+- `ui` Fix `ProgressOrb` hover-on-complete 60fps RAF leak, `ComposerWorkingBeam` 2Hz `MutationObserver` storm and WebGL context-loss fallback, hidden-window 4Hz alert polling, and stuck sidebar drag-resize state (PR #242, thanks @GavinYeow123); prevent Antigravity's built-in browser `WebContentsView` from occluding the docked subagent pane (#248, thanks @SmileYangzy)
+- `windows` Fall back to bundled `%APPDATA%\Antigravity\bin\agy-node.cmd` for Windows direct shortcuts (PR #240, thanks @statertly-pixel) and detach the Windows relaunch worker from `cmd.exe` so `conhost.exe` closes cleanly instead of lingering (#238, thanks @sfgawrgarf)
+- `security` Preserve dynamically updated i18n attributes, prevent `once -> session` auto-allow escalation, and harden proxy URL credential redaction, IPv6 `CONNECT`, and RFC 1928 SOCKS5 (PR #243, thanks @GavinYeow123); require explicit CDP hub probe before RPC binding, guard `file.*` RPCs on remote/unprobed windows, strip `x-api-key`/`x-goog-api-key` on direct cross-origin redirects, and tighten macOS launcher cleanup and Windows `.cmd`/ADS checks (#246, thanks @GavinYeow123)
+- `perf` Upgrade transcript search to budgeted async I/O with JSON-escaped query prefilter and accurate tail turn/title recovery, raise DB parse cache to 128-entry LRU with `subagents.stats` file-stamp caching, bound `usage-sync` cache with orphan SSH snapshot cleanup, and enforce 10 MiB file caps and Worker-isolated regex timeouts in workspace tools (#245, thanks @GavinYeow123)
+
 ### v2.19.5
 
 **Features**
