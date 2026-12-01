@@ -7535,6 +7535,7 @@ test('MultiDeviceSyncSection skips loadSyncStatus while disabled, loads on deman
     syncDir: '',
     syncSshHosts: '',
     syncPrivacyMode: false,
+    syncSharedQuotaPool: false,
     overviewRange: 'all',
     pricingMode: 'standard',
     tokenUnit: 'compact',
@@ -7730,6 +7731,7 @@ test('MultiDeviceSyncSection skips loadSyncStatus while disabled, loads on deman
   const masterSwitch = findByTestId(tree, 'agy-setting-syncEnabled');
   assert.ok(masterSwitch);
   assert.equal(findByTestId(tree, 'agy-sync-dir-input'), null);
+  assert.equal(findByTestId(tree, 'agy-setting-syncSharedQuotaPool'), null);
   assert.equal(loadSyncStatusCalls, 0, 'MultiDeviceSyncSection must not call loadSyncStatus while syncEnabled is false');
 
   // Enabling syncEnabled triggers loadSyncStatus on demand and renders controls cleanly
@@ -7744,10 +7746,29 @@ test('MultiDeviceSyncSection skips loadSyncStatus while disabled, loads on deman
   assert.ok(findByTestId(tree, 'agy-sync-save-btn'));
   const syncNowBtn = findByTestId(tree, 'agy-sync-now-btn');
   const privacySwitch = findByTestId(tree, 'agy-setting-syncPrivacyMode');
-  assert.ok(syncNowBtn && privacySwitch);
+  const sharedPoolSwitch = findByTestId(tree, 'agy-setting-syncSharedQuotaPool');
+  assert.ok(syncNowBtn && privacySwitch && sharedPoolSwitch);
+  assert.equal(sharedPoolSwitch.props.checked, false);
 
   await privacySwitch.props.onCheckedChange(true);
   assert.equal(changeCalls.at(-1)?.syncPrivacyMode, true);
+  await sharedPoolSwitch.props.onCheckedChange(true);
+  assert.equal(changeCalls.at(-1)?.syncSharedQuotaPool, true);
+  tree = renderSettings();
+  assert.equal(findByTestId(tree, 'agy-setting-syncSharedQuotaPool')?.props.checked, true);
+  await findByTestId(tree, 'agy-setting-syncSharedQuotaPool').props.onCheckedChange(false);
+  assert.equal(changeCalls.at(-1)?.syncSharedQuotaPool, false);
+
+  // Settings search indexes Shared quota pool (Family Group) in Chinese and English
+  const searchInput = findByTestId(tree, 'agy-settings-search');
+  assert.ok(searchInput);
+  for (const query of ['家庭组', 'family', 'quota pool']) {
+    searchInput.props.onChange({ target: { value: query } });
+    const filtered = renderSettings();
+    assert.ok(findByTestId(filtered, 'agy-setting-row-syncSharedQuotaPool'), `Expected query "${query}" to match syncSharedQuotaPool`);
+  }
+  searchInput.props.onChange({ target: { value: '' } });
+  tree = renderSettings();
 
   // 1-click SSH host chips toggle host in input and Copy Agent setup prompt copies prompt
   assert.ok(findByTestId(tree, 'agy-sync-ssh-suggestions'));
@@ -7864,6 +7885,52 @@ test('MultiDeviceSyncSection skips loadSyncStatus while disabled, loads on deman
 
     ovTree = renderOverview();
     findByTestId(ovTree, 'agy-overview-account-filter-user@example.com').props.onClick();
+    assert.deepEqual(modelRows(), [['gemini-4-carbon', '1']]);
+  });
+
+  await t.test('Overview defaults to All accounts when syncSharedQuotaPool is enabled with multiple accounts and still allows manual single-account selection (#237)', () => {
+    const clearOverviewHooks = () => {
+      for (const map of [states, effects]) {
+        for (const k of [...map.keys()]) {
+          if (k.startsWith('Overview:')) map.delete(k);
+        }
+      }
+    };
+    const modelRows = () => {
+      const table = findByTestId(renderOverview(), 'agy-model-statistics');
+      const body = collectByType(table, 'tbody')[0];
+      return collectByType(body, 'tr').map(row => {
+        const [model, count] = collectByType(row, 'td');
+        return [collectText(model).trim(), collectText(count).trim()];
+      }).sort();
+    };
+
+    // Default syncSharedQuotaPool: false -> defaults to activeEmail
+    clearOverviewHooks();
+    opts = { ...opts, overviewRange: 'weeklyQuota', syncSharedQuotaPool: false };
+    ovTree = renderOverview();
+    assert.equal(findByTestId(ovTree, 'agy-overview-account-filter-user@example.com').props.selected, true);
+    assert.equal(findByTestId(ovTree, 'agy-overview-account-filter-all').props.selected, false);
+    assert.deepEqual(modelRows(), [['gemini-4-carbon', '1']]);
+
+    // Toggling syncSharedQuotaPool: true before manual pick switches default to 'all'
+    opts = { ...opts, syncSharedQuotaPool: true };
+    ovTree = renderOverview();
+    ovTree = renderOverview();
+    assert.equal(findByTestId(ovTree, 'agy-overview-account-filter-all').props.selected, true);
+    assert.deepEqual(modelRows(), [['gemini-4-argon', '1'], ['gemini-4-carbon', '1'], ['gemini-4-neon', '1']]);
+
+    // Fresh mount with syncSharedQuotaPool: true -> immediately defaults to 'all'
+    clearOverviewHooks();
+    ovTree = renderOverview();
+    assert.equal(findByTestId(ovTree, 'agy-overview-account-filter-all').props.selected, true);
+    assert.deepEqual(modelRows(), [['gemini-4-argon', '1'], ['gemini-4-carbon', '1'], ['gemini-4-neon', '1']]);
+
+    // User can still manually pick a single email at any time and manual selection persists across re-renders
+    findByTestId(ovTree, 'agy-overview-account-filter-user@example.com').props.onClick();
+    ovTree = renderOverview();
+    assert.equal(findByTestId(ovTree, 'agy-overview-account-filter-user@example.com').props.selected, true);
+    assert.equal(findByTestId(ovTree, 'agy-overview-account-filter-all').props.selected, false);
     assert.deepEqual(modelRows(), [['gemini-4-carbon', '1']]);
   });
 
@@ -12440,4 +12507,125 @@ test('Issue #248: non-browser active native aux tab preserves unchanged docked b
   } finally {
     p.context.__agyPowertools?.dispose?.();
   }
+});
+
+test('Issue #237: native-host quota.observe wires settings.syncSharedQuotaPool for local multi-email sync and SSH quota', async t => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { startNativeIntegration } = await import('../lib/native-host.mjs');
+  const { buildPeerSnapshot, preparePeerRequests, writePeerSnapshot } = await import('../lib/usage-sync.mjs');
+
+  const dir = mkdtempSync(join(tmpdir(), 'agy-host-shared-pool-'));
+  const syncDir = join(dir, 'sync');
+  mkdirSync(syncDir, { recursive: true });
+  const portFile = join(dir, 'port');
+  const origin = 'https://127.0.0.1:5000';
+  const fetchBefore = globalThis.fetch;
+  const now = Date.now();
+  let stop;
+  let receiveEvent;
+  let lastReply;
+  t.after(async () => {
+    await stop?.();
+    globalThis.fetch = fetchBefore;
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  writeFileSync(portFile, '12345\n');
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({
+    enabled: true,
+    syncEnabled: true,
+    syncDir,
+    syncSharedQuotaPool: false
+  }));
+  const peerReqs = preparePeerRequests([
+    {
+      id: 'family-req-1',
+      conversationId: 'conv-f1',
+      timestampMs: now - 30_000,
+      model: 'Gemini 4 Neon',
+      inputTokens: 1_000_000,
+      cacheReadTokens: 0,
+      outputTokens: 50_000,
+      status: 'success',
+      accountEmail: 'family@example.com'
+    },
+    {
+      id: 'family-req-2',
+      conversationId: 'conv-f2',
+      timestampMs: now - 20_000,
+      model: 'Gemini 4 Neon',
+      inputTokens: 1_000_000,
+      cacheReadTokens: 0,
+      outputTokens: 50_000,
+      status: 'success',
+      accountEmail: 'family@example.com'
+    },
+    {
+      id: 'family-req-3',
+      conversationId: 'conv-f3',
+      timestampMs: now - 10_000,
+      model: 'Gemini 4 Neon',
+      inputTokens: 1_000_000,
+      cacheReadTokens: 0,
+      outputTokens: 50_000,
+      status: 'success',
+      accountEmail: 'family@example.com'
+    }
+  ], { deviceId: 'peer-family-pc', deviceName: 'Family-PC', now });
+  writePeerSnapshot(syncDir, 'device-peer-family-pc.json', buildPeerSnapshot({
+    deviceId: 'peer-family-pc',
+    deviceName: 'Family-PC',
+    requests: peerReqs,
+    now
+  }));
+
+  globalThis.fetch = async () => ({
+    json: async () => [{ id: 'win-1', type: 'page', title: 'Antigravity', url: `${origin}/c/a`, webSocketDebuggerUrl: 'ws://127.0.0.1:12345/devtools/page/a' }]
+  });
+  stop = startNativeIntegration({
+    portFile,
+    dataDir: dir,
+    home: dir,
+    env: {},
+    parseSessionData: () => ({}),
+    onStatus: () => {},
+    discover: async () => [],
+    connect: async () => ({
+      socket: { addEventListener() {}, close() {} },
+      onEvent(cb) { receiveEvent = cb; },
+      async send(method, params) {
+        if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame' } } };
+        if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script' };
+        if (params?.expression?.startsWith('globalThis.__agyPowertoolsReceive?.(')) {
+          vm.runInNewContext(params.expression, { __agyPowertoolsReceive: (_id, data) => { lastReply = JSON.parse(JSON.stringify(data)); } });
+        }
+        return { result: { value: false } };
+      }
+    })
+  });
+  await stop.ready;
+  await receiveEvent({ method: 'Runtime.executionContextCreated', params: { context: { id: 9, origin, auxData: { isDefault: true, frameId: 'frame' } } } });
+  const rpc = async (method, payload = {}) => {
+    lastReply = null;
+    await receiveEvent({ method: 'Runtime.bindingCalled', params: { name: '__agyPowertoolsHost', executionContextId: 9, payload: JSON.stringify({ id: 1, method, ...payload }) } });
+    return lastReply;
+  };
+
+  const groups = [{ displayName: 'Gemini', buckets: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.9, resetTimeMs: now + 6 * 86_400_000 }] }];
+
+  // Load synced peer requests into coordinator cache first
+  const synced = await rpc('sync.run');
+  assert.equal(synced.ok, true);
+
+  // Default syncSharedQuotaPool: false -> family@example.com synced requests are isolated out
+  const isolated = await rpc('quota.observe', { groups, accountKey: 'owner@example.com', force: true });
+  assert.equal(isolated.estimates[0].observedRequests, 0);
+
+  // Opt-in syncSharedQuotaPool: true -> family@example.com synced requests are pooled into quota estimate
+  await rpc('settings.set', { settings: { syncSharedQuotaPool: true } });
+  const pooled = await rpc('quota.observe', { groups, accountKey: 'owner@example.com', force: true });
+  assert.equal(pooled.estimates[0].observedRequests, 3);
+  assert.ok(pooled.estimates[0].estimateTokens > 0);
 });

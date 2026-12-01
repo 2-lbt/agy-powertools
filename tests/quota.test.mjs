@@ -119,3 +119,98 @@ test('the gap locks only when the checkpoint needed to explain it is evicted', t
   assert.equal(estimate.observedRequests, 15);
   assert.ok(Math.abs(estimate.estimateUsd - 83.2) < 1e-9);
 });
+
+test('sharedQuotaPool pools multi-email and unattributed SSH peer requests while default false isolates by email (#237)', t => {
+  const familyPeer = (timestampMs, extra = {}) => ({
+    ...request(timestampMs, true),
+    accountEmail: 'family-member@example.com',
+    ...extra
+  });
+
+  // 1. Default sharedQuotaPool: false continues isolating other-email and unattributed isSshPeer requests
+  const isolatedDir = mkdtempSync(join(tmpdir(), 'agy-quota-isolated-'));
+  t.after(() => rmSync(isolatedDir, { recursive: true, force: true }));
+  const isolatedGroups = remainingFraction => [{
+    buckets: [
+      { bucketId: 'gemini-5h', window: '5h', remainingFraction, resetTimeMs: BASE + 4 * 3_600_000 },
+      { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction, resetTimeMs: BASE + 6 * 86_400_000 }
+    ]
+  }];
+  const local = [10_000, 20_000, 30_000].map(offset => request(BASE - offset));
+  const familyPeers = [
+    familyPeer(BASE + 10_000),
+    familyPeer(BASE + 20_000),
+    familyPeer(BASE + 30_000, { accountEmail: '', isSshPeer: true })
+  ];
+  const isolatedTracker = createQuotaTracker(isolatedDir);
+  isolatedTracker.observe(isolatedGroups(0.875), local, RATES, BASE, EMAIL);
+  const isolatedSecond = isolatedTracker.observe(isolatedGroups(0.8125), [...local, ...familyPeers], RATES, BASE + MINUTE, EMAIL);
+  for (const est of isolatedSecond.estimates) {
+    assert.equal(est.estimateUsd, null, 'default isolation must drop other-email and unattributed SSH peer requests');
+    assert.equal(est.observedRequests, 0);
+  }
+  const isolatedSamples = JSON.parse(readFileSync(join(isolatedDir, 'quota-samples.json'), 'utf8'));
+  assert.equal(isolatedSamples.every(s => s.hasRemoteGap === true), true);
+
+  // Turning sharedQuotaPool on later backfills checkpoints and clears the family-group remote gap
+  const recovered = createQuotaTracker(isolatedDir).observe(
+    isolatedGroups(0.8125),
+    [...local, ...familyPeers],
+    RATES,
+    BASE + 2 * MINUTE,
+    EMAIL,
+    { sharedQuotaPool: true }
+  );
+  for (const est of recovered.estimates) {
+    assert.equal(est.observedRequests, 3);
+    assert.ok(Math.abs(est.estimateUsd - 124.8) < 1e-9);
+    assert.equal(est.estimateTokens, 50_400_000);
+  }
+  const recoveredSamples = JSON.parse(readFileSync(join(isolatedDir, 'quota-samples.json'), 'utf8'));
+  assert.equal(recoveredSamples.every(s => s.hasRemoteGap === undefined), true);
+
+  // 2. Opt-in sharedQuotaPool: true pools multi-email and unattributed SSH peer requests from the start without remote gap
+  const pooledDir = mkdtempSync(join(tmpdir(), 'agy-quota-pooled-'));
+  t.after(() => rmSync(pooledDir, { recursive: true, force: true }));
+  const pooledTracker = createQuotaTracker(pooledDir);
+  const firstPooled = pooledTracker.observe(
+    isolatedGroups(0.875),
+    local,
+    RATES,
+    BASE,
+    EMAIL,
+    { sharedQuotaPool: true }
+  );
+  assert.equal(firstPooled.estimates[0].observedRequests, 3);
+  const secondPooled = pooledTracker.observe(
+    isolatedGroups(0.8125),
+    [...local, ...familyPeers],
+    RATES,
+    BASE + MINUTE,
+    EMAIL,
+    { sharedQuotaPool: true, resolveAccountEmail: req => req.accountEmail || '' }
+  );
+  for (const est of secondPooled.estimates) {
+    assert.equal(est.observedRequests, 3);
+    assert.ok(Math.abs(est.observedCostUsd - 7.8) < 1e-9);
+    assert.ok(Math.abs(est.estimateUsd - 124.8) < 1e-9);
+    assert.equal(est.estimateTokens, 50_400_000);
+  }
+  const pooledSamples = JSON.parse(readFileSync(join(pooledDir, 'quota-samples.json'), 'utf8'));
+  assert.equal(pooledSamples.every(s => s.hasRemoteGap === undefined), true);
+
+  // Turning sharedQuotaPool back off drops pooled checkpoints and isolates cleanly to EMAIL
+  const backToIsolated = createQuotaTracker(pooledDir).observe(
+    isolatedGroups(0.8125),
+    [...local, ...familyPeers],
+    RATES,
+    BASE + 2 * MINUTE,
+    EMAIL,
+    { sharedQuotaPool: false }
+  );
+  for (const est of backToIsolated.estimates) {
+    assert.equal(est.observedRequests, 3);
+    assert.ok(Math.abs(est.observedCostUsd - 7.8) < 1e-9);
+    assert.ok(Math.abs(est.estimateUsd - (7.8 / 0.1875)) < 1e-9);
+  }
+});
