@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { spawn } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -18,6 +18,8 @@ import {
   listCodexModels,
   normalizeCodexModelEntry,
   readCodexConfigDefaults,
+  readCodexDesktopEnabledEfforts,
+  readCodexModelsCache,
   readCodexRolloutContext,
   runCodexExec
 } from '../lib/codex-bridge.mjs';
@@ -334,6 +336,7 @@ test('detectCodexBinary and listCodexModels surface an actionable status when Wi
     }
   });
   assert.equal(blockedModels.available, false);
+  assert.equal(blockedModels.catalogSource, '');
   assert.equal(blockedModels.hasCodexHome, true);
   assert.equal(blockedModels.statusCode, 'windows-store-access-denied');
   assert.equal(blockedModels.blockedPath, msixExe);
@@ -417,7 +420,118 @@ test('readCodexConfigDefaults reads only top-level model, model_reasoning_effort
   assert.equal(JSON.stringify(parsed).includes('secret.example.com'), false);
 });
 
-test('listCodexModels queries app-server JSON-RPC over stdio preserving exact case-sensitive slugs, dynamic reasoning efforts, scrubbed env, and 60s cache', async () => {
+test('readCodexDesktopEnabledEfforts reads the desktop table only and preserves valid single-line efforts', () => {
+  const codexHome = join('custom', 'codex');
+  const opts = {
+    env: { CODEX_HOME: codexHome },
+    existsFn: path => path === join(codexHome, 'config.toml'),
+    readFileFn: () => [
+      '\uFEFFenabled-reasoning-efforts = ["top-level"]',
+      '[desktop.other]',
+      'enabled-reasoning-efforts = ["nested"]',
+      '[desktop] # desktop options',
+      `enabled-reasoning-efforts = ["low", 'high', "low", "with space", 42, ""]`,
+      '[other]',
+      'enabled-reasoning-efforts = ["other"]'
+    ].join('\r\n')
+  };
+  assert.deepEqual(readCodexDesktopEnabledEfforts(opts), ['low', 'high']);
+});
+
+test('readCodexDesktopEnabledEfforts supports multiline arrays and rejects missing, unreadable, or broken values', () => {
+  const opts = { env: {}, existsFn: () => true };
+  for (const close of ['"xhigh", ] # close', '"xhigh",\n] # close']) {
+    const content = [
+      '\uFEFF[desktop]',
+      'enabled-reasoning-efforts = [ # open',
+      '  "low", # a comment with a ] and ,',
+      '  "invalid,]#effort",',
+      "  'low',",
+      close
+    ].join('\n');
+    assert.deepEqual(readCodexDesktopEnabledEfforts({ ...opts, readFileFn: () => content }), ['low', 'xhigh']);
+  }
+
+  for (const content of [
+    '[other]\nenabled-reasoning-efforts = ["high"]',
+    '[desktop]\nenabled-reasoning-efforts = "high"',
+    '[desktop]\nenabled-reasoning-efforts = ["low" "high"]',
+    '[desktop]\nenabled-reasoning-efforts = ["low\n"]',
+    '[desktop]\nenabled-reasoning-efforts = [\n"low",\n[other]\n"high"]'
+  ]) {
+    assert.deepEqual(readCodexDesktopEnabledEfforts({ ...opts, readFileFn: () => content }), []);
+  }
+  assert.deepEqual(readCodexDesktopEnabledEfforts({ ...opts, existsFn: () => false }), []);
+  assert.deepEqual(readCodexDesktopEnabledEfforts({
+    ...opts,
+    readFileFn: () => { throw new Error('unreadable'); }
+  }), []);
+});
+
+test('readCodexModelsCache normalizes all supported JSON shapes and filters hidden and duplicate entries', () => {
+  const entries = [
+    null,
+    { slug: 'hidden-flag', hidden: true },
+    { slug: 'hidden-by-visibility', visibility: 'hide' },
+    { slug: 'also-hidden', visibility: 'hidden' },
+    { slug: 'Custom', display_name: 'First', visibility: 'list' },
+    { id: 'Custom', displayName: 'Duplicate' },
+    { model: 'custom' },
+    { slug: '-invalid' }
+  ];
+  const opts = { env: {}, existsFn: () => true };
+  for (const data of [{ models: entries }, { data: entries }, entries]) {
+    const result = readCodexModelsCache({ ...opts, readFileFn: () => JSON.stringify(data) });
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.models.map(m => [m.model, m.displayName]), [['Custom', 'First'], ['custom', 'custom']]);
+  }
+  for (const raw of ['{"models":', '{"models":[]}', '{"models":[{"slug":"hidden","hidden":true}]}']) {
+    assert.deepEqual(readCodexModelsCache({ ...opts, readFileFn: () => raw }), { ok: false, models: [] });
+  }
+});
+
+test('readCodexModelsCache enforces the 4 MiB limit before and after reading', () => {
+  const tmp = makeTempDir('agy-codex-cache-cap-');
+  try {
+    const cachePath = join(tmp.dir, 'models_cache.json');
+    const maxBytes = 4 * 1024 * 1024;
+    const json = '[{"slug":"model"}]';
+    const atLimit = json.padEnd(maxBytes);
+    const overLimit = atLimit + ' ';
+    const empty = { ok: false, models: [] };
+    const opts = { env: { CODEX_HOME: tmp.dir } };
+
+    assert.deepEqual(readCodexModelsCache(opts), empty);
+    writeFileSync(cachePath, atLimit);
+    assert.equal(readCodexModelsCache(opts).ok, true);
+    writeFileSync(cachePath, overLimit);
+    assert.deepEqual(readCodexModelsCache(opts), empty);
+
+    let reads = 0;
+    const readFileFn = () => { reads += 1; return json; };
+    const statFn = path => {
+      assert.equal(path, cachePath);
+      return { size: maxBytes + 1 };
+    };
+    assert.deepEqual(readCodexModelsCache({ ...opts, readFileFn, statFn }), empty);
+    assert.deepEqual(readCodexModelsCache({
+      ...opts,
+      readFileFn,
+      statFn: () => { throw new Error('stat failed'); }
+    }), empty);
+    assert.equal(reads, 0);
+
+    const mockOpts = { ...opts, existsFn: () => true };
+    assert.equal(readCodexModelsCache({ ...mockOpts, readFileFn }).ok, true);
+    assert.deepEqual(readCodexModelsCache({ ...mockOpts, readFileFn: () => overLimit }), empty);
+    const multibyte = JSON.stringify([{ slug: 'model', description: 'é'.repeat(maxBytes / 2) }]);
+    assert.deepEqual(readCodexModelsCache({ ...mockOpts, readFileFn: () => multibyte }), empty);
+  } finally {
+    tmp.clean();
+  }
+});
+
+test('listCodexModels queries app-server JSON-RPC over stdio preserving exact case-sensitive slugs, dynamic reasoning efforts, scrubbed env, and the full cache TTL', async () => {
   clearCodexCaches();
   const tmp = makeTempDir('agy-codex-appserver-');
   try {
@@ -541,6 +655,7 @@ test('listCodexModels queries app-server JSON-RPC over stdio preserving exact ca
     assert.equal(res.available, true);
     assert.equal(res.version, '0.171.0');
     assert.equal(res.source, 'codex-desktop');
+    assert.equal(res.catalogSource, 'app-server');
     assert.equal(res.defaultModel, 'cpa/GPT-6.2-Astra');
     assert.equal(res.defaultEffort, 'ultra');
     assert.equal(res.defaultContextWindow, 500000);
@@ -568,7 +683,7 @@ test('listCodexModels queries app-server JSON-RPC over stdio preserving exact ca
     assert.equal(envRecorded.noColor, '1');
     assert.equal(spawnCount, 1);
 
-    // Cached within 60s
+    // Cached within the full TTL.
     clock += CODEX_MODELS_CACHE_TTL_MS - 1000;
     const cached = await listCodexModels({
       home: tmp.dir,
@@ -578,6 +693,7 @@ test('listCodexModels queries app-server JSON-RPC over stdio preserving exact ca
       detectFn: async () => ({ available: true, path: fakeBin, version: '0.171.0', source: 'codex-desktop', fromPath: false, hasCodexHome: true })
     });
     assert.equal(cached.models.length, 3);
+    assert.equal(cached.catalogSource, 'app-server');
     assert.equal(spawnCount, 1);
 
     // force: true refreshes
@@ -632,9 +748,15 @@ test('listCodexModels falls back to debug models and then config.toml static def
     `, 'utf8');
 
     const fakeBin = join(tmp.dir, 'codex-fallback');
+    const codexHome = join(tmp.dir, '.codex');
+    const env = { ...process.env, CODEX_HOME: codexHome };
+    const cachePath = join(codexHome, 'models_cache.json');
+    mkdirSync(codexHome);
+    writeFileSync(cachePath, JSON.stringify({ models: [{ slug: 'cached-model' }] }));
     const fallbackRes = await listCodexModels({
       force: true,
       home: tmp.dir,
+      env,
       spawnFn: makeFakeSpawnForNodeScript(failingScript, fakeBin),
       detectFn: async () => ({
         available: true,
@@ -647,6 +769,7 @@ test('listCodexModels falls back to debug models and then config.toml static def
     });
 
     assert.equal(fallbackRes.available, true);
+    assert.equal(fallbackRes.catalogSource, 'debug-models');
     assert.equal(fallbackRes.models.length, 1);
     assert.equal(fallbackRes.models[0].model, 'cpa/gpt-6.2-astra');
     assert.equal(fallbackRes.models[0].displayName, 'GPT-6.2-Astra');
@@ -657,18 +780,20 @@ test('listCodexModels falls back to debug models and then config.toml static def
     );
     assert.equal(fallbackRes.models[0].contextWindow, 500000);
 
-    // Both dynamic calls fail -> static fallback from ~/.codex/config.toml
-    mkdirSync(join(tmp.dir, '.codex'), { recursive: true });
-    writeFileSync(
-      join(tmp.dir, '.codex', 'config.toml'),
-      'model = "cpa/Custom-Static-Model"\nmodel_reasoning_effort = "max"\nmodel_context_window = 300000\n',
-      'utf8'
-    );
+    rmSync(cachePath);
+    writeFileSync(join(codexHome, 'config.toml'), [
+      'model = "cpa/Custom-Static-Model"',
+      'model_reasoning_effort = "max"',
+      'model_context_window = 300000',
+      '[desktop]',
+      'enabled-reasoning-efforts = ["low", "max"]'
+    ].join('\n'));
     const deadScript = join(tmp.dir, 'dead.mjs');
     writeFileSync(deadScript, 'process.exit(1);', 'utf8');
     const staticRes = await listCodexModels({
       force: true,
       home: tmp.dir,
+      env,
       spawnFn: makeFakeSpawnForNodeScript(deadScript, fakeBin),
       detectFn: async () => ({
         available: true,
@@ -680,12 +805,94 @@ test('listCodexModels falls back to debug models and then config.toml static def
       })
     });
     assert.equal(staticRes.available, true);
+    assert.equal(staticRes.catalogSource, 'config-toml');
     assert.equal(staticRes.defaultModel, 'cpa/Custom-Static-Model');
     assert.equal(staticRes.defaultEffort, 'max');
     assert.equal(staticRes.defaultContextWindow, 300000);
     assert.equal(staticRes.models.length, 1);
     assert.equal(staticRes.models[0].model, 'cpa/Custom-Static-Model');
     assert.equal(staticRes.models[0].isDefault, true);
+    assert.deepEqual(staticRes.models[0].supportedReasoningEfforts, [
+      { reasoningEffort: 'low', description: '' },
+      { reasoningEffort: 'max', description: '' }
+    ]);
+  } finally {
+    tmp.clean();
+  }
+});
+
+test('listCodexModels refreshes a config fallback after 15s and uses the full TTL for models_cache.json', async () => {
+  clearCodexCaches();
+  const tmp = makeTempDir('agy-codex-local-catalog-');
+  try {
+    const cachePath = join(tmp.dir, 'models_cache.json');
+    writeFileSync(join(tmp.dir, 'config.toml'), [
+      'model = "Custom"',
+      'model_reasoning_effort = "max"',
+      '[desktop]',
+      'enabled-reasoning-efforts = ["low", "high", "low"]'
+    ].join('\n'));
+
+    let clock = 100_000;
+    let appServerCalls = 0;
+    let debugCalls = 0;
+    let statCalls = 0;
+    const opts = {
+      env: { CODEX_HOME: tmp.dir },
+      now: () => clock,
+      detectFn: async () => ({ available: true, path: 'fake-codex' }),
+      spawnFn: () => {
+        appServerCalls += 1;
+        throw new Error('app-server unavailable');
+      },
+      execFn: async (_path, args) => {
+        assert.deepEqual(args, ['debug', 'models']);
+        debugCalls += 1;
+        return { ok: false };
+      },
+      statFn: path => {
+        assert.equal(path, cachePath);
+        statCalls += 1;
+        return statSync(path);
+      }
+    };
+
+    const degraded = await listCodexModels(opts);
+    assert.equal(degraded.catalogSource, 'config-toml');
+    assert.deepEqual(degraded.models[0].supportedReasoningEfforts, [
+      { reasoningEffort: 'max', description: '' },
+      { reasoningEffort: 'low', description: '' },
+      { reasoningEffort: 'high', description: '' }
+    ]);
+    assert.equal(statCalls, 0);
+
+    writeFileSync(cachePath, JSON.stringify({ models: [
+      { slug: 'Custom', supported_reasoning_levels: [{ effort: 'ultra', description: 'From local catalog' }] },
+      { slug: 'Other' }
+    ] }));
+    clock += 14_999;
+    assert.deepEqual(await listCodexModels(opts), degraded);
+    assert.equal(debugCalls, 1);
+
+    clock += 1;
+    const healthy = await listCodexModels(opts);
+    assert.equal(healthy.catalogSource, 'models-cache');
+    assert.deepEqual(healthy.models.map(m => m.model), ['Custom', 'Other']);
+    assert.deepEqual(healthy.models[0].supportedReasoningEfforts, [
+      { reasoningEffort: 'ultra', description: 'From local catalog' }
+    ]);
+    assert.equal(statCalls, 1);
+    assert.equal(appServerCalls, 2);
+    assert.equal(debugCalls, 2);
+
+    rmSync(cachePath);
+    clock += CODEX_MODELS_CACHE_TTL_MS - 1;
+    assert.deepEqual(await listCodexModels(opts), healthy);
+    assert.equal(debugCalls, 2);
+
+    clock += 1;
+    assert.deepEqual(await listCodexModels(opts), degraded);
+    assert.equal(debugCalls, 3);
   } finally {
     tmp.clean();
   }
