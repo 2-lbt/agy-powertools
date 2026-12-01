@@ -12892,11 +12892,16 @@ test('Issue #254: ComposerHalo renders subtle closed full-perimeter track behind
 });
 
 test('Issue #250: autoSwitchQuotaGroup filters both 5% forced verification and depletion auto-switch across any, gemini, claude, and active modes', async t => {
-  async function createHarness({ autoSwitchQuotaGroup = 'any', model = 'Gemini 4 Neon', geminiFrac = 0.8, claudeFrac = 0.8 } = {}) {
+  async function createHarness({ autoSwitchQuotaGroup = 'any', model = 'Gemini 4 Neon', geminiFrac = 0.8, claudeFrac = 0.8, holdCandidate = false } = {}) {
     const p = page(true);
     p.context.location.pathname = '/c/conv-qgroup';
-    const intervalCbs = [];
-    p.context.setInterval = (cb, ms) => { intervalCbs.push({ cb, ms }); return intervalCbs.length; };
+    const intervals = new Map();
+    let intervalId = 0;
+    p.context.setInterval = (cb, ms) => { intervals.set(++intervalId, { cb, ms }); return intervalId; };
+    p.context.clearInterval = id => intervals.delete(id);
+    const findInterval = ms => [...intervals.values()].find(i => i.ms === ms);
+    const createElement = p.document.createElement;
+    p.document.createElement = () => Object.assign(createElement(), { style: {} });
     let execState = { conversationId: 'conv-qgroup', status: 1 };
     let fakeNow = 1_795_700_000_000;
     let curModel = model;
@@ -12904,6 +12909,9 @@ test('Issue #250: autoSwitchQuotaGroup filters both 5% forced verification and d
     let curClaude = claudeFrac;
     const quotaCalls = [];
     const candidateCalls = [];
+    const switchCalls = [];
+    let replyToCandidate;
+    let env;
     const options = { enabled: true, multiAccount: true, autoSwitchAccount: true, autoSwitchQuotaGroup };
     const cand = { id: 'acct-b', email: 'bob@example.com', name: 'Bob', hasCredential: true, disabled: false, groups: [] };
     const accounts = { activeId: 'acct-a', accounts: [{ id: 'acct-a', email: 'alice@example.com', hasCredential: true }, cand] };
@@ -12911,7 +12919,7 @@ test('Issue #250: autoSwitchQuotaGroup filters both 5% forced verification and d
       static now() { return fakeNow; }
     };
     p.context.__agyNativeAdapter.installPage = () => true;
-    p.context.__agyPanels = () => ({ Page: () => null, dispose() {} });
+    p.context.__agyPanels = value => { env = value; return { Page: () => null, dispose() {} }; };
     p.context.__agyNativeAdapter.executionState = () => execState;
     p.context.__agyNativeAdapter.capabilities = () => ({ email: 'alice@example.com', name: 'Alice', model: curModel });
     p.context.__agyNativeAdapter.service = () => ({
@@ -12921,7 +12929,7 @@ test('Issue #250: autoSwitchQuotaGroup filters both 5% forced verification and d
           response: {
             groups: [
               { displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: curGemini, resetTimeMs: fakeNow + 3600_000 }] },
-              { displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-5h', window: '5h', remainingFraction: curClaude, resetTimeMs: fakeNow + 3600_000 }] }
+              ...(curClaude === null ? [] : [{ displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-5h', window: '5h', remainingFraction: curClaude, resetTimeMs: fakeNow + 3600_000 }] }])
             ]
           }
         });
@@ -12931,11 +12939,17 @@ test('Issue #250: autoSwitchQuotaGroup filters both 5% forced verification and d
       const req = JSON.parse(raw);
       queueMicrotask(() => {
         if (req.method === 'settings.get') p.context.__agyPowertoolsReceive(req.id, options);
+        else if (req.method === 'settings.set') p.context.__agyPowertoolsReceive(req.id, Object.assign(options, req.settings));
         else if (req.method === 'state') p.context.__agyPowertoolsReceive(req.id, { conversationId: 'conv-qgroup', turns: [], requests: [] });
         else if (req.method === 'accounts.list' || req.method === 'accounts.syncActive') p.context.__agyPowertoolsReceive(req.id, accounts);
         else if (req.method === 'accounts.autoSwitchCandidate') {
           candidateCalls.push({ depletedGroupKey: req.depletedGroupKey, activeModel: req.activeModel, autoSwitchQuotaGroup: req.autoSwitchQuotaGroup });
-          p.context.__agyPowertoolsReceive(req.id, { candidate: cand, candidates: [cand], cooldownRemainingMs: 0 });
+          const reply = () => p.context.__agyPowertoolsReceive(req.id, { candidate: cand, candidates: [cand], cooldownRemainingMs: 0 });
+          if (holdCandidate) replyToCandidate = reply;
+          else reply();
+        } else if (req.method === 'accounts.switch') {
+          switchCalls.push(req);
+          p.context.__agyPowertoolsReceive(req.id, { ok: true, relaunching: true });
         } else {
           p.context.__agyPowertoolsReceive(req.id, { ok: true });
         }
@@ -12952,13 +12966,24 @@ test('Issue #250: autoSwitchQuotaGroup filters both 5% forced verification and d
     const tick = async (ms = 0, running = false) => {
       fakeNow += ms;
       execState = { conversationId: 'conv-qgroup', status: running ? 2 : 1, notFullyIdle: false };
-      intervalCbs.find(i => i.ms === 2000).cb();
+      findInterval(2000).cb();
       await flush();
     };
     return {
       quotaCalls,
       candidateCalls,
+      switchCalls,
       tick,
+      banner: () => p.nodes.find(node => node.dataset.testid === 'agy-autoswitch-banner' && node.isConnected),
+      countdownTick: () => findInterval(1000)?.cb(),
+      countdownRunning: () => Boolean(findInterval(1000)),
+      refreshQuotas: () => env.refreshAccountQuotas(),
+      setMode: mode => env.change({ autoSwitchQuotaGroup: mode }),
+      async releaseCandidate() {
+        replyToCandidate();
+        await flush();
+      },
+      flush,
       setModel: m => { curModel = m; },
       setQuotas: ({ gemini, claude }) => {
         if (gemini !== undefined) curGemini = gemini;
@@ -13038,4 +13063,55 @@ test('Issue #250: autoSwitchQuotaGroup filters both 5% forced verification and d
     activeModel: 'Claude Opus 5.5',
     autoSwitchQuotaGroup: 'active'
   });
+
+  await t.test('opposite depleted groups cannot bounce accounts with Gemini selected', async () => {
+    const model = 'Orchestrator (Gemini 4 Neon High)';
+    const accountA = await createHarness({ autoSwitchQuotaGroup: 'active', model, geminiFrac: 0, claudeFrac: 0.8 });
+    const accountB = await createHarness({ autoSwitchQuotaGroup: 'active', model, geminiFrac: 0.8, claudeFrac: 0 });
+    assert.deepEqual(accountA.candidateCalls, [{ depletedGroupKey: 'gemini', activeModel: model, autoSwitchQuotaGroup: 'active' }]);
+    assert.deepEqual(accountB.candidateCalls, []);
+  });
+
+  await t.test('active mode uses a single quota group when no model is selected', async () => {
+    const quota = await createHarness({ autoSwitchQuotaGroup: 'active', model: '', geminiFrac: 0, claudeFrac: null });
+    assert.deepEqual(quota.candidateCalls, [{ depletedGroupKey: 'gemini', activeModel: '', autoSwitchQuotaGroup: 'active' }]);
+    assert.ok(quota.banner());
+    for (let i = 0; i < 6; i++) quota.countdownTick();
+    await quota.flush();
+    assert.deepEqual(quota.switchCalls.map(call => [call.accountId, call.relaunch]), [['acct-b', true]]);
+
+    const multipleGroups = await createHarness({ autoSwitchQuotaGroup: 'active', model: '', geminiFrac: 0 });
+    assert.deepEqual(multipleGroups.candidateCalls, []);
+  });
+
+  await t.test('a model change while the candidate request is in flight prevents the banner', async () => {
+    const quota = await createHarness({ autoSwitchQuotaGroup: 'active', geminiFrac: 0, claudeFrac: 0, holdCandidate: true });
+    assert.equal(quota.candidateCalls.length, 1);
+    quota.setModel('Claude Opus 5.5');
+    await quota.releaseCandidate();
+    assert.equal(quota.banner(), undefined);
+    assert.equal(quota.countdownRunning(), false);
+    assert.deepEqual(quota.switchCalls, []);
+  });
+
+  for (const [label, invalidate] of [
+    ['the model changes', quota => quota.setModel('Claude Opus 5.5')],
+    ['quota recovers', async quota => {
+      quota.setQuotas({ gemini: 0.8 });
+      await quota.refreshQuotas();
+    }],
+    ['the configured group changes', quota => quota.setMode('claude')]
+  ]) {
+    await t.test(`the countdown cancels without switching when ${label}`, async () => {
+      const quota = await createHarness({ autoSwitchQuotaGroup: 'active', geminiFrac: 0, claudeFrac: 0 });
+      assert.ok(quota.banner());
+      quota.countdownTick();
+      await invalidate(quota);
+      for (let i = 0; i < 5; i++) quota.countdownTick();
+      await quota.flush();
+      assert.equal(quota.banner(), undefined);
+      assert.equal(quota.countdownRunning(), false);
+      assert.deepEqual(quota.switchCalls, []);
+    });
+  }
 });
