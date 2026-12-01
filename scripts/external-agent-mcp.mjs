@@ -859,13 +859,7 @@ export function createExternalAgentMcpServer({
     if (!activeJobs.length) return;
 
     if (graceMs > 0) {
-      await Promise.race([
-        Promise.allSettled(activeJobs.map(j => j.promise)),
-        new Promise(resolvePromise => {
-          const t = setTimeout(resolvePromise, graceMs);
-          if (typeof t.unref === 'function') t.unref();
-        })
-      ]);
+      await settleWithin(Promise.allSettled(activeJobs.map(j => j.promise)), graceMs);
     }
 
     const remaining = activeJobs.filter(j => !j.done);
@@ -875,13 +869,7 @@ export function createExternalAgentMcpServer({
       for (const job of remaining) {
         try { service.abortWorker({ sessionId: job.sessionId }); } catch {}
       }
-      await Promise.race([
-        Promise.allSettled(remaining.map(j => j.promise)),
-        new Promise(resolvePromise => {
-          const t = setTimeout(resolvePromise, settleTimeoutMs);
-          if (typeof t.unref === 'function') t.unref();
-        })
-      ]);
+      await settleWithin(Promise.allSettled(remaining.map(j => j.promise)), settleTimeoutMs);
     }
   }
 
@@ -916,15 +904,27 @@ function isMainModule() {
   }
 }
 
+async function settleWithin(promise, timeoutMs) {
+  let timer;
+  try {
+    await Promise.race([promise, new Promise(resolvePromise => {
+      timer = setTimeout(resolvePromise, timeoutMs);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function startStdioServer() {
   const server = createExternalAgentMcpServer({
     dataDir: resolveDataDir()
   });
 
   const inFlightDispatches = new Set();
-  let shuttingDown = false;
+  let shutdownTask;
 
   const trackDispatch = parsed => {
+    if (shutdownTask) return;
     const task = server.dispatchMessage(parsed).catch(err => {
       if (parsed && Object.hasOwn(parsed, 'id')) {
         try {
@@ -941,13 +941,15 @@ function startStdioServer() {
     return task;
   };
 
-  const finishStdioShutdown = async () => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    try {
-      await Promise.allSettled([...inFlightDispatches]);
-      await server.shutdown({ abortActive: true });
-    } catch {}
+  const finishStdioShutdown = () => {
+    shutdownTask ??= (async () => {
+      try {
+        await server.shutdown({ abortActive: true, graceMs: 0, settleTimeoutMs: 3000 });
+      } catch {}
+      await settleWithin(Promise.allSettled([...inFlightDispatches]), 2000);
+      await settleWithin(new Promise(resolvePromise => process.stdout.write('', resolvePromise)), 500);
+    })().finally(() => process.exit(0));
+    return shutdownTask;
   };
 
   process.stdout.on('error', () => {});
@@ -997,9 +999,7 @@ function startStdioServer() {
     finishStdioShutdown().catch(() => {});
   });
 
-  const handleSignal = () => {
-    finishStdioShutdown().finally(() => process.exit(0));
-  };
+  const handleSignal = () => { finishStdioShutdown().catch(() => {}); };
   process.once('SIGTERM', handleSignal);
   process.once('SIGINT', handleSignal);
 }

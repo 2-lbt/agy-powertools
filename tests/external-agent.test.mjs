@@ -15,7 +15,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { setImmediate as nextTurn } from 'node:timers/promises';
+import { setImmediate as nextTurn, setTimeout as delay } from 'node:timers/promises';
 import { completeText } from '../lib/ai-provider.mjs';
 import {
   computeLineDiffStats,
@@ -48,6 +48,42 @@ function makeTempDir(prefix = 'agy-ext-test-') {
     clean: () => rmSync(dir, { recursive: true, force: true })
   };
 }
+
+test('run_command timeout terminates a grandchild holding inherited stdio', { timeout: 8000 }, async t => {
+  const tmp = makeTempDir();
+  t.after(tmp.clean);
+  const pidPath = join(tmp.dir, 'grandchild.pid');
+  const script = [
+    'const { spawn } = require("node:child_process")',
+    'const { writeFileSync } = require("node:fs")',
+    'const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "inherit", "inherit"], windowsHide: true })',
+    'child.once("spawn", () => { writeFileSync(process.argv[1], String(child.pid)); console.log("grandchild started"); })',
+    'setInterval(() => {}, 1000)'
+  ].join('; ');
+  let pid;
+  t.after(() => {
+    if (pid) {
+      try { process.kill(pid, 'SIGKILL'); } catch {}
+    }
+  });
+  const result = await executeWorkspaceTool({
+    name: 'run_command',
+    args: { command: process.execPath, args: ['-e', script, pidPath], timeoutMs: 2000 },
+    workspaceRoot: tmp.dir,
+    permission: 'workspace-exec'
+  });
+  pid = Number(readFileSync(pidPath, 'utf8'));
+  assert.equal(result.timedOut, true);
+  assert.match(result.output, /grandchild started/);
+  if (process.platform === 'win32') {
+    const isAlive = () => {
+      try { process.kill(pid, 0); return true; } catch (err) { return err.code === 'EPERM'; }
+    };
+    for (let i = 0; i < 20 && isAlive(); i++) await delay(50);
+    assert.equal(isAlive(), false);
+    pid = undefined;
+  }
+});
 
 test('computeLineDiffStats and globToRegExp handle edge cases accurately', () => {
   assert.deepEqual(computeLineDiffStats('', ''), { addedLines: 0, removedLines: 0 });
@@ -2502,7 +2538,7 @@ test('per-session attribution resolves parentConversationId via explicit, transc
 
     // Inject a legacy unscoped session record into live-status.json
     const livePath = join(dataDir, 'external-workers', 'live-status.json');
-    const liveSnap = JSON.parse(readFileSync(livePath, 'utf8'));
+    const liveSnap = { version: 2, updatedAt: Date.now(), active: [], recent: [] };
     liveSnap.recent.push({
       sessionId: 'ext_legacy_unscoped',
       role: 'Legacy Worker',
@@ -2531,6 +2567,8 @@ test('per-session attribution resolves parentConversationId via explicit, transc
 
     const statusAll = service.getWorkerStatus();
     assert.equal(statusAll.recent.length, 3);
+    assert.equal(service.deleteSession({ sessionId: 'ext_legacy_unscoped' }).deleted, true);
+    assert.equal(service.getWorkerStatus({ sessionId: 'ext_legacy_unscoped' }).found, false);
 
     // continueWorker preserves original parentConversationId even when active-context points elsewhere
     const contA = await service.continueWorker({ sessionId: runA.sessionId, prompt: 'Follow-up for A' });
@@ -3415,6 +3453,30 @@ test('HTTP 529 retries and clears stale partial draft while HTTP 400 fails immed
   assert.equal(res400.ok, false);
   assert.equal(attempt400, 1, 'Permanent HTTP 400 must fail fast with zero retries');
 });
+
+for (const status of [429, 503]) {
+  test(`HTTP ${status} with an excessive Retry-After fails immediately`, async t => {
+    let requests = 0;
+    const { cwd, service } = makeDirectWorkerFixture(t, {
+      fetcher: async () => {
+        requests++;
+        return Response.json({ error: { message: 'Try again tomorrow' } }, {
+          status,
+          headers: { 'Retry-After': '86400' }
+        });
+      }
+    });
+    const result = await service.runWorker({
+      prompt: 'Check rate limit response',
+      cwd,
+      enableProviderWebSearch: false,
+      signal: AbortSignal.timeout(3000)
+    });
+    assert.equal(result.code, 'http-error', result.error);
+    assert.match(result.error, /Try again tomorrow/);
+    assert.equal(requests, 1);
+  });
+}
 
 test('Direct worker actually retries a terminated response with UND_ERR_SOCKET', async t => {
   let calls = 0;

@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   buildCodexChildEnv,
   buildCodexResumeCommand,
@@ -1278,6 +1279,44 @@ test('runCodexExec reads live rollout token_count across multi-step execution an
   } finally {
     tmp.clean();
   }
+});
+
+test('runCodexExec abort settles after exit even if stdout and stderr stay open', { timeout: 3000 }, async () => {
+  const controller = new AbortController();
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.exitCode = null;
+  child.kill = signal => child.emit('exit', null, signal);
+  const result = runCodexExec({
+    binPath: 'fake-codex',
+    prompt: 'wait for abort',
+    signal: controller.signal,
+    spawnFn: (_bin, _args, options) => {
+      assert.equal(options.detached, process.platform !== 'win32');
+      return child;
+    }
+  });
+  const keepAlive = setTimeout(() => {}, 2000);
+  try {
+    controller.abort();
+    await assert.rejects(result, { name: 'AbortError' });
+    assert.equal(child.stdout.destroyed, true);
+    assert.equal(child.stderr.destroyed, true);
+  } finally {
+    clearTimeout(keepAlive);
+  }
+});
+
+test('runCodexExec consumes trailing stdout after a normal exit', async () => {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  const result = runCodexExec({ binPath: 'fake-codex', prompt: 'finish', spawnFn: () => child });
+  child.emit('exit', 0, null);
+  await delay(10);
+  child.stdout.end(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'Trailing reply' } }));
+  child.emit('close', 0);
+  assert.equal((await result).text, 'Trailing reply');
 });
 
 test('runCodexExec inactivity watchdog keeps active streaming runs alive past idleTimeoutMs and terminates genuinely stalled runs', async () => {
