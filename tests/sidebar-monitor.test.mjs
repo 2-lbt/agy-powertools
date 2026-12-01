@@ -282,7 +282,10 @@ test('native-client runningConversations aggregates active top-level chats, suba
   assert.equal(unsubscribed, true);
 });
 
-function createBackgroundSideQuestionFixture(probeService) {
+function createBackgroundSideQuestionFixture(probeService, {
+  sideQuestionProps = { isSideQuestion: true, parentCascadeId: 'chat-a' },
+  sideQuestionDom = false
+} = {}) {
   const { document } = createMiniDom();
   const location = { pathname: '/c/chat-a' };
   const summaries = {
@@ -312,8 +315,9 @@ function createBackgroundSideQuestionFixture(probeService) {
     }
   };
   const sideInput = {
+    closest: selector => sideQuestionDom && selector === '[data-testid="side-question-tab-conversation"]' ? {} : null,
     '__reactFiber$sq': {
-      memoizedProps: { isSideQuestion: true, conversationId: 'sq-1', parentCascadeId: 'chat-a' },
+      memoizedProps: { conversationId: 'sq-1', ...sideQuestionProps },
       return: {
         tag: 10,
         memoizedProps: {
@@ -326,11 +330,18 @@ function createBackgroundSideQuestionFixture(probeService) {
       }
     }
   };
+  const siblingInput = {
+    '__reactFiber$sq2': {
+      memoizedProps: { isSideQuestion: true, conversationId: 'sq-2', parentCascadeId: 'chat-a', agentStateProvider },
+      return: providerFiber
+    }
+  };
+  let focusedSideInput = sideInput;
   const querySelector = document.querySelector;
   document.querySelector = selector => selector.includes('Message input') ? mainInput : querySelector(selector);
   const querySelectorAll = document.querySelectorAll;
   document.querySelectorAll = selector => selector.includes('agent-input-box')
-    ? [mainInput, ...(location.pathname === '/c/chat-a' ? [sideInput] : [])]
+    ? [mainInput, ...(location.pathname === '/c/chat-a' ? [focusedSideInput] : [])]
     : querySelectorAll(selector);
   let now = 10000;
   let timerId = 0;
@@ -363,6 +374,10 @@ function createBackgroundSideQuestionFixture(probeService) {
   return {
     adapter, monitor, state, summaries, timers,
     setProviderStatus(status) { snapshot = status == null ? null : { conversationId: 'sq-1', status }; },
+    focusIdleSibling(conversationId = 'sq-2') {
+      focusedSideInput = siblingInput;
+      snapshot = { conversationId, status: 1 };
+    },
     switchTo(id) { location.pathname = `/c/${id}`; },
     advance(ms) { now += ms; },
     notifyRedux() { for (const listener of reduxSubscribers) listener(); },
@@ -398,6 +413,29 @@ function assertSideQuestionPruned({ adapter, monitor }) {
   assert.equal(adapter.subagents('chat-a').filter(sub => sub.status === 'running' || sub.status === 'stopping').length, 0);
   assert.equal(monitor.RunningGroup(), null);
 }
+
+test('Issue #272: side-question composers stay tracked after focusing an idle sibling tab', async t => {
+  for (const [label, sideQuestionProps, sideQuestionDom] of [
+    ['DOM marker', { parentConversationId: 'chat-a' }, true],
+    ['fiber parentCascadeId', { parentCascadeId: 'chat-a' }, false],
+    ['fiber baseTrajectoryIdentifier', { value: { baseTrajectoryIdentifier: { identifier: { value: 'chat-a' } } } }, false]
+  ]) {
+    await t.test(label, () => {
+      const fixture = createBackgroundSideQuestionFixture(undefined, { sideQuestionProps, sideQuestionDom });
+      assertSideQuestionVisible(fixture, true);
+      fixture.focusIdleSibling();
+      assertSideQuestionVisible(fixture, true);
+    });
+  }
+});
+
+test('Issue #272: an idle shared provider without a conversation ID keeps the background question tracked', () => {
+  const fixture = createBackgroundSideQuestionFixture();
+  fixture.focusIdleSibling('');
+  assertSideQuestionVisible(fixture, true);
+  fixture.setProviderStatus(1);
+  assertSideQuestionPruned(fixture);
+});
 
 test('Issue #252: unlinked Redux summary keeps the background /btw under its parent until idle', () => {
   const fixture = createBackgroundSideQuestionFixture();
