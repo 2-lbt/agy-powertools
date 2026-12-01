@@ -215,6 +215,18 @@ Her ayar **Powertools -> Ayarlar** altında canlı olarak uygulanır ve otomatik
 <a id="surum-notlari"></a>
 ## Sürüm Notları
 
+### v2.19.7
+
+**Yeni Özellikler**
+- `accounts` Ayarlar -> Hesaplar -> Otomatik geçiş altına 13 arayüz dilinin tamamında yerelleştirilmiş "Tetikleyici kota grubu" (`autoSwitchQuotaGroup`: `any` / `active` / `gemini` / `claude`, varsayılan `any`) seçeneği eklendi; hangi kota grubunun %5 ön kontrollerini, tükenme anında otomatik geçişi ve aday sıralamasını tetikleyeceğini belirler (#250, teşekkürler @Ceasers)
+
+**Hata Düzeltmeleri ve Güvenilirlik**
+- `quota` Kısa süreli `remainingFraction` sıçraması veya dalgalanmasında `segDelta` çift sayımı, tekdüze azalan kontrol noktalarıyla bitişik aralık teleskoplaması ve güçlendirilmiş `cycleStartMs` kırpması kullanılarak düzeltildi (#253, teşekkürler @fanchengliu)
+- `sidebar` Sohbet değiştirildikten sonra arka planda çalışan `/btw` yan soru görevleri Kenar çubuğu çalışan sohbetler grubunda görünür tutulur (4 sn kısıtlamalı yoklama ve 60 sn süre aşımı) (#252, teşekkürler @Ceasers); Beta AI aktif tur kontrolleri mevcut sohbetle sınırlandırılarak arka plan görevlerinin boşta veya yeni sohbetleri kilitlemesi önlendi (PR #257, teşekkürler @nyt999sq)
+- `ui` Kalan kota ilerlemesinin net okunması için kısmi veya boş giriş alanı kota halkalarının arkasına temaya uyumlu sade bir kapalı arka plan izi eklendi; pencere odaksız ancak görünür durumdayken çalışma ışını yarıda donmak yerine ~20fps değerine kısıtlanır, gizlendiğinde ise tamamen duraklatılır (#254, teşekkürler @axunhiro-source)
+- `windows` Ana pencerenin hemen görünmesi için Windows doğrudan başlatma kısayolları Antigravity uygulamasını `windowsHide: false` ile başlatır (#256, teşekkürler @sfgawrgarf)
+- `subagent` Codex kataloğu için `models_cache.json` (4 MiB sınırı) ve `[desktop] enabled-reasoning-efforts` geri dönüşleri ile 15 sn bozulmuş `config.toml` önbellek TTL süresi eklendi; kayıtlı Codex akıl yürütme düzeyi korunurken yapılandırılmamış model için bozulmamış uyarı (13 dil) ve `SubagentWorkspaceView` içinde canlı `phase` eşitlemesi sağlandı (PR #255, teşekkürler @nyt999sq)
+
 ### v2.19.6
 
 **Yeni Özellikler**

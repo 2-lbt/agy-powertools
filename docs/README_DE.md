@@ -224,6 +224,18 @@ Alle Einstellungen greifen sofort unter **Powertools -> Einstellungen** und werd
 
 ## Changelog
 
+### v2.19.7
+
+**Neue Funktionen**
+- `accounts` Fügt unter Einstellungen -> Konten -> Automatisch wechseln die Option „Auslösende Kontingentgruppe“ (`autoSwitchQuotaGroup`: `any` / `active` / `gemini` / `claude`, Standard `any`) für alle 13 Oberflächensprachen hinzu, um zu steuern, welche Kontingentgruppe 5-%-Vorprüfungen, automatische Wechsel bei Erschöpfung und die Kandidaten-Rangfolge auslöst (#250, danke an @Ceasers)
+
+**Fehlerbehebungen und Zuverlässigkeit**
+- `quota` Behebt Doppelzählungen in `segDelta` bei kurzem Zurückspringen oder Jitter von `remainingFraction` durch Teleskopierung zusammenhängender Läufe mit monoton fallenden Prüfpunkten sowie gehärtetem `cycleStartMs`-Clipping (#253, danke an @fanchengliu)
+- `sidebar` Hält im Hintergrund laufende `/btw`-Nebenfragen nach einem Gesprächswechsel in der Seitenleisten-Gruppe „Aktive Unterhaltungen“ sichtbar (4-s-gedrosselte Prüfungen, 60 s Ablaufzeit) (#252, danke an @Ceasers) und begrenzt Beta-AI-Prüfungen laufender Durchläufe auf die aktuelle Unterhaltung, sodass Hintergrundaufgaben inaktive oder neue Chats nicht mehr blockieren (PR #257, danke an @nyt999sq)
+- `ui` Ergänzt eine dezente, themenadaptive geschlossene Hintergrundspur hinter teilweise gefüllten oder leeren Composer-Kontingent-Halos für klarer ablesbaren Restfortschritt und drosselt den Arbeitsstrahl bei unfokussiertem, aber sichtbarem Fenster auf ca. 20 fps statt ihn einzufrieren, während er im ausgeblendeten Zustand vollständig pausiert (#254, danke an @axunhiro-source)
+- `windows` Startet Antigravity über direkte Windows-Verknüpfungen mit `windowsHide: false`, sodass das Hauptfenster sofort sichtbar erscheint (#256, danke an @sfgawrgarf)
+- `subagent` Ergänzt `models_cache.json` (4-MiB-Limit) und `[desktop] enabled-reasoning-efforts` als Codex-Katalog-Fallbacks mit 15 s TTL für den degradierten `config.toml`-Cache, bewahrt gespeicherte Codex-Denktiefe samt nicht degradierter Warnung bei unkonfigurierten Modellen (13 Sprachen) und synchronisiert `phase` live in `SubagentWorkspaceView` (PR #255, danke an @nyt999sq)
+
 ### v2.19.6
 
 **Neue Funktionen**

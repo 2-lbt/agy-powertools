@@ -274,6 +274,18 @@ sh ./install.sh
 
 ## 更新日志
 
+### v2.19.7
+
+**新功能**
+- `accounts` 在「设置 -> 账号 -> 自动切号」下新增「触发额度分组」（`autoSwitchQuotaGroup`，支持 `any` / `active` / `gemini` / `claude`，默认 `any`），用于控制哪组额度触发 5% 预检、耗尽自动切号与候选账号排序，覆盖全部 13 种界面语言（#250，感谢 @Ceasers）
+
+**问题修复与可靠性**
+- `quota` 修复 `remainingFraction` 短暂反弹或抖动导致的 `segDelta` 重复计费问题，改用连续下行区间的望远镜差值与单调下行检查点，并加固 `cycleStartMs` 边界裁剪（#253，感谢 @fanchengliu）
+- `sidebar` 切换会话后仍在侧栏「进行中」分组中持续追踪后台运行的 `/btw` 侧边对话任务（4 秒节流探测、60 秒过期）（#252，感谢 @Ceasers）；将 Beta AI 运行中轮次检测限定在当前会话，避免后台任务阻塞空闲或新建会话（PR #257，感谢 @nyt999sq）
+- `ui` 为未满或已耗尽的输入框额度光环补充低干扰主题自适应闭合底轨，使剩余额度进度更易辨识；窗口失焦但仍可见时将输入框流光降频至约 20fps 而非中途定格，窗口隐藏时保持完全暂停（#254，感谢 @axunhiro-source）
+- `windows` Windows 直接启动快捷方式以 `windowsHide: false` 启动 Antigravity，避免主窗口被隐藏而立即显示（#256，感谢 @sfgawrgarf）
+- `subagent` 为 Codex 模型目录补充 `models_cache.json`（4 MiB 上限）与 `[desktop] enabled-reasoning-efforts` 回退及 15 秒降级 `config.toml` 缓存 TTL，保留已保存的 Codex 思考深度并在所选模型未配置时给出非降级提示（覆盖全部 13 种语言），同时在 `SubagentWorkspaceView` 中实时同步 `phase`（PR #255，感谢 @nyt999sq）
+
 ### v2.19.6
 
 **新功能**

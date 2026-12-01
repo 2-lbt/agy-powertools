@@ -229,6 +229,18 @@ Mọi thiết lập áp dụng trực tiếp trong **Powertools -> Cài đặt**
 <a id="lich-su-phien-ban"></a>
 ## Lịch sử phiên bản
 
+### v2.19.7
+
+**Tính năng mới**
+- `accounts` Bổ sung tùy chọn "Nhóm hạn mức kích hoạt" (`autoSwitchQuotaGroup`: `any` / `active` / `gemini` / `claude`, mặc định `any`) trong Cài đặt -> Tài khoản -> Tự động chuyển trên đầy đủ 13 ngôn ngữ giao diện để kiểm soát nhóm hạn mức nào kích hoạt kiểm tra trước 5%, tự động chuyển khi cạn và xếp hạng tài khoản ứng viên (#250, cảm ơn @Ceasers)
+
+**Sửa lỗi và độ tin cậy**
+- `quota` Sửa lỗi cộng dồn hai lần ở `segDelta` khi `remainingFraction` bật tăng nhẹ hoặc dao động ngắn bằng phép rút gọn chuỗi liên tiếp kết hợp điểm kiểm tra giảm đơn điệu và siết chặt cắt biên `cycleStartMs` (#253, cảm ơn @fanchengliu)
+- `sidebar` Tiếp tục hiển thị các tác vụ câu hỏi phụ `/btw` đang chạy nền trong Nhóm hội thoại đang chạy ở thanh bên sau khi chuyển hội thoại (thăm dò tiết lưu 4 giây và hết hạn sau 60 giây) (#252, cảm ơn @Ceasers), đồng thời giới hạn kiểm tra lượt đang chạy của Beta AI trong hội thoại hiện tại để tác vụ nền không còn khóa các đoạn chat nhàn rỗi hoặc mới tạo (PR #257, cảm ơn @nyt999sq)
+- `ui` Thêm rãnh nền khép kín tinh tế tự thích ứng giao diện phía sau vòng hào quang hạn mức còn một phần hoặc đã cạn trên ô nhập để dễ quan sát tiến độ còn lại, và giảm tốc tia hoạt động xuống ~20fps khi cửa sổ mất tiêu điểm nhưng vẫn hiển thị thay vì đóng băng giữa chừng, đồng thời vẫn tạm dừng hoàn toàn khi bị ẩn (#254, cảm ơn @axunhiro-source)
+- `windows` Khởi chạy Antigravity với `windowsHide: false` từ các lối tắt chạy trực tiếp trên Windows để cửa sổ chính hiển thị ngay lập tức (#256, cảm ơn @sfgawrgarf)
+- `subagent` Bổ sung cơ chế dự phòng danh mục Codex gồm `models_cache.json` (giới hạn 4 MiB) và `[desktop] enabled-reasoning-efforts` cùng TTL bộ nhớ đệm `config.toml` suy giảm 15 giây, bảo toàn mức suy luận Codex đã lưu kèm cảnh báo model chưa cấu hình ở trạng thái không suy giảm (13 ngôn ngữ) và đồng bộ trực tiếp `phase` trong `SubagentWorkspaceView` (PR #255, cảm ơn @nyt999sq)
+
 ### v2.19.6
 
 **Tính năng mới**

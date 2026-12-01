@@ -274,6 +274,18 @@ The extensions listed below are maintained and distributed independently by comm
 
 ## Changelog
 
+### v2.19.7
+
+**Features**
+- `accounts` Add `autoSwitchQuotaGroup` (`any` / `active` / `gemini` / `claude`, default `any`) under Settings -> Accounts -> Auto-switch to control which quota group triggers 5% pre-checks, depletion auto-switching, and candidate ranking, localized across all 13 UI languages (#250, thanks @Ceasers)
+
+**Bug Fixes & Reliability**
+- `quota` Fix `segDelta` double-counting on brief `remainingFraction` bounce/jitter using contiguous-run telescoping with monotonic downward checkpoints and hardened `cycleStartMs` clipping (#253, thanks @fanchengliu)
+- `sidebar` Keep running background `/btw` side-question tasks visible in the Sidebar Running Group after switching conversations with 4s throttled probes and 60s expiry (#252, thanks @Ceasers), and scope Beta AI running-turn checks to the current conversation so background tasks no longer lock idle or new chats (PR #257, thanks @nyt999sq)
+- `ui` Add a subtle theme-adaptive closed background track behind partial/empty composer quota halos so remaining-quota progress reads clearly, and throttle the working beam to ~20fps when unfocused but still visible instead of freezing mid-flight while pausing completely when hidden (#254, thanks @axunhiro-source)
+- `windows` Launch Antigravity with `windowsHide: false` from Windows direct shortcuts so the main window appears immediately (#256, thanks @sfgawrgarf)
+- `subagent` Add `models_cache.json` (4 MiB cap) and `[desktop] enabled-reasoning-efforts` Codex catalog fallbacks with a 15s degraded `config.toml` cache TTL, preserve saved Codex reasoning effort with a non-degraded unconfigured-model warning across all 13 languages, and sync live `phase` in `SubagentWorkspaceView` (PR #255, thanks @nyt999sq)
+
 ### v2.19.6
 
 **Features**

@@ -224,6 +224,18 @@ Chaque réglage s'applique en temps réel dans **Powertools -> Paramètres** et 
 
 ## Historique des versions
 
+### v2.19.7
+
+**Nouveautés**
+- `accounts` Ajoute `autoSwitchQuotaGroup` (« Groupe de quota déclencheur » : `any` / `active` / `gemini` / `claude`, par défaut `any`) dans Paramètres -> Comptes -> Bascule auto, traduit dans les 13 langues d'interface, pour choisir quel groupe de quota déclenche les pré-vérifications à 5 %, la bascule automatique sur épuisement et le classement des comptes candidats (#250, merci @Ceasers)
+
+**Corrections et fiabilité**
+- `quota` Corrige le double comptage de `segDelta` lors de brefs rebonds ou fluctuations de `remainingFraction` grâce au télescopage par segments contigus avec points de contrôle décroissants monotones et un écrêtage renforcé de `cycleStartMs` (#253, merci @fanchengliu)
+- `sidebar` Garde visibles dans le groupe « En cours » de la barre latérale les tâches `/btw` actives en arrière-plan après un changement de conversation (sondes limitées à 4 s et expiration à 60 s) (#252, merci @Ceasers), et limite la détection des tours en cours de Beta AI à la conversation active afin que les tâches d'arrière-plan ne verrouillent plus les discussions inactives ou nouvelles (PR #257, merci @nyt999sq)
+- `ui` Ajoute une piste de fond fermée discrète et adaptée au thème derrière les halos de quota partiels ou vides du compositeur pour rendre la progression restante plus lisible, et réduit le faisceau d'activité à ~20 ips lorsque la fenêtre est visible mais sans focus au lieu de le figer en plein mouvement, tout en le mettant totalement en pause lorsqu'elle est masquée (#254, merci @axunhiro-source)
+- `windows` Lance Antigravity avec `windowsHide: false` depuis les raccourcis directs Windows afin que la fenêtre principale s'affiche immédiatement (#256, merci @sfgawrgarf)
+- `subagent` Ajoute les solutions de repli `models_cache.json` (plafond de 4 Mio) et `[desktop] enabled-reasoning-efforts` pour le catalogue Codex avec un TTL de 15 s sur le cache dégradé de `config.toml`, conserve l'effort de raisonnement Codex enregistré avec un avertissement non dégradé pour les modèles non configurés (13 langues) et synchronise `phase` en direct dans `SubagentWorkspaceView` (PR #255, merci @nyt999sq)
+
 ### v2.19.6
 
 **Nouveautés**

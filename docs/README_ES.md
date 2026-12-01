@@ -224,6 +224,18 @@ Cada ajuste se aplica al instante en **Powertools -> Configuración** y se guard
 
 ## Registro de cambios
 
+### v2.19.7
+
+**Novedades**
+- `accounts` Añade `autoSwitchQuotaGroup` («Grupo de cuota desencadenante»: `any` / `active` / `gemini` / `claude`, por defecto `any`) en Configuración -> Cuentas -> Cambio automático, traducido a los 13 idiomas de la interfaz, para controlar qué grupo de cuota activa las comprobaciones previas al 5%, el cambio automático por agotamiento y la clasificación de cuentas candidatas (#250, gracias a @Ceasers)
+
+**Correcciones y fiabilidad**
+- `quota` Corrige el doble conteo en `segDelta` ante breves rebotes o fluctuaciones de `remainingFraction` mediante suma telescópica por tramos contiguos con puntos de control monótonos descendentes y recorte reforzado de `cycleStartMs` (#253, gracias a @fanchengliu)
+- `sidebar` Mantiene visibles en el grupo de conversaciones en ejecución de la barra lateral las tareas de preguntas secundarias `/btw` en segundo plano tras cambiar de conversación (sondas limitadas cada 4 s y caducidad de 60 s) (#252, gracias a @Ceasers) y acota las comprobaciones de turno en ejecución de Beta AI a la conversación actual para que las tareas en segundo plano no bloqueen chats inactivos ni nuevos (PR #257, gracias a @nyt999sq)
+- `ui` Añade una pista de fondo cerrada, sutil y adaptable al tema detrás de los halos de cuota parciales o vacíos del compositor para leer mejor el progreso restante, y limita el haz de trabajo a ~20 fps cuando la ventana pierde el foco pero sigue visible en lugar de congelarlo a mitad del recorrido, manteniéndolo pausado por completo al ocultarse (#254, gracias a @axunhiro-source)
+- `windows` Inicia Antigravity con `windowsHide: false` desde los accesos directos de Windows para que la ventana principal aparezca de inmediato (#256, gracias a @sfgawrgarf)
+- `subagent` Añade respaldos de catálogo Codex con `models_cache.json` (límite de 4 MiB) y `[desktop] enabled-reasoning-efforts` con TTL de 15 s para la caché degradada de `config.toml`, conserva el esfuerzo de razonamiento guardado de Codex con un aviso no degradado para modelos sin configurar (13 idiomas) y sincroniza `phase` en vivo en `SubagentWorkspaceView` (PR #255, gracias a @nyt999sq)
+
 ### v2.19.6
 
 **Novedades**

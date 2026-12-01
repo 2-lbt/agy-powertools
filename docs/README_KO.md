@@ -224,6 +224,18 @@ sh ./install.sh
 
 ## 변경 이력
 
+### v2.19.7
+
+**새 기능**
+- `accounts` 설정 -> 계정 -> 자동 전환 아래에 「트리거 할당량 그룹」(`autoSwitchQuotaGroup`, `any` / `active` / `gemini` / `claude`, 기본값 `any`)을 13개 전체 UI 언어로 추가해 5% 사전 점검, 소진 시 자동 전환, 후보 계정 순위 산정 대상 그룹을 제어할 수 있도록 지원 (#250, @Ceasers 감사)
+
+**버그 수정 및 안정성**
+- `quota` `remainingFraction`의 일시적 반등이나 지터로 `segDelta`가 중복 집계되는 문제를 단조 감소 체크포인트 기반 연속 구간 망원 합산과 강화된 `cycleStartMs` 클리핑으로 수정 (#253, @fanchengliu 감사)
+- `sidebar` 대화를 전환한 뒤에도 백그라운드에서 실행 중인 `/btw` 사이드 질문 작업을 사이드바 실행 중 대화 그룹에 계속 표시 (4초 스로틀링 프로브 및 60초 만료) (#252, @Ceasers 감사). 또한 Beta AI 실행 중 턴 검사를 현재 대화로 한정해 백그라운드 작업이 대기 중이거나 새 대화를 잠그지 않도록 수정 (PR #257, @nyt999sq 감사)
+- `ui` 부분 또는 빈 입력창 할당량 헤일로 뒤에 테마 적응형 은은한 닫힌 배경 트랙을 추가해 잔여 할당량 진행률을 명확하게 표시하고, 창이 비활성화되었지만 여전히 보이는 상태에서는 작업 빔을 중간에 멈추지 않고 약 20fps로 스로틀링하며 숨겨진 상태에서는 완전히 일시 정지하도록 개선 (#254, @axunhiro-source 감사)
+- `windows` Windows 직접 실행 바로가기에서 `windowsHide: false`로 Antigravity를 실행해 메인 창이 즉시 나타나도록 수정 (#256, @sfgawrgarf 감사)
+- `subagent` Codex 카탈로그에 `models_cache.json`(4 MiB 상한) 및 `[desktop] enabled-reasoning-efforts` 폴백과 15초 저하 `config.toml` 캐시 TTL을 추가하고, 저장된 Codex 추론 강도를 유지하면서 미구성 모델에 대해 비저하 경고(13개 언어)를 표시하며 `SubagentWorkspaceView`에서 실시간 `phase`를 동기화 (PR #255, @nyt999sq 감사)
+
 ### v2.19.6
 
 **새 기능**

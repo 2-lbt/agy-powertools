@@ -224,6 +224,18 @@ Cada opção entra em vigor imediatamente em **Powertools -> Configurações** e
 
 ## Registro de alterações
 
+### v2.19.7
+
+**Novidades**
+- `accounts` Adiciona `autoSwitchQuotaGroup` ("Grupo de cota de disparo": `any` / `active` / `gemini` / `claude`, padrão `any`) em Configurações -> Contas -> Troca automática, traduzido nos 13 idiomas da interface, para controlar qual grupo de cota dispara pré-verificações de 5%, troca automática por esgotamento e classificação de contas candidatas (#250, obrigado a @Ceasers)
+
+**Correções e confiabilidade**
+- `quota` Corrige a contagem dupla de `segDelta` em breves oscilações ou repiques de `remainingFraction` usando soma telescópica em trechos contíguos com checkpoints monotonicamente decrescentes e recorte reforçado de `cycleStartMs` (#253, obrigado a @fanchengliu)
+- `sidebar` Mantém visíveis no grupo de conversas em execução da barra lateral as tarefas `/btw` em segundo plano após trocar de conversa (sondagens limitadas a 4 s e expiração em 60 s) (#252, obrigado a @Ceasers), e restringe as verificações de turno ativo do Beta AI à conversa atual para que tarefas em segundo plano não bloqueiem chats ociosos ou novos (PR #257, obrigado a @nyt999sq)
+- `ui` Adiciona uma trilha de fundo fechada, sutil e adaptável ao tema atrás dos halos de cota parciais ou vazios do compositor para facilitar a leitura do progresso restante, e reduz o feixe de trabalho para ~20 fps quando a janela perde o foco mas continua visível em vez de congelar no meio do trajeto, mantendo a pausa total quando oculta (#254, obrigado a @axunhiro-source)
+- `windows` Inicia o Antigravity com `windowsHide: false` a partir dos atalhos diretos do Windows para que a janela principal apareça imediatamente (#256, obrigado a @sfgawrgarf)
+- `subagent` Adiciona fallbacks de catálogo Codex com `models_cache.json` (limite de 4 MiB) e `[desktop] enabled-reasoning-efforts` com TTL de 15 s para o cache degradado de `config.toml`, preserva o esforço de raciocínio salvo do Codex com um aviso não degradado para modelos não configurados (13 idiomas) e sincroniza `phase` em tempo real no `SubagentWorkspaceView` (PR #255, obrigado a @nyt999sq)
+
 ### v2.19.6
 
 **Novidades**
