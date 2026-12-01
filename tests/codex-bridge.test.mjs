@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -1443,4 +1443,86 @@ test('listCodexModels escalates app-server SIGTERM to SIGKILL after timeout when
     if (keepAlive) clearTimeout(keepAlive);
     tmp.clean();
   }
+});
+
+function makeIdleCodexChild() {
+  const child = new EventEmitter();
+  child.stdout = new PassThrough();
+  child.killed = false;
+  child.kill = () => {
+    child.killed = true;
+    child.emit('close', 1);
+  };
+  return child;
+}
+
+test('the default Codex watchdog detects a newly discovered rollout, size growth, and mtime-only changes', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tmp = makeTempDir('agy-rollout-heartbeat-');
+  t.after(tmp.clean);
+  const sessions = join(tmp.dir, 'sessions');
+  mkdirSync(sessions);
+  const threadId = 'thread_heartbeat';
+  const file = join(sessions, 'rollout-' + threadId + '.jsonl');
+  const child = makeIdleCodexChild();
+  const result = runCodexExec({
+    binPath: 'fake-codex',
+    prompt: 'stream without JSONL stdout',
+    codexHome: tmp.dir,
+    timeoutMs: 3_600_001,
+    spawnFn: () => child
+  });
+  child.stdout.write(JSON.stringify({ type: 'thread.started', thread_id: threadId }) + '\n');
+
+  t.mock.timers.tick(300_000);
+  assert.equal(child.killed, false);
+  writeFileSync(file, '{"type":"session_meta"}\n');
+  t.mock.timers.tick(600_000);
+  assert.equal(child.killed, false);
+
+  appendFileSync(file, '{"type":"response_item"}\n');
+  t.mock.timers.tick(900_000);
+  assert.equal(child.killed, false);
+
+  const futureMtime = new Date(Date.now() + 10_000);
+  utimesSync(file, futureMtime, futureMtime);
+  t.mock.timers.tick(900_000);
+  assert.equal(child.killed, false);
+
+  const rejected = assert.rejects(result, { code: 'TIMEOUT', message: 'Codex stalled with no activity for 900000ms' });
+  t.mock.timers.tick(900_000);
+  await rejected;
+});
+
+test('a resumed Codex rollout must change and its activity never extends the overall deadline', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const tmp = makeTempDir('agy-rollout-deadline-');
+  t.after(tmp.clean);
+  const sessions = join(tmp.dir, 'sessions');
+  mkdirSync(sessions);
+  const threadId = 'thread_heartbeat_resume';
+  const file = join(sessions, 'rollout-' + threadId + '.jsonl');
+  writeFileSync(file, '{"type":"session_meta"}\n');
+  const start = child => runCodexExec({
+    binPath: 'fake-codex',
+    prompt: 'resume',
+    sessionId: threadId,
+    codexHome: tmp.dir,
+    idleTimeoutMs: 120,
+    timeoutMs: 200,
+    spawnFn: () => child
+  });
+
+  const silentChild = makeIdleCodexChild();
+  const stalled = assert.rejects(start(silentChild), { code: 'TIMEOUT', message: 'Codex stalled with no activity for 120ms' });
+  t.mock.timers.tick(120);
+  await stalled;
+
+  const activeChild = makeIdleCodexChild();
+  const timedOut = assert.rejects(start(activeChild), { code: 'TIMEOUT', message: 'Codex timed out after 200ms' });
+  appendFileSync(file, '{"type":"response_item"}\n');
+  t.mock.timers.tick(120);
+  assert.equal(activeChild.killed, false);
+  t.mock.timers.tick(80);
+  await timedOut;
 });

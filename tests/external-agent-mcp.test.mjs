@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createExternalAgentService } from '../lib/external-agent.mjs';
+import { createExternalAgentMcpServer } from '../scripts/external-agent-mcp.mjs';
 
 test('MCP stdio shutdown cancels an in-flight call and its worker without clobbering another process', { timeout: 10_000 }, async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'agy-mcp-shutdown-'));
@@ -97,4 +98,40 @@ test('MCP stdio shutdown cancels an in-flight call and its worker without clobbe
   assert.deepEqual(finished.active, []);
   assert.deepEqual(finished.recent.map(worker => worker.status), ['aborted', 'aborted']);
   assert.ok(requests.every(res => res.destroyed));
+});
+
+test('external_worker_run exposes and forwards Codex idleTimeoutMs for launches and follow-ups', async t => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'agy-mcp-idle-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ enabled: true, externalSubagents: true }));
+  const calls = [];
+  const service = createExternalAgentService({
+    dataDir,
+    listCodexModelsFn: async () => ({ available: true, path: 'fake-codex', defaultModel: 'gpt-test', models: [] }),
+    runCodexExecFn: async options => {
+      calls.push(options);
+      return { ok: true, text: 'Done', threadId: 'thread_idle_mcp', durationMs: 1 };
+    }
+  });
+  const mcp = createExternalAgentMcpServer({ service, dataDir });
+  const tool = mcp.tools.find(tool => tool.name === 'external_worker_run');
+  assert.equal(tool.inputSchema.properties.idleTimeoutMs.type, 'integer');
+  assert.match(tool.description, /15-minute.*idleTimeoutMs/);
+  const run = async args => {
+    const result = await mcp.handleToolCall({
+      name: 'external_worker_run',
+      arguments: { target: 'codex::default', prompt: 'Do work', cwd: dataDir, ...args }
+    });
+    const payload = JSON.parse(result.content[0].text);
+    assert.equal(payload.ok, true, payload.error);
+    return payload.sessionId;
+  };
+
+  const sessionId = await run({ idleTimeoutMs: 60_000 });
+  await run({ sessionId, idleTimeoutMs: 1 });
+  await run({ sessionId, idleTimeoutMs: 2_000_000, timeoutMs: 90_000 });
+  await run({ idleTimeoutMs: 10_000, timeoutMs: 1000 });
+  await run({});
+  assert.deepEqual(calls.map(options => options.idleTimeoutMs), [60_000, 30_000, 90_000, 1000, undefined]);
+  assert.deepEqual(calls.map(options => options.sessionId), ['', 'thread_idle_mcp', 'thread_idle_mcp', '', '']);
 });
