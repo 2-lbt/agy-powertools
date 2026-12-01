@@ -594,6 +594,59 @@ test('Settings translations and editable placeholders follow language changes an
   }
 });
 
+test('attribute localization preserves dynamic React title/placeholder updates without reverting to stale first translation', () => {
+  const attrs = new Map([['title', 'Hide breakdown'], ['placeholder', 'Search shortcuts...']]);
+  const btn = {
+    nodeType: 1,
+    tagName: 'BUTTON',
+    isConnected: true,
+    closest: () => null,
+    getAttribute: k => attrs.get(k) ?? null,
+    setAttribute: (k, v) => attrs.set(k, v),
+    hasAttribute: k => attrs.has(k),
+    removeAttribute: k => attrs.delete(k)
+  };
+  let observerCb = null;
+  const document = {
+    nodeType: 9,
+    createTreeWalker: () => ({ nextNode: () => null }),
+    querySelectorAll: selector => selector.includes('[placeholder]') ? [btn] : []
+  };
+  const context = vm.createContext({
+    document,
+    NodeFilter: { SHOW_TEXT: 4 },
+    MutationObserver: class {
+      constructor(cb) { observerCb = cb; }
+      observe() {}
+      disconnect() {}
+    },
+    __agyToZhTw: toZhTw
+  });
+  vm.runInContext(readFileSync('lib/native-i18n.js', 'utf8'), context);
+  context.__agyLocalization.apply('zh-CN', false);
+  assert.equal(btn.getAttribute('title'), '隐藏明细');
+  assert.equal(btn.getAttribute('placeholder'), '搜索快捷键...');
+
+  // Simulate React updating title to another translatable string and placeholder to an untranslated dynamic value
+  btn.setAttribute('title', 'Notification settings');
+  btn.setAttribute('placeholder', 'Dynamic custom hint #42');
+  observerCb([{ type: 'attributes', target: btn }]);
+
+  assert.equal(btn.getAttribute('title'), '通知设置');
+  assert.equal(btn.getAttribute('data-agy-original-title'), 'Notification settings');
+  assert.equal(btn.getAttribute('placeholder'), 'Dynamic custom hint #42');
+  assert.equal(btn.hasAttribute('data-agy-original-placeholder'), false);
+
+  // Switching language translates from the NEW original, not the stale initial value
+  context.__agyLocalization.apply('zh-TW', false);
+  assert.equal(btn.getAttribute('title'), '通知設定');
+  assert.equal(btn.getAttribute('placeholder'), 'Dynamic custom hint #42');
+
+  context.__agyLocalization.dispose();
+  assert.equal(btn.getAttribute('title'), 'Notification settings');
+  assert.equal(btn.getAttribute('placeholder'), 'Dynamic custom hint #42');
+});
+
 import { getLocalePack, SUPPORTED_LANGUAGES } from '../lib/locales/index.mjs';
 import { nativeSource, swarmI18nSource } from '../lib/native-host.mjs';
 

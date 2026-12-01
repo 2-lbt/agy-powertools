@@ -902,3 +902,97 @@ test('httpsRequestThroughProxy supports POST JSON, Fetch headers/arrayBuffer, SS
     await httpsServer.close();
   }
 });
+
+test('maskProxyUrl redacts whitespace and literal @ in credentials when URL parsing throws', () => {
+  const whitespaceUrl = 'http://user:pa ss@127.0.0.1:99999';
+  assert.throws(() => new URL(whitespaceUrl), TypeError);
+  const maskedWhitespace = maskProxyUrl(whitespaceUrl);
+  assert.equal(maskedWhitespace, 'http://***@127.0.0.1:99999');
+  assert.doesNotMatch(maskedWhitespace, /pa ss/);
+
+  const literalAtUrl = 'http://user:p@ss@127.0.0.1:99999';
+  assert.throws(() => new URL(literalAtUrl), TypeError);
+  const maskedLiteralAt = maskProxyUrl(literalAtUrl);
+  assert.equal(maskedLiteralAt, 'http://***@127.0.0.1:99999');
+  assert.doesNotMatch(maskedLiteralAt, /p@ss|ss@/);
+});
+
+test('proxy URL normalization preserves password-only auth, maskProxyUrl always redacts credentials, and IPv6/malformed-% handling is safe', async () => {
+  // 1. Password-only auth must not be stripped by normalizeProxyUrl
+  assert.equal(normalizeProxyUrl('http://:secret-token@127.0.0.1:7890'), 'http://:secret-token@127.0.0.1:7890');
+  assert.equal(maskProxyUrl('http://:secret-token@127.0.0.1:7890'), 'http://***@127.0.0.1:7890');
+
+  // 2. maskProxyUrl must never return plaintext credentials when normalizeProxyUrl rejects the input
+  assert.equal(maskProxyUrl('http://user:p$ss;word&1@127.0.0.1:7890'), 'http://***@127.0.0.1:7890');
+  assert.equal(maskProxyUrl('http://user:secret@127.0.0.1:7890/path?q=1'), 'http://***@127.0.0.1:7890/path?q=1');
+  assert.equal(maskProxyUrl(`http://user:${'x'.repeat(260)}@127.0.0.1:7890`), 'http://***@127.0.0.1:7890');
+  assert.equal(maskProxyUrl('ftp://admin:topsecret@proxy.example.com:2121'), 'ftp://***@proxy.example.com:2121');
+  assert.doesNotMatch(maskProxyUrl('http://user:pa ss@127.0.0.1:7890'), /pa ss/);
+
+  // 3. HTTP CONNECT with malformed percent-encoding in credentials and IPv6 target does not crash and brackets IPv6
+  const receivedHeaders = [];
+  const fakeHttpProxy = net.createServer(socket => {
+    socket.once('data', chunk => {
+      receivedHeaders.push(chunk.toString('latin1'));
+      socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+    });
+  });
+  await new Promise(resolve => fakeHttpProxy.listen(0, '127.0.0.1', resolve));
+  const httpPort = fakeHttpProxy.address().port;
+
+  // 4. SOCKS5 CONNECT sends ATYP=0x01 for IPv4 and ATYP=0x04 for IPv6 (and handles malformed %ZZ password safely)
+  const socksConnectPackets = [];
+  const fakeSocksProxy = net.createServer(socket => {
+    let stage = 'greeting';
+    socket.on('data', chunk => {
+      if (stage === 'greeting') {
+        stage = 'auth';
+        socket.write(Buffer.from([0x05, 0x02]));
+      } else if (stage === 'auth') {
+        stage = 'connect';
+        socket.write(Buffer.from([0x01, 0x00]));
+      } else if (stage === 'connect') {
+        socksConnectPackets.push(Buffer.from(chunk));
+        socket.write(Buffer.from([0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0x01, 0xbb]));
+      }
+    });
+  });
+  await new Promise(resolve => fakeSocksProxy.listen(0, '127.0.0.1', resolve));
+  const socksPort = fakeSocksProxy.address().port;
+
+  try {
+    const httpProbe = await probeProxyConnectivity(`http://user:p%ZZss@127.0.0.1:${httpPort}`, {
+      targetHost: '2001:db8::1',
+      targetPort: 443,
+      timeoutMs: 3000
+    });
+    assert.equal(httpProbe.ok, true);
+    assert.match(receivedHeaders[0], /^CONNECT \[2001:db8::1\]:443 HTTP\/1\.1\r\nHost: \[2001:db8::1\]:443\r\n/);
+    const expectedAuth = Buffer.from('user:p%ZZss', 'utf8').toString('base64');
+    assert.ok(receivedHeaders[0].includes(`Proxy-Authorization: Basic ${expectedAuth}`));
+
+    const socksV4 = await probeProxyConnectivity(`socks5://user:p%ZZss@127.0.0.1:${socksPort}`, {
+      targetHost: '1.2.3.4',
+      targetPort: 443,
+      timeoutMs: 3000
+    });
+    assert.equal(socksV4.ok, true);
+    assert.equal(socksConnectPackets[0][3], 0x01, 'SOCKS5 IPv4 must use ATYP=0x01');
+    assert.deepEqual([...socksConnectPackets[0].subarray(4, 8)], [1, 2, 3, 4]);
+
+    const socksV6 = await probeProxyConnectivity(`socks5://user:p%ZZss@127.0.0.1:${socksPort}`, {
+      targetHost: '2001:db8::1',
+      targetPort: 443,
+      timeoutMs: 3000
+    });
+    assert.equal(socksV6.ok, true);
+    assert.equal(socksConnectPackets[1][3], 0x04, 'SOCKS5 IPv6 must use ATYP=0x04');
+    assert.equal(socksConnectPackets[1].length, 22);
+    assert.equal(socksConnectPackets[1].readUInt16BE(4), 0x2001);
+    assert.equal(socksConnectPackets[1].readUInt16BE(6), 0x0db8);
+    assert.equal(socksConnectPackets[1].readUInt16BE(18), 0x0001);
+  } finally {
+    await new Promise(resolve => fakeHttpProxy.close(resolve));
+    await new Promise(resolve => fakeSocksProxy.close(resolve));
+  }
+});
