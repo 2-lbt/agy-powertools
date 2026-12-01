@@ -1966,3 +1966,40 @@ test('Issue #250 Auto-switch trigger quota group strings localize cleanly across
     }
   }
 });
+
+test('PR #255 Unconfigured Codex model warning localizes cleanly across zh-CN, zh-TW, en, and all 10 locale packs without forbidden dots', () => {
+  const source = readFileSync('lib/native-i18n.js', 'utf8');
+  const doc = { nodeType: 9, createTreeWalker: () => ({ nextNode: () => null }), querySelectorAll: () => [] };
+  const ctx = vm.createContext({
+    document: doc,
+    NodeFilter: { SHOW_TEXT: 4 },
+    MutationObserver: class { observe() {} disconnect() {} },
+    __agyToZhTw: toZhTw
+  });
+  vm.runInContext(source, ctx);
+  const { uiText } = ctx.__agyI18n;
+  const forbiddenDot = /[\u00b7\u2022\u2027\u30fb]/u;
+
+  const zh = '当前所选模型不在本机 Codex 已配置模型列表中，请重新选择或刷新目录。';
+  const tw = '目前所選模型不在本機 Codex 已配置模型清單中，請重新選擇或重新整理目錄。';
+  const en = 'Selected model is not in local configured Codex models; re-select or refresh catalog.';
+
+  assert.equal(toZhTw(zh), tw);
+  assert.equal(uiText(zh, en, 'zh-CN'), zh);
+  assert.equal(uiText(zh, en, 'zh-TW'), tw);
+  assert.equal(uiText(zh, en, 'en'), en);
+  assert.doesNotMatch(zh, forbiddenDot);
+  assert.doesNotMatch(tw, forbiddenDot);
+  assert.doesNotMatch(en, forbiddenDot);
+
+  assert.equal(packLanguages.length, 10);
+  for (const lang of packLanguages) {
+    const pack = getLocalePack(lang);
+    ctx.__agyLocalePack = pack;
+    assert.ok(Object.hasOwn(pack.uiEntries, en) && pack.uiEntries[en]?.trim(), `${lang}: missing uiEntries[${en}]`);
+    const rendered = uiText(zh, en, lang);
+    assert.equal(rendered, pack.uiEntries[en], `${lang}: uiText mismatch for ${en}`);
+    assert.notEqual(rendered, en, `${lang}: untranslated ${en}`);
+    assert.doesNotMatch(rendered, forbiddenDot, `${lang}: forbidden dot in ${en}`);
+  }
+});

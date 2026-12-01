@@ -6221,3 +6221,199 @@ test('Issue #250: Settings renders autoSwitchQuotaGroup sub-row conditionally un
   assert.ok(enCtrl.props['data-pt-tip'].includes('Trigger quota group: Follow active model group'));
   assert.equal(/[\u4e00-\u9fff\u00b7\u2022\u2027\u30fb]/.test(enCtrl.props['data-pt-tip']), false);
 });
+
+test('PR #255: ExternalSubagentsSection preserves saved Codex effort, warns on unconfigured Codex model for non-degraded catalogs, and suppresses false positives on config-toml fallback', async () => {
+  const buildSettingsHarness = ({ language = 'zh-CN', workerTarget, savedEffort, codexCatalog }) => {
+    const runEffects = [];
+    const ui = createPanelHarness(
+      null,
+      {
+        enabled: true,
+        language,
+        externalSubagents: true,
+        externalWorkerTarget: workerTarget,
+        externalCodexEffort: savedEffort,
+        externalPermission: 'read-only'
+      },
+      {
+        useEffect: fn => runEffects.push(fn),
+        externalWorkers: () => ({ codex: codexCatalog, active: [], recent: [] }),
+        listExternalWorkers: async () => ({ ok: true, enabled: true, codex: codexCatalog, providers: [], activeWorkers: [], recentWorkers: [] }),
+        betaProviders: () => [],
+        betaProvidersList: async () => ({ ok: true, providers: [] })
+      }
+    );
+    let tree = ui.renderSettings();
+    ui.find(tree, 'agy-settings-cat-beta').props.onClick();
+    tree = ui.renderSettings();
+    for (const fn of runEffects.splice(0)) fn();
+    return { ui };
+  };
+
+  // 1. Non-degraded catalog ('app-server' & 'models-cache'): missing Codex model shows warning AND keeps saved effort visible
+  for (const catalogSource of ['app-server', 'models-cache']) {
+    const { ui } = buildSettingsHarness({
+      language: 'zh-CN',
+      workerTarget: 'codex::legacy-removed-model',
+      savedEffort: 'xhigh',
+      codexCatalog: {
+        available: true,
+        source: 'codex-cli',
+        catalogSource,
+        defaultModel: 'gpt-5.4',
+        defaultEffort: 'high',
+        models: [
+          { model: 'gpt-5.4', defaultReasoningEffort: 'high', supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: '' }, { reasoningEffort: 'high', description: '' }] }
+        ]
+      }
+    });
+    await new Promise(r => setImmediate(r));
+    const tree = ui.renderSettings();
+    const drawer = ui.find(tree, 'agy-setting-row-externalSubagentsOptions');
+    assert.ok(drawer, `${catalogSource}: drawer must render`);
+
+    const targetRow = ui.find(drawer, 'agy-setting-row-externalWorkerTarget');
+    const warning = ui.find(targetRow, 'agy-setting-externalWorkerTarget-warning');
+    assert.ok(warning, `${catalogSource}: unconfigured Codex model warning must render`);
+    const warningText = ui.collectText(warning);
+    assert.equal(warningText, '当前所选模型不在本机 Codex 已配置模型列表中，请重新选择或刷新目录。');
+    assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(warningText), false);
+
+    const effortRow = ui.find(drawer, 'agy-setting-row-externalCodexEffort');
+    assert.ok(effortRow, `${catalogSource}: saved Codex effort row must stay visible`);
+    assert.equal(ui.collectText(ui.find(effortRow, 'agy-setting-externalCodexEffort')).trim(), 'xhigh');
+    assert.ok(ui.find(effortRow, 'agy-setting-externalCodexEffort-xhigh')?.props.selected);
+    assert.ok(ui.find(effortRow, 'agy-setting-externalCodexEffort-high'));
+    assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(ui.collectText(drawer)), false);
+  }
+
+  // 1b. Deduplicates fallbackCodexEfforts when savedEffort === codexInfo.defaultEffort, and verifies English copy
+  {
+    const { ui } = buildSettingsHarness({
+      language: 'en',
+      workerTarget: 'codex::legacy-removed-model',
+      savedEffort: 'high',
+      codexCatalog: {
+        available: true,
+        source: 'codex-desktop',
+        catalogSource: 'app-server',
+        defaultModel: 'gpt-5.4',
+        defaultEffort: 'high',
+        models: [{ model: 'gpt-5.4', defaultReasoningEffort: 'high', supportedReasoningEfforts: [{ reasoningEffort: 'high', description: '' }] }]
+      }
+    });
+    await new Promise(r => setImmediate(r));
+    const drawer = ui.find(ui.renderSettings(), 'agy-setting-row-externalSubagentsOptions');
+    const warning = ui.find(drawer, 'agy-setting-externalWorkerTarget-warning');
+    assert.ok(warning);
+    assert.equal(ui.collectText(warning), 'Selected model is not in local configured Codex models; re-select or refresh catalog.');
+    const effortRow = ui.find(drawer, 'agy-setting-row-externalCodexEffort');
+    assert.ok(effortRow);
+    const highOpts = ui.findAll(effortRow, n => n.props?.['data-testid'] === 'agy-setting-externalCodexEffort-high');
+    assert.equal(highOpts.length, 1, 'fallbackCodexEfforts must deduplicate identical savedEffort and defaultEffort');
+    assert.equal(/[\u4e00-\u9fff\u00b7\u2022\u2027\u30fb]/.test(ui.collectText(drawer)), false);
+  }
+
+  // 2. Degraded 1-model fallback (catalogSource === 'config-toml'): NO false-positive warning, saved effort STILL preserved
+  {
+    const { ui } = buildSettingsHarness({
+      language: 'zh-CN',
+      workerTarget: 'codex::secondary-valid-model',
+      savedEffort: 'xhigh',
+      codexCatalog: {
+        available: true,
+        source: 'codex-cli',
+        catalogSource: 'config-toml',
+        defaultModel: 'gpt-5.4',
+        defaultEffort: 'medium',
+        models: [{ model: 'gpt-5.4', defaultReasoningEffort: 'medium', supportedReasoningEfforts: [{ reasoningEffort: 'medium', description: '' }] }]
+      }
+    });
+    await new Promise(r => setImmediate(r));
+    const drawer = ui.find(ui.renderSettings(), 'agy-setting-row-externalSubagentsOptions');
+    assert.ok(drawer);
+    assert.equal(ui.find(drawer, 'agy-setting-externalWorkerTarget-warning'), null, 'config-toml fallback must NOT show false-positive unconfigured warning');
+    const effortRow = ui.find(drawer, 'agy-setting-row-externalCodexEffort');
+    assert.ok(effortRow, 'Saved Codex effort must remain visible even under config-toml fallback');
+    assert.equal(ui.collectText(ui.find(effortRow, 'agy-setting-externalCodexEffort')).trim(), 'xhigh');
+    assert.ok(ui.find(effortRow, 'agy-setting-externalCodexEffort-xhigh')?.props.selected);
+    assert.ok(ui.find(effortRow, 'agy-setting-externalCodexEffort-medium'));
+  }
+
+  // 3. codex::default never triggers unconfigured warning even if defaultModel is absent from catalog
+  {
+    const { ui } = buildSettingsHarness({
+      language: 'zh-CN',
+      workerTarget: 'codex::default',
+      savedEffort: 'xhigh',
+      codexCatalog: {
+        available: true,
+        source: 'codex-cli',
+        catalogSource: 'app-server',
+        defaultModel: 'custom-unlisted',
+        defaultEffort: 'high',
+        models: [{ model: 'gpt-5.4', defaultReasoningEffort: 'high', supportedReasoningEfforts: [{ reasoningEffort: 'high', description: '' }] }]
+      }
+    });
+    await new Promise(r => setImmediate(r));
+    const drawer = ui.find(ui.renderSettings(), 'agy-setting-row-externalSubagentsOptions');
+    assert.equal(ui.find(drawer, 'agy-setting-externalWorkerTarget-warning'), null, 'codex::default must never trigger unconfigured model warning');
+    const effortRow = ui.find(drawer, 'agy-setting-row-externalCodexEffort');
+    assert.ok(effortRow, 'codex::default retains saved Codex effort via fallbackCodexEfforts');
+    assert.equal(ui.collectText(ui.find(effortRow, 'agy-setting-externalCodexEffort')).trim(), 'xhigh');
+  }
+});
+
+test('PR #255: SubagentWorkspaceView merges live selectedSummary.phase while running and preserves selectedDetail phase otherwise', async () => {
+  let liveStatus = {
+    active: [{ sessionId: 'sub_phase_1', role: 'Live Worker', status: 'running', phase: 'tool', parentConversationId: 'conv-1' }],
+    recent: [],
+    totalActiveCount: 1,
+    totalRecentCount: 0
+  };
+  const detailRecord = {
+    sessionId: 'sub_phase_1',
+    parentConversationId: 'conv-1',
+    role: 'Live Worker',
+    status: 'running',
+    phase: 'starting',
+    turns: [{ prompt: 'Check live phase merge', steps: [] }]
+  };
+
+  const ui = createPanelHarness(null, { enabled: true, language: 'zh-CN', externalSubagents: true }, {
+    externalWorkers: () => liveStatus,
+    externalWorkerDetail: id => (id === 'sub_phase_1' ? detailRecord : null),
+    getExternalWorkerStatus: async () => ({ ok: true, ...liveStatus }),
+    getExternalWorkerDetail: async id => ({ ok: true, session: id === 'sub_phase_1' ? detailRecord : null })
+  });
+
+  // 1. Live summary phase ('tool') immediately overrides stale detail phase ('starting') while running
+  let wsTree = ui.renderSubagentWorkspace({ initialSessionId: 'sub_phase_1' });
+  assert.equal(ui.collectText(ui.find(wsTree, 'agy-subws-live-status')).trim(), '正在执行工具…');
+
+  // 2. Live summary phase updates to 'thinking' without detail cache refresh
+  liveStatus = {
+    ...liveStatus,
+    active: [{ sessionId: 'sub_phase_1', role: 'Live Worker', status: 'running', phase: 'thinking', parentConversationId: 'conv-1' }]
+  };
+  wsTree = ui.renderSubagentWorkspace({ initialSessionId: 'sub_phase_1' });
+  assert.equal(ui.collectText(ui.find(wsTree, 'agy-subws-live-status')).trim(), '正在思考…');
+
+  // 3. When running summary omits own 'phase' property, detail's phase ('starting') is preserved
+  liveStatus = {
+    ...liveStatus,
+    active: [{ sessionId: 'sub_phase_1', role: 'Live Worker', status: 'running', parentConversationId: 'conv-1' }]
+  };
+  wsTree = ui.renderSubagentWorkspace({ initialSessionId: 'sub_phase_1' });
+  assert.equal(ui.collectText(ui.find(wsTree, 'agy-subws-live-status')).trim(), '正在启动…');
+
+  // 4. Once completed, summary phase is ignored and live status banner hides
+  liveStatus = {
+    active: [],
+    recent: [{ sessionId: 'sub_phase_1', role: 'Live Worker', status: 'completed', phase: 'tool', parentConversationId: 'conv-1' }],
+    totalActiveCount: 0,
+    totalRecentCount: 1
+  };
+  wsTree = ui.renderSubagentWorkspace({ initialSessionId: 'sub_phase_1' });
+  assert.equal(ui.find(wsTree, 'agy-subws-live-status'), null);
+});
