@@ -11836,3 +11836,608 @@ test('Overview model statistics table displays Avg TTFT column after Cost with b
 
   panels.dispose();
 });
+
+test('Issue #248: active built-in browser tab switches to sibling non-browser native tab without clearing auxSubagentSelected (sync & async React commit)', async () => {
+  const p = page(true);
+  p.context.location.pathname = '/c/conv-browser-t1';
+  p.context.innerWidth = 1440;
+  const timers = new Map();
+  let nextTimerId = 1;
+  p.context.setTimeout = (fn, ms = 0) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, ms });
+    return id;
+  };
+  p.context.clearTimeout = id => { timers.delete(id); };
+  const flushShortTimers = (maxMs = 200) => {
+    for (const [id, entry] of [...timers.entries()]) {
+      if (entry.ms <= maxMs) {
+        timers.delete(id);
+        entry.fn();
+      }
+    }
+  };
+
+  let env = null;
+  const navigated = [];
+  let browserActive = true;
+  let asyncSwitchMode = false;
+  let browserTabClicks = 0;
+  let reviewTabClicks = 0;
+  let closeBtnClicks = 0;
+  let newTabClicks = 0;
+
+  const makeEl = (tag = 'div', width = 0, opts = {}) => {
+    const attrs = new Map(Object.entries(opts.attrs || {}));
+    const styleMap = new Map();
+    const listeners = new Map();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      nodeType: 1,
+      _width: width,
+      _left: 0,
+      dataset: { ...(opts.dataset || {}) },
+      className: opts.className || '',
+      textContent: opts.textContent || '',
+      children: [],
+      parentElement: null,
+      nextElementSibling: null,
+      nextSibling: null,
+      isConnected: true,
+      style: {
+        setProperty(k, v) { styleMap.set(k, String(v)); },
+        getPropertyValue(k) { return styleMap.get(k) || ''; },
+        removeProperty(k) { styleMap.delete(k); }
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      getBoundingClientRect() { return { left: this._left, right: this._left + this._width, width: this._width, height: 32, top: 0, bottom: 32 }; },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
+      dispatchClick(target) {
+        for (const fn of listeners.get('click') || []) fn({ target });
+      },
+      closest(sel) {
+        if (sel.includes('agy-ext-aux-tab') && this.getAttribute('data-testid') === 'agy-ext-aux-tab') return this;
+        if (sel.includes('data-agy-powertools-root') && (this.dataset?.agyPowertoolsRoot || this.hasAttribute('data-agy-powertools-root'))) return this;
+        return this.parentElement?.closest?.(sel) || null;
+      },
+      insertBefore(node, before) {
+        const idx = this.children.indexOf(node);
+        if (idx >= 0) this.children.splice(idx, 1);
+        node.parentElement = this;
+        node.isConnected = true;
+        node.remove = () => {
+          const pos = this.children.indexOf(node);
+          if (pos >= 0) this.children.splice(pos, 1);
+          node.isConnected = false;
+          node.parentElement = null;
+        };
+        if (before && this.children.includes(before)) this.children.splice(this.children.indexOf(before), 0, node);
+        else this.children.push(node);
+        for (let i = 0; i < this.children.length; i++) {
+          this.children[i].nextSibling = this.children[i + 1] || null;
+          this.children[i].nextElementSibling = this.children[i + 1] || null;
+        }
+        return node;
+      },
+      querySelector() { return null; },
+      querySelectorAll() { return []; }
+    };
+    return el;
+  };
+
+  const origCreate = p.document.createElement.bind(p.document);
+  p.document.createElement = tag => {
+    const raw = origCreate(tag);
+    if (!raw.setAttribute) return makeEl(tag, 0);
+    return raw;
+  };
+
+  const auxSplit = makeEl('div', 1440);
+  const chatPane = makeEl('div', 700);
+  const nativeSash = makeEl('div', 0);
+  const nativeAux = makeEl('div', 740);
+  nativeAux._left = 700;
+  const tabBar = makeEl('div', 740, { className: 'agy-layout-vars shrink-0 flex items-center border-b' });
+  const tabStrip = makeEl('div', 600, { className: 'flex items-center overflow-x-auto' });
+  const auxBody = makeEl('div', 740, { className: 'flex-grow basis-0 overflow-hidden' });
+  const browserUrlBar = makeEl('div', 680, { attrs: { 'data-testid': 'browser-url-bar' } });
+  auxBody.querySelector = sel => (sel === '[data-testid="browser-url-bar"]' && browserActive ? browserUrlBar : null);
+
+  // Native active browser tab wrapper (with inner close button)
+  const browserTab = makeEl('div', 140, { attrs: { 'data-state': 'active', 'data-testid': 'aux-tab-browser' }, textContent: 'Browser' });
+  const browserCloseBtn = makeEl('button', 18, { attrs: { 'aria-label': 'Close tab', 'data-testid': 'aux-tab-close' }, textContent: '×' });
+  browserCloseBtn.click = () => { closeBtnClicks++; tabBar.dispatchClick(browserCloseBtn); };
+  browserTab.insertBefore(browserCloseBtn, null);
+  browserTab.click = () => {
+    browserTabClicks++;
+    tabBar.dispatchClick(browserTab);
+    browserActive = true;
+    browserTab.setAttribute('data-state', 'active');
+    reviewTab.setAttribute('data-state', 'inactive');
+  };
+
+  // Native inactive sibling non-browser tab wrapper (close button placed first to ensure close button is skipped)
+  const reviewTab = makeEl('div', 120, { attrs: { 'data-state': 'inactive', 'data-testid': 'aux-tab-review' }, textContent: 'Review' });
+  const reviewCloseBtn = makeEl('button', 18, { attrs: { 'aria-label': 'Close tab', 'data-testid': 'aux-tab-close' }, textContent: '×' });
+  reviewCloseBtn.click = () => { closeBtnClicks++; tabBar.dispatchClick(reviewCloseBtn); };
+  const reviewTriggerBtn = makeEl('button', 96, { textContent: 'Review' });
+  reviewTriggerBtn.click = () => {
+    reviewTabClicks++;
+    // Real DOM capture phase delivers click to tabBar BEFORE target handler runs
+    tabBar.dispatchClick(reviewTriggerBtn);
+    const commitSwitch = () => {
+      browserActive = false;
+      browserTab.setAttribute('data-state', 'inactive');
+      reviewTab.setAttribute('data-state', 'active');
+    };
+    if (asyncSwitchMode) queueMicrotask(commitSwitch);
+    else commitSwitch();
+  };
+  reviewTab.insertBefore(reviewCloseBtn, null);
+  reviewTab.insertBefore(reviewTriggerBtn, null);
+  reviewTab.querySelectorAll = () => [reviewCloseBtn, reviewTriggerBtn];
+
+  // Native '+' new-tab button inside tabStrip (must never be clicked)
+  const newTabBtn = makeEl('button', 24, { attrs: { 'aria-label': 'New tab', 'data-testid': 'new-tab-button' }, textContent: '+' });
+  newTabBtn.click = () => { newTabClicks++; tabBar.dispatchClick(newTabBtn); };
+
+  tabStrip.insertBefore(browserTab, null);
+  tabStrip.insertBefore(reviewTab, null);
+  tabStrip.insertBefore(newTabBtn, null);
+  tabBar.querySelector = sel => sel === '.overflow-x-auto' ? tabStrip : null;
+  tabBar.nextElementSibling = auxBody;
+  nativeAux.querySelector = sel => sel.includes('border-b') ? tabBar : null;
+  auxSplit.children.push(chatPane, nativeSash, nativeAux);
+
+  p.document.querySelector = sel => sel === '[data-testid="aux-pane-split"]' ? auxSplit : null;
+  p.context.getComputedStyle = () => ({ display: 'flex', visibility: 'visible' });
+  p.context.React = { createElement: (type, props, ...children) => ({ type, props: props || {}, children }) };
+  p.context.ReactDOM = { createRoot() { return { render() {}, unmount() {} }; } };
+  p.context.__agyNativeAdapter.wrap = el => el;
+  p.context.__agyNativeAdapter.installPage = () => true;
+  p.context.__agyNativeAdapter.router = () => ({ navigate: async opts => { navigated.push(opts?.to || ''); } });
+  p.context.__agyPanels = value => {
+    env = value;
+    return {
+      Page: () => null,
+      Sidebar: () => null,
+      AuxSubagentTab: props => ({ kind: 'tab', props }),
+      DockedSubagentPane: props => ({ kind: 'docked', props }),
+      SubagentWorkspaceView: props => ({ kind: 'ws', props }),
+      dispose() {}
+    };
+  };
+
+  const currentSettings = { enabled: true, externalSubagents: true };
+  p.context.__agyInitialSettings = currentSettings;
+  p.context.__agyPowertoolsHost = raw => {
+    const req = JSON.parse(raw);
+    queueMicrotask(() => p.context.__agyPowertoolsReceive?.(req.id, req.method === 'settings.get' ? currentSettings : {}));
+  };
+
+  vm.runInContext(source, p.context);
+  try {
+    await new Promise(r => setImmediate(r));
+    await new Promise(r => setImmediate(r));
+
+    // 1. Opening subagent while browser tab is active switches to sibling Review tab without clearing auxSubagentSelected
+    env.openExternalSubagent('sub_browser_t1', { role: 'Reviewer' });
+    assert.equal(reviewTabClicks, 1, 'Clicks sibling non-browser native tab once');
+    assert.equal(browserTabClicks, 0, 'Never clicks active browser tab');
+    assert.equal(closeBtnClicks, 0, 'Never clicks tab close buttons');
+    assert.equal(newTabClicks, 0, 'Never clicks new-tab button');
+    assert.equal(browserActive, false, 'Antigravity switched away from built-in browser tab');
+    assert.equal(env.isAuxSubagentSelected(), true, 'suppressAuxTabDeactivate guard keeps auxSubagentSelected true');
+    assert.equal(navigated.length, 0, 'Stays docked instead of navigating to fullscreen');
+    assert.ok(auxBody.children.some(c => c.dataset.agyPowertoolsRoot === 'ext-aux-pane'), 'Docked subagent body mounts inside auxBody');
+    assert.ok(tabStrip.children.some(c => c.dataset.agyPowertoolsRoot === 'ext-aux-tab'), 'Tab pill mounts in tabStrip');
+    assert.equal(tabStrip.getAttribute('data-agy-ext-tab-active'), '1');
+    assert.equal(auxBody.getAttribute('data-agy-ext-aux-body'), '1');
+
+    // 2. Real user click back on browser tab still deactivates auxSubagentSelected (guard was properly reset in finally)
+    browserTab.click();
+    assert.equal(browserActive, true);
+    assert.equal(env.isAuxSubagentSelected(), false, 'User click on browser tab deactivates docked subagent');
+    assert.equal(auxBody.children.some(c => c.dataset.agyPowertoolsRoot === 'ext-aux-pane'), false);
+    assert.ok(tabStrip.children.some(c => c.dataset.agyPowertoolsRoot === 'ext-aux-tab'), 'Tab pill remains clickable');
+
+    // 3. Re-activating ext-aux-tab when Antigravity commits tab switch asynchronously (React 18 batched commit) stays docked cleanly
+    asyncSwitchMode = true;
+    env.activateAuxSubagentTab();
+    assert.equal(reviewTabClicks, 2, 'Clicking ext-aux-tab triggers Tier 1 sibling tab click');
+    await new Promise(r => setImmediate(r));
+    flushShortTimers();
+    assert.equal(browserActive, false, 'Async tab switch cleared browser-url-bar');
+    assert.equal(navigated.length, 0, 'Async React commit must NOT falsely fall back to fullscreen');
+    assert.equal(env.isAuxSubagentSelected(), true, 'Docked subagent stays selected after async tab switch');
+    assert.ok(auxBody.children.some(c => c.dataset.agyPowertoolsRoot === 'ext-aux-pane'));
+  } finally {
+    p.context.__agyPowertools?.dispose?.();
+  }
+});
+
+test('Issue #248: sole built-in browser tab falls back to fullscreen on explicit open/tab-click, stays non-intrusive on passive restore, and handles failed sibling switch', async () => {
+  const p = page(true);
+  p.context.location.pathname = '/c/conv-a';
+  p.context.innerWidth = 1440;
+  const timers = new Map();
+  let nextTimerId = 1;
+  p.context.setTimeout = (fn, ms = 0) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, ms });
+    return id;
+  };
+  p.context.clearTimeout = id => { timers.delete(id); };
+  const flushShortTimers = (maxMs = 200) => {
+    for (const [id, entry] of [...timers.entries()]) {
+      if (entry.ms <= maxMs) {
+        timers.delete(id);
+        entry.fn();
+      }
+    }
+  };
+
+  let env = null;
+  const navigated = [];
+  let browserActive = true;
+  let browserTabClicks = 0;
+  let closeBtnClicks = 0;
+  let dudTabClicks = 0;
+
+  const makeEl = (tag = 'div', width = 0, opts = {}) => {
+    const attrs = new Map(Object.entries(opts.attrs || {}));
+    const styleMap = new Map();
+    const listeners = new Map();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      nodeType: 1,
+      _width: width,
+      _left: 0,
+      dataset: { ...(opts.dataset || {}) },
+      className: opts.className || '',
+      textContent: opts.textContent || '',
+      children: [],
+      parentElement: null,
+      nextElementSibling: null,
+      nextSibling: null,
+      isConnected: true,
+      style: {
+        setProperty(k, v) { styleMap.set(k, String(v)); },
+        getPropertyValue(k) { return styleMap.get(k) || ''; },
+        removeProperty(k) { styleMap.delete(k); }
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      getBoundingClientRect() { return { left: this._left, right: this._left + this._width, width: this._width, height: 32, top: 0, bottom: 32 }; },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
+      dispatchClick(target) {
+        for (const fn of listeners.get('click') || []) fn({ target });
+      },
+      closest(sel) {
+        if (sel.includes('agy-ext-aux-tab') && this.getAttribute('data-testid') === 'agy-ext-aux-tab') return this;
+        if (sel.includes('data-agy-powertools-root') && (this.dataset?.agyPowertoolsRoot || this.hasAttribute('data-agy-powertools-root'))) return this;
+        return this.parentElement?.closest?.(sel) || null;
+      },
+      insertBefore(node, before) {
+        const idx = this.children.indexOf(node);
+        if (idx >= 0) this.children.splice(idx, 1);
+        node.parentElement = this;
+        node.isConnected = true;
+        node.remove = () => {
+          const pos = this.children.indexOf(node);
+          if (pos >= 0) this.children.splice(pos, 1);
+          node.isConnected = false;
+          node.parentElement = null;
+        };
+        if (before && this.children.includes(before)) this.children.splice(this.children.indexOf(before), 0, node);
+        else this.children.push(node);
+        for (let i = 0; i < this.children.length; i++) {
+          this.children[i].nextSibling = this.children[i + 1] || null;
+          this.children[i].nextElementSibling = this.children[i + 1] || null;
+        }
+        return node;
+      },
+      querySelector() { return null; },
+      querySelectorAll() { return []; }
+    };
+    return el;
+  };
+
+  const origCreate = p.document.createElement.bind(p.document);
+  p.document.createElement = tag => {
+    const raw = origCreate(tag);
+    if (!raw.setAttribute) return makeEl(tag, 0);
+    return raw;
+  };
+
+  const auxSplit = makeEl('div', 1440);
+  const chatPane = makeEl('div', 700);
+  const nativeSash = makeEl('div', 0);
+  const nativeAux = makeEl('div', 740);
+  nativeAux._left = 700;
+  const tabBar = makeEl('div', 740, { className: 'agy-layout-vars shrink-0 flex items-center border-b' });
+  const tabStrip = makeEl('div', 600, { className: 'flex items-center overflow-x-auto' });
+  const auxBody = makeEl('div', 740, { className: 'flex-grow basis-0 overflow-hidden' });
+  const browserUrlBar = makeEl('div', 680, { attrs: { 'data-testid': 'browser-url-bar' } });
+  auxBody.querySelector = sel => (sel === '[data-testid="browser-url-bar"]' && browserActive ? browserUrlBar : null);
+
+  const browserTab = makeEl('button', 140, { attrs: { role: 'tab', 'aria-selected': 'true', 'data-testid': 'aux-tab-browser' }, textContent: 'Browser' });
+  browserTab.click = () => { browserTabClicks++; tabBar.dispatchClick(browserTab); };
+  const closeOnlyBtn = makeEl('button', 18, { attrs: { 'aria-label': 'Close tab' }, textContent: '×' });
+  closeOnlyBtn.click = () => { closeBtnClicks++; tabBar.dispatchClick(closeOnlyBtn); };
+
+  tabStrip.insertBefore(browserTab, null);
+  tabStrip.insertBefore(closeOnlyBtn, null);
+  tabBar.querySelector = sel => sel === '.overflow-x-auto' ? tabStrip : null;
+  tabBar.nextElementSibling = auxBody;
+  nativeAux.querySelector = sel => sel.includes('border-b') ? tabBar : null;
+  auxSplit.children.push(chatPane, nativeSash, nativeAux);
+
+  p.document.querySelector = sel => sel === '[data-testid="aux-pane-split"]' ? auxSplit : null;
+  p.context.getComputedStyle = () => ({ display: 'flex', visibility: 'visible' });
+  p.context.React = { createElement: (type, props, ...children) => ({ type, props: props || {}, children }) };
+  p.context.ReactDOM = { createRoot() { return { render() {}, unmount() {} }; } };
+  p.context.__agyNativeAdapter.wrap = el => el;
+  p.context.__agyNativeAdapter.installPage = () => true;
+  p.context.__agyNativeAdapter.router = () => ({ navigate: async opts => { navigated.push(opts?.to || ''); } });
+  p.context.__agyPanels = value => {
+    env = value;
+    return {
+      Page: () => null,
+      Sidebar: () => null,
+      AuxSubagentTab: props => ({ kind: 'tab', props }),
+      DockedSubagentPane: props => ({ kind: 'docked', props }),
+      SubagentWorkspaceView: props => ({ kind: 'ws', props }),
+      dispose() {}
+    };
+  };
+
+  const workersByConv = {
+    'conv-a': {
+      ok: true,
+      conversationId: 'conv-a',
+      active: [{ sessionId: 'sub_passive_a', parentConversationId: 'conv-a', role: 'Passive Worker', status: 'running' }],
+      recent: []
+    },
+    'conv-b': { ok: true, conversationId: 'conv-b', active: [], recent: [] }
+  };
+  const currentSettings = { enabled: true, externalSubagents: true };
+  p.context.__agyInitialSettings = currentSettings;
+  p.context.__agyPowertoolsHost = raw => {
+    const req = JSON.parse(raw);
+    queueMicrotask(() => {
+      if (req.method === 'settings.get') p.context.__agyPowertoolsReceive?.(req.id, currentSettings);
+      else if (req.method === 'state') p.context.__agyPowertoolsReceive?.(req.id, { conversationId: req.conversationId, turns: [], requests: [] });
+      else if (req.method === 'external.workers.status') p.context.__agyPowertoolsReceive?.(req.id, workersByConv[req.conversationId] || { ok: true, active: [], recent: [] });
+      else p.context.__agyPowertoolsReceive?.(req.id, { ok: true });
+    });
+  };
+
+  vm.runInContext(source, p.context);
+  try {
+    await new Promise(r => setImmediate(r));
+    await new Promise(r => setImmediate(r));
+
+    // 1. Explicit open when built-in browser tab is the ONLY native tab -> falls back immediately to Fullscreen workspace
+    env.openExternalSubagent('sub_sole_browser', { role: 'Solo Worker' });
+    assert.equal(browserTabClicks, 0);
+    assert.equal(closeBtnClicks, 0);
+    assert.deepEqual(navigated, ['/powertools'], 'Falls back to Fullscreen workspace on sole browser tab');
+    assert.equal(env.consumeRequestedExternalSubagent(), 'sub_sole_browser');
+    assert.equal(env.externalReturnPath(), '/c/conv-a');
+    assert.equal(env.isAuxSubagentSelected(), false, 'auxSubagentSelected stays off so no occluded overlay remains');
+    assert.equal(env.activeAuxSubagent(), '');
+    assert.equal(auxBody.children.some(c => c.dataset.agyPowertoolsRoot === 'ext-aux-pane'), false);
+    assert.equal(tabStrip.hasAttribute('data-agy-ext-tab-active'), false);
+    assert.equal(auxBody.hasAttribute('data-agy-ext-aux-body'), false);
+
+    // 2. Passive conversation-switch restore with sole browser tab must NOT hijack screen into fullscreen
+    navigated.length = 0;
+    browserActive = false; // Dock normally on conv-a first
+    env.openExternalSubagent('sub_passive_a', { role: 'Passive Worker', status: 'running' });
+    assert.equal(env.isAuxSubagentSelected(), true);
+    // Switch conv-a -> conv-b (empty)
+    p.context.location.pathname = '/c/conv-b';
+    await env.refreshState();
+    await new Promise(r => setImmediate(r));
+    assert.equal(env.activeAuxSubagent(), '');
+    // Now browser tab is active and sole native tab when switching back conv-b -> conv-a
+    browserActive = true;
+    p.context.location.pathname = '/c/conv-a';
+    await env.refreshState();
+    await new Promise(r => setImmediate(r));
+    assert.equal(navigated.length, 0, 'Passive restore must NOT unexpectedly hijack user into fullscreen');
+    assert.equal(env.activeAuxSubagent(), 'sub_passive_a');
+    assert.equal(env.isAuxSubagentSelected(), false, 'Passive restore deactivates docked overlay instead of showing occluded pane');
+    assert.equal(auxBody.children.some(c => c.dataset.agyPowertoolsRoot === 'ext-aux-pane'), false);
+    assert.equal(tabStrip.hasAttribute('data-agy-ext-tab-active'), false);
+    assert.ok(tabStrip.children.some(c => c.dataset.agyPowertoolsRoot === 'ext-aux-tab'), 'Keeps ext-aux-tab pill clickable in tabStrip');
+
+    // 3. Clicking the kept ext-aux-tab pill explicitly while sole browser tab is active opens Fullscreen (zero dead clicks!)
+    env.activateAuxSubagentTab();
+    assert.deepEqual(navigated, ['/powertools'], 'Explicit click on ext-aux-tab falls back to Fullscreen');
+    assert.equal(env.consumeRequestedExternalSubagent(), 'sub_passive_a');
+    assert.equal(env.isAuxSubagentSelected(), false);
+
+    // 4. Clicking a sibling tab that fails to clear [data-testid="browser-url-bar"] falls back cleanly to Fullscreen
+    navigated.length = 0;
+    const dudTab = makeEl('button', 110, { attrs: { role: 'tab', 'aria-selected': 'false' }, textContent: 'Inert Tab' });
+    dudTab.click = () => {
+      dudTabClicks++;
+      tabBar.dispatchClick(dudTab);
+      // Intentionally does NOT clear browserActive / browser-url-bar
+    };
+    tabStrip.insertBefore(dudTab, null);
+    env.openExternalSubagent('sub_browser_stuck', { role: 'Stuck Worker' });
+    assert.equal(dudTabClicks, 1, 'Tries clicking sibling tab first');
+    await new Promise(r => setImmediate(r));
+    flushShortTimers();
+    assert.deepEqual(navigated, ['/powertools'], 'Falls back to Fullscreen when sibling click did not clear browser-url-bar');
+    assert.equal(env.consumeRequestedExternalSubagent(), 'sub_browser_stuck');
+    assert.equal(env.isAuxSubagentSelected(), false);
+    assert.equal(auxBody.children.some(c => c.dataset.agyPowertoolsRoot === 'ext-aux-pane'), false);
+  } finally {
+    p.context.__agyPowertools?.dispose?.();
+  }
+});
+
+test('Issue #248: non-browser active native aux tab preserves unchanged docked behavior without clicking sibling tabs', async () => {
+  const p = page(true);
+  p.context.location.pathname = '/c/conv-non-browser';
+  p.context.innerWidth = 1440;
+
+  let env = null;
+  const navigated = [];
+  let reviewClicks = 0;
+  let terminalClicks = 0;
+
+  const makeEl = (tag = 'div', width = 0, opts = {}) => {
+    const attrs = new Map(Object.entries(opts.attrs || {}));
+    const styleMap = new Map();
+    const listeners = new Map();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      nodeType: 1,
+      _width: width,
+      _left: 0,
+      dataset: { ...(opts.dataset || {}) },
+      className: opts.className || '',
+      textContent: opts.textContent || '',
+      children: [],
+      parentElement: null,
+      nextElementSibling: null,
+      nextSibling: null,
+      isConnected: true,
+      style: {
+        setProperty(k, v) { styleMap.set(k, String(v)); },
+        getPropertyValue(k) { return styleMap.get(k) || ''; },
+        removeProperty(k) { styleMap.delete(k); }
+      },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      hasAttribute(k) { return attrs.has(k); },
+      removeAttribute(k) { attrs.delete(k); },
+      getBoundingClientRect() { return { left: this._left, right: this._left + this._width, width: this._width, height: 32, top: 0, bottom: 32 }; },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, new Set());
+        listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
+      dispatchClick(target) {
+        for (const fn of listeners.get('click') || []) fn({ target });
+      },
+      closest() { return null; },
+      insertBefore(node, before) {
+        const idx = this.children.indexOf(node);
+        if (idx >= 0) this.children.splice(idx, 1);
+        node.parentElement = this;
+        node.isConnected = true;
+        node.remove = () => {
+          const pos = this.children.indexOf(node);
+          if (pos >= 0) this.children.splice(pos, 1);
+          node.isConnected = false;
+          node.parentElement = null;
+        };
+        if (before && this.children.includes(before)) this.children.splice(this.children.indexOf(before), 0, node);
+        else this.children.push(node);
+        for (let i = 0; i < this.children.length; i++) {
+          this.children[i].nextSibling = this.children[i + 1] || null;
+          this.children[i].nextElementSibling = this.children[i + 1] || null;
+        }
+        return node;
+      },
+      querySelector() { return null; },
+      querySelectorAll() { return []; }
+    };
+    return el;
+  };
+
+  const origCreate = p.document.createElement.bind(p.document);
+  p.document.createElement = tag => {
+    const raw = origCreate(tag);
+    if (!raw.setAttribute) return makeEl(tag, 0);
+    return raw;
+  };
+
+  const auxSplit = makeEl('div', 1440);
+  const chatPane = makeEl('div', 700);
+  const nativeSash = makeEl('div', 0);
+  const nativeAux = makeEl('div', 740);
+  nativeAux._left = 700;
+  const tabBar = makeEl('div', 740, { className: 'agy-layout-vars shrink-0 flex items-center border-b' });
+  const tabStrip = makeEl('div', 600, { className: 'flex items-center overflow-x-auto' });
+  const auxBody = makeEl('div', 740, { className: 'flex-grow basis-0 overflow-hidden' });
+  // No [data-testid="browser-url-bar"] inside auxBody!
+  auxBody.querySelector = () => null;
+
+  const reviewTab = makeEl('button', 120, { attrs: { role: 'tab', 'aria-selected': 'true' }, textContent: 'Review' });
+  reviewTab.click = () => { reviewClicks++; tabBar.dispatchClick(reviewTab); };
+  const terminalTab = makeEl('button', 120, { attrs: { role: 'tab', 'aria-selected': 'false' }, textContent: 'Terminal' });
+  terminalTab.click = () => { terminalClicks++; tabBar.dispatchClick(terminalTab); };
+  tabStrip.insertBefore(reviewTab, null);
+  tabStrip.insertBefore(terminalTab, null);
+
+  tabBar.querySelector = sel => sel === '.overflow-x-auto' ? tabStrip : null;
+  tabBar.nextElementSibling = auxBody;
+  nativeAux.querySelector = sel => sel.includes('border-b') ? tabBar : null;
+  auxSplit.children.push(chatPane, nativeSash, nativeAux);
+
+  p.document.querySelector = sel => sel === '[data-testid="aux-pane-split"]' ? auxSplit : null;
+  p.context.getComputedStyle = () => ({ display: 'flex', visibility: 'visible' });
+  p.context.React = { createElement: (type, props, ...children) => ({ type, props: props || {}, children }) };
+  p.context.ReactDOM = { createRoot() { return { render() {}, unmount() {} }; } };
+  p.context.__agyNativeAdapter.wrap = el => el;
+  p.context.__agyNativeAdapter.installPage = () => true;
+  p.context.__agyNativeAdapter.router = () => ({ navigate: async opts => { navigated.push(opts); } });
+  p.context.__agyPanels = value => {
+    env = value;
+    return {
+      Page: () => null,
+      Sidebar: () => null,
+      AuxSubagentTab: props => ({ kind: 'tab', props }),
+      DockedSubagentPane: props => ({ kind: 'docked', props }),
+      SubagentWorkspaceView: props => ({ kind: 'ws', props }),
+      dispose() {}
+    };
+  };
+
+  const currentSettings = { enabled: true, externalSubagents: true };
+  p.context.__agyInitialSettings = currentSettings;
+  p.context.__agyPowertoolsHost = raw => {
+    const req = JSON.parse(raw);
+    queueMicrotask(() => p.context.__agyPowertoolsReceive?.(req.id, req.method === 'settings.get' ? currentSettings : {}));
+  };
+
+  vm.runInContext(source, p.context);
+  try {
+    await new Promise(r => setImmediate(r));
+    await new Promise(r => setImmediate(r));
+
+    env.openExternalSubagent('sub_normal_1', { role: 'Normal Worker' });
+    assert.equal(reviewClicks, 0, 'Does not touch active non-browser native tab');
+    assert.equal(terminalClicks, 0, 'Does not click sibling native tabs when browser is not active');
+    assert.equal(navigated.length, 0);
+    assert.equal(env.isAuxSubagentSelected(), true);
+    assert.ok(tabStrip.children.some(c => c.dataset.agyPowertoolsRoot === 'ext-aux-tab'));
+    const paneMount = auxBody.children.find(c => c.dataset.agyPowertoolsRoot === 'ext-aux-pane');
+    assert.ok(paneMount);
+    assert.equal(paneMount.dataset.auxMode, 'native-tab');
+    assert.equal(tabStrip.getAttribute('data-agy-ext-tab-active'), '1');
+    assert.equal(auxBody.getAttribute('data-agy-ext-aux-body'), '1');
+  } finally {
+    p.context.__agyPowertools?.dispose?.();
+  }
+});
