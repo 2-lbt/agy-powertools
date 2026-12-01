@@ -5846,3 +5846,89 @@ test('GPT P1.2: scoped per-conversation view strictly excludes legacy unscoped r
   await new Promise(r => setImmediate(r));
   assert.deepEqual(clearCalls.at(-1), {}, 'Clearing in All conversations scope sends unscoped clear request');
 });
+
+test('Issue #225: unified Settings typography keeps sub-settings and slider labels at 13px/400 (never heavier than native UP rows) with clean spacing and zero raw numeric font-weight', () => {
+  const panelsSrc = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  const styleStart = panelsSrc.indexOf('style.textContent=`');
+  const styleEnd = panelsSrc.indexOf('`;document.head.append(style);', styleStart);
+  assert.ok(styleStart > 0 && styleEnd > styleStart, 'Expected panel CSS block');
+  const css = panelsSrc.slice(styleStart, styleEnd);
+
+  const extractRule = selector => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = css.match(new RegExp(`(?:^|[}\\n\\s])${escaped}\\{([^}]*)\\}`));
+    assert.ok(match, `Expected CSS rule for ${selector}`);
+    return match[1];
+  };
+
+  // Page title & section headings scale
+  const h1Rule = extractRule('.pt-header h1');
+  assert.match(h1Rule, /font-size:20px/);
+  assert.match(h1Rule, /font-weight:var\(--agy-fw-semibold,600\)/);
+  assert.match(h1Rule, /line-height:1\.25/);
+
+  const pageSecRule = extractRule('.pt-page h3,.pt-section-title');
+  assert.match(pageSecRule, /font-size:15px/);
+  assert.match(pageSecRule, /font-weight:var\(--agy-fw-semibold,600\)!important/);
+  assert.match(pageSecRule, /line-height:1\.35/);
+
+  const qpSecRule = extractRule('.pt-qp h3,.pt-qp .pt-section-title');
+  assert.match(qpSecRule, /font-size:14px/);
+  assert.match(qpSecRule, /font-weight:var\(--agy-fw-semibold,600\)!important/);
+  assert.match(qpSecRule, /line-height:1\.35/);
+
+  // Sub-settings, proxy/sync/modal field labels, and slider labels MUST use 13px / var(--agy-fw-normal,400) / line-height:1.45 / var(--foreground)
+  for (const sel of ['.pt-bubble-title', '.pt-proxy-field-label', '.pt-bubble-strength-label']) {
+    const rule = extractRule(sel);
+    assert.match(rule, /font-size:13px/, `${sel} must be 13px`);
+    assert.match(rule, /font-weight:var\(--agy-fw-normal,400\)/, `${sel} must use --agy-fw-normal,400`);
+    assert.doesNotMatch(rule, /agy-fw-(?:medium|semibold|bold)|(?:500|600|700)/, `${sel} must never be heavier than native UP rows`);
+    assert.match(rule, /line-height:1\.45/, `${sel} must use line-height:1.45`);
+    assert.match(rule, /color:var\(--foreground\)/, `${sel} must use var(--foreground)`);
+  }
+
+  // Descriptions & meta spacing inside sub-drawers / proxy panels
+  const metaRule = extractRule('.pt-bubble-meta');
+  assert.match(metaRule, /gap:4px/);
+
+  const descRule = extractRule('.pt-bubble-panel .pt-muted,.pt-bubble-meta .pt-muted,.pt-proxy-fields .pt-muted');
+  assert.match(descRule, /font-size:12px/);
+  assert.match(descRule, /font-weight:var\(--agy-fw-normal,400\)/);
+  assert.match(descRule, /line-height:1\.5/);
+  assert.match(descRule, /color:var\(--muted-foreground\)/);
+
+  // Slider sub-row divider keeps full 10px top spacing and selected chips never outweigh sibling sub-row labels
+  assert.match(extractRule('.pt-bubble-strength-row.pt-beam-subrow'), /padding-top:10px/);
+  assert.doesNotMatch(extractRule('.pt-bubble-pill[aria-pressed=true]'), /font-weight:var\(--agy-fw-(?:medium|semibold|bold)/);
+
+  // Card headings, provider/account names, table headers, modal titles, and strong tags follow unified weights with zero raw numeric font-weight
+  assert.match(extractRule('.pt-card-head h2'), /font-size:14px;font-weight:var\(--agy-fw-medium,500\);line-height:1\.35/);
+  assert.match(extractRule('.pt-provider-name'), /font-size:14px;font-weight:var\(--agy-fw-medium,500\);line-height:1\.4/);
+  assert.match(extractRule('.pt-acct-cell-name'), /font-weight:var\(--agy-fw-medium,500\);font-size:13px;line-height:1\.4/);
+  assert.match(extractRule('.pt-acct-table th'), /font-size:12px;color:var\(--muted-foreground\);font-weight:var\(--agy-fw-normal,400\)/);
+  assert.match(extractRule('.pt-acct-chip-meta strong'), /font-weight:var\(--agy-fw-medium,500\)/);
+  assert.match(extractRule('.pt-provider-modal-title'), /font-size:15px;font-weight:var\(--agy-fw-semibold,600\);line-height:1\.35/);
+  assert.match(extractRule('.pt-perm-title'), /font-size:13px;line-height:1\.4;font-weight:var\(--agy-fw-medium,500\)/);
+
+  // Zero raw numeric font-weight declarations and zero forbidden separator dots
+  assert.equal(/font-weight\s*:\s*(?:100|200|300|400|500|600|700|800|900)(?=[;}!])/.test(panelsSrc), false);
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(panelsSrc), false);
+
+  // Render Settings with bubble, beam, and proxy panels active to confirm live JSX classes align with unified rules
+  const ui = createPanelHarness(null, {
+    enabled: true,
+    language: 'zh-CN',
+    userBubbleTint: true,
+    composerWorkingBeam: true,
+    proxyEnabled: true
+  });
+  let tree = ui.renderSettings();
+  const bubblePanel = ui.find(tree, 'agy-setting-row-userBubbleColor');
+  assert.ok(bubblePanel);
+  assert.equal(ui.findAll(bubblePanel, n => n.props?.className === 'pt-bubble-title').length, 1);
+  assert.equal(ui.findAll(bubblePanel, n => n.props?.className === 'pt-bubble-strength-label').length, 1);
+
+  ui.find(tree, 'agy-settings-cat-accounts').props.onClick();
+  tree = ui.renderSettings();
+  assert.ok(ui.findAll(tree, n => n.props?.className === 'pt-proxy-field-label').length >= 2);
+});
