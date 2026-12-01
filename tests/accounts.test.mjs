@@ -5123,6 +5123,7 @@ test('Windows switch distinguishes worker readiness, reload drift, temporary vau
     assert.equal(cached.activeId, a.id);
     assert.equal(cached.accounts.find(v => v.id === b.id).hasCredential, true);
     assert.equal(cached.switchPending, undefined);
+    assert.equal(cached.manualSwitchConfirmed, undefined);
     assert.equal(backups.length, backupsBefore);
     assert.throws(() => store.switchAccount(b.id, { auto: true }), /冷却中/);
 
@@ -5133,6 +5134,8 @@ test('Windows switch distinguishes worker readiness, reload drift, temporary vau
     assert.equal(confirmed.activeId, b.id);
     assert.equal(confirmed.canRecordQuota, true);
     assert.equal(confirmed.switchPending, undefined);
+    assert.equal(confirmed.manualSwitchConfirmed, true);
+    assert.equal(store.syncActive({ email: b.email }).manualSwitchConfirmed, undefined);
     assert.equal(backups.at(-1), b.id);
 
     await store.switchAccount(a.id);

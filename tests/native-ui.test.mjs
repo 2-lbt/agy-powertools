@@ -926,7 +926,7 @@ test('refreshAccount handles out-of-order concurrency, failure retry without 60s
     }
     queueMicrotask(() => {
       if (req.method === 'settings.get') {
-        p.context.__agyPowertoolsReceive(req.id, { enabled: true, multiAccount: true, language: 'zh-CN' });
+        p.context.__agyPowertoolsReceive(req.id, { enabled: true, multiAccount: true, composerQuota: true, language: 'zh-CN' });
       } else if (req.method === 'accounts.list' || req.method === 'accounts.rename' || req.method === 'accounts.refreshLocalQuotas') {
         p.context.__agyPowertoolsReceive(req.id, { ok: true, ...baseAccounts });
       } else if (req.method === 'accounts.syncActive') {
@@ -942,7 +942,7 @@ test('refreshAccount handles out-of-order concurrency, failure retry without 60s
       }
     });
   };
-  p.context.__agyInitialSettings = { enabled: true, multiAccount: true, language: 'zh-CN' };
+  p.context.__agyInitialSettings = { enabled: true, multiAccount: true, composerQuota: true, language: 'zh-CN' };
   vm.runInContext(source, p.context);
   await new Promise(r => setTimeout(r, 20));
   assert.ok(capturedEnv);
@@ -1002,55 +1002,168 @@ test('refreshAccount handles out-of-order concurrency, failure retry without 60s
   p.context.__agyPowertools.dispose();
 });
 
-test('refresh loop triggers forced quota refresh when a conversation turn finishes', async () => {
+async function quotaRefreshHarness(t, settings = {}) {
   const p = page(true);
   p.context.location.pathname = '/c/conv-turn';
   const intervalCbs = [];
-  p.context.setInterval = cb => { intervalCbs.push(cb); return intervalCbs.length; };
+  p.context.setInterval = (cb, ms) => { intervalCbs.push({ cb, ms }); return intervalCbs.length; };
+  let env;
   let execState = { conversationId: 'conv-turn', status: 2 };
+  let remainingFraction = 0.5;
+  let quickPanelOpen = false;
+  let pendingSwitch = false;
+  let manualSwitch = false;
   const quotaCalls = [];
+  const accountCalls = [];
   let fakeNow = 1_795_600_000_000;
+  const options = { enabled: true, ...settings };
+  const accounts = { activeId: 'acct-a', accounts: [{ id: 'acct-a', email: 'alice@example.com' }] };
   p.context.Date = class extends Date {
     static now() { return fakeNow; }
   };
+  const querySelector = p.document.querySelector.bind(p.document);
+  p.document.querySelector = selector => selector === '[data-testid="agy-titlebar-quick-trigger"][aria-expanded="true"]'
+    ? (quickPanelOpen ? {} : null)
+    : querySelector(selector);
+  p.context.__agyNativeAdapter.installPage = () => true;
+  p.context.__agyPanels = value => { env = value; return { Page: () => null, dispose() {} }; };
   p.context.__agyNativeAdapter.executionState = () => execState;
   p.context.__agyNativeAdapter.capabilities = () => ({ email: 'alice@example.com', name: 'Alice' });
   p.context.__agyNativeAdapter.service = () => ({
     retrieveUserQuotaSummary: opts => {
-      quotaCalls.push(opts || {});
-      return Promise.resolve({ response: { groups: [] } });
+      quotaCalls.push({ ...opts });
+      return Promise.resolve({ response: { groups: [{ displayName: 'Gemini Models', buckets: [{ remainingFraction }] }] } });
     }
   });
   p.context.__agyPowertoolsHost = raw => {
     const req = JSON.parse(raw);
     queueMicrotask(() => {
-      if (req.method === 'settings.get') p.context.__agyPowertoolsReceive(req.id, { enabled: true });
+      if (req.method === 'settings.get') p.context.__agyPowertoolsReceive(req.id, options);
+      else if (req.method === 'settings.set') p.context.__agyPowertoolsReceive(req.id, Object.assign(options, req.settings));
       else if (req.method === 'state') p.context.__agyPowertoolsReceive(req.id, { conversationId: 'conv-turn', turns: [], requests: [] });
+      else if (req.method === 'accounts.list' || req.method === 'accounts.refreshLocalQuotas') p.context.__agyPowertoolsReceive(req.id, { ...accounts, switchPending: pendingSwitch });
+      else if (req.method === 'accounts.syncActive') {
+        accountCalls.push(req.snapshot);
+        const manualSwitchConfirmed = pendingSwitch && manualSwitch;
+        pendingSwitch = false;
+        p.context.__agyPowertoolsReceive(req.id, { ...accounts, canRecordQuota: true, confirmedQuotaEmail: 'alice@example.com', manualSwitchConfirmed });
+      }
       else p.context.__agyPowertoolsReceive(req.id, { ok: true });
     });
   };
-  p.context.__agyInitialSettings = { enabled: true };
+  p.context.__agyInitialSettings = options;
   vm.runInContext(source, p.context);
-  await new Promise(r => setTimeout(r, 20));
-  assert.equal(quotaCalls.length, 1);
-  assert.equal(Boolean(quotaCalls[0].forceRefresh), false);
+  t.after(() => p.context.__agyPowertools.dispose());
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  await flush();
+  return {
+    env, quotaCalls, accountCalls, flush,
+    advance: ms => { fakeNow += ms; },
+    tick: async (ms = 0, running = execState.status === 2) => {
+      fakeNow += ms;
+      execState = { conversationId: 'conv-turn', status: running ? 2 : 1, notFullyIdle: false };
+      intervalCbs.find(interval => interval.ms === 2000).cb();
+      await flush();
+    },
+    openManagement: open => { p.context.location.pathname = open ? '/powertools' : '/c/conv-turn'; },
+    openQuickPanel: open => { quickPanelOpen = open; },
+    setQuota: fraction => { remainingFraction = fraction; },
+    startSwitch: async manual => { pendingSwitch = true; manualSwitch = manual; await env.loadAccounts(); }
+  };
+}
 
-  // Advance > 15s and finish the running turn -> triggers forced refresh
-  fakeNow += 20_000;
-  execState = { conversationId: 'conv-turn', status: 1, terminationReason: 0, notFullyIdle: false };
-  intervalCbs[0]();
-  await new Promise(r => setTimeout(r, 20));
-  assert.equal(quotaCalls.length, 2);
-  assert.equal(quotaCalls[1].forceRefresh, true);
+test('periodic and turn-finish quota sync read the cache with a 15-second turn-finish gap', async t => {
+  const quota = await quotaRefreshHarness(t, { composerQuota: true });
+  assert.deepEqual(quota.quotaCalls, [{}]);
+  await quota.tick(14_999, false);
+  assert.deepEqual(quota.quotaCalls, [{}]);
+  await quota.tick(0, true);
+  await quota.tick(1, false);
+  assert.deepEqual(quota.quotaCalls, [{}, {}]);
+  await quota.tick(180_000);
+  assert.deepEqual(quota.quotaCalls, [{}, {}, {}]);
+});
 
-  // Advance 3 minutes while foreground visible -> periodic poll upgrades to forceRefresh: true
-  fakeNow += 180_000;
-  intervalCbs[0]();
-  await new Promise(r => setTimeout(r, 20));
-  assert.equal(quotaCalls.length, 3);
-  assert.equal(quotaCalls[2].forceRefresh, true);
+test('idle quota polling starts and stops with management and QuickPopover visibility', async t => {
+  const quota = await quotaRefreshHarness(t, { multiAccount: true, titlebarQuickPanel: true });
+  await quota.tick(180_000, false);
+  assert.deepEqual(quota.quotaCalls, []);
+  quota.openManagement(true);
+  await quota.tick();
+  assert.deepEqual(quota.quotaCalls, [{}]);
+  quota.openManagement(false);
+  await quota.tick(60_000);
+  assert.deepEqual(quota.quotaCalls, [{}]);
+  quota.openQuickPanel(true);
+  await quota.tick();
+  assert.deepEqual(quota.quotaCalls, [{}, {}]);
+  quota.openQuickPanel(false);
+  await quota.tick(60_000);
+  assert.deepEqual(quota.quotaCalls, [{}, {}]);
+});
 
-  p.context.__agyPowertools.dispose();
+test('dashboard loads read the cache and manual quota refreshes share a 30-second cooldown', async t => {
+  const quota = await quotaRefreshHarness(t);
+  await quota.env.loadDashboard(false);
+  await quota.flush();
+  quota.advance(180_000);
+  await quota.env.loadDashboard(false);
+  await quota.flush();
+  assert.deepEqual(quota.quotaCalls, [{}, {}]);
+  await quota.env.loadDashboard(true);
+  await quota.flush();
+  await quota.env.refreshAccountQuotas();
+  quota.advance(29_999);
+  await quota.env.loadDashboard(true);
+  await quota.flush();
+  quota.advance(1);
+  await quota.env.loadDashboard(true);
+  await quota.flush();
+  assert.deepEqual(quota.quotaCalls, [{}, {}, { forceRefresh: true }, {}, {}, { forceRefresh: true }]);
+});
+
+test('confirmed manual account switch forces quota refresh during the manual cooldown', async t => {
+  const quota = await quotaRefreshHarness(t, { multiAccount: true });
+  await quota.env.refreshAccountQuotas();
+  await quota.startSwitch(false);
+  await quota.tick(2500);
+  assert.deepEqual(quota.quotaCalls, [{ forceRefresh: true }]);
+  await quota.startSwitch(true);
+  await quota.tick(2500);
+  assert.equal(quota.accountCalls.at(-2).groups, undefined, 'confirm identity before querying quota');
+  assert.deepEqual(quota.quotaCalls, [{ forceRefresh: true }, { forceRefresh: true }]);
+  await quota.env.refreshAccountQuotas();
+  assert.deepEqual(quota.quotaCalls.at(-1), {});
+});
+
+test('enabling multi-account syncs quota once and usage sync only reloads dashboard data', async t => {
+  const quota = await quotaRefreshHarness(t);
+  await quota.env.change({ syncEnabled: true });
+  await quota.env.runUsageSync();
+  await quota.flush();
+  assert.deepEqual(quota.quotaCalls, []);
+  await quota.env.change({ multiAccount: true });
+  await quota.flush();
+  assert.deepEqual(quota.quotaCalls, [{ forceRefresh: true }]);
+  await quota.tick(180_000, false);
+  assert.deepEqual(quota.quotaCalls, [{ forceRefresh: true }]);
+});
+
+test('auto-switch verification requires near depletion and waits five minutes between forced requests', async t => {
+  const quota = await quotaRefreshHarness(t, { multiAccount: true, autoSwitchAccount: true });
+  quota.setQuota(0.05);
+  await quota.tick(15_000, false);
+  assert.deepEqual(quota.quotaCalls, [{}, {}]);
+  await quota.tick(0, true);
+  await quota.tick(0, false);
+  assert.deepEqual(quota.quotaCalls, [{}, {}, { forceRefresh: true }]);
+  await quota.tick(60_000, true);
+  assert.deepEqual(quota.quotaCalls.at(-1), {});
+  await quota.tick(239_999, false);
+  assert.deepEqual(quota.quotaCalls.at(-1), {});
+  await quota.tick(0, true);
+  await quota.tick(1, false);
+  assert.deepEqual(quota.quotaCalls, [{}, {}, { forceRefresh: true }, {}, {}, { forceRefresh: true }]);
 });
 
 test('userBubbleStrength updates CSS variables and readable foreground contrast, and worked-for merges split/sibling triggers without duplicates or middle dots', async () => {
@@ -2124,8 +2237,11 @@ test('native-ui auto-switch resets switchingInProgress when relaunching is false
       runningConversationIds: () => runningIds,
       capabilities: () => ({ email: 'a@example.com', model: 'Claude Opus 5.5', models: [{ modelId: 'Claude Opus 5.5' }] }),
       service: () => ({
-        retrieveUserQuotaSummary: async () => ({
-          response: { groups: [{ displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-5h', remainingFraction: 0, resetTimeMs: Date.now() + 3600_000 }] }] }
+        retrieveUserQuotaSummary: async ({ forceRefresh } = {}) => ({
+          response: { groups: [
+            ...(forceRefresh ? [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'g-5h', remainingFraction: 0 }] }] : []),
+            { displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-5h', remainingFraction: 0, resetTimeMs: Date.now() + 3600_000 }] }
+          ] }
         })
       }),
       setEnabled() {}, setStageUpdates() {}, setEfficientIO() {}, setContextLimit() {}, setSidebarProjectLimit() {},
@@ -2624,6 +2740,7 @@ test('SSH remote window mounts remote AccountSwitcher, syncs per-host accounts, 
 
   // Verify windowStartedAtMs is floored performance.timeOrigin across state/dashboard/quota.observe/accounts.syncActive
   await capturedEnv.loadDashboard(true);
+  await new Promise(resolve => setImmediate(resolve));
   const stateReq = calls.find(c => c.method === 'state');
   const dashReq = calls.find(c => c.method === 'dashboard');
   const syncReq = calls.find(c => c.method === 'accounts.syncActive');
