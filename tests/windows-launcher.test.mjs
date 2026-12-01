@@ -175,7 +175,7 @@ test('scripts/launch-windows.mjs builds dynamic proxy plans, scrubs env, clears 
   }
 });
 
-test('launchWindowsDirect spawns detached with windowsHide: true, supports dryRun, and parses CLI args', () => {
+test('launchWindowsDirect spawns detached with windowsHide: false, supports dryRun, and parses CLI args', () => {
   const root = mkdtempSync(join(tmpdir(), 'agy-win-direct-spawn-'));
   try {
     const home = join(root, 'home');
@@ -236,7 +236,8 @@ test('launchWindowsDirect spawns detached with windowsHide: true, supports dryRu
     assert.equal(calls[0].opts.cwd, dirname(exe));
     assert.equal(calls[0].opts.detached, true);
     assert.equal(calls[0].opts.stdio, 'ignore');
-    assert.equal(calls[0].opts.windowsHide, true);
+    // Issue #256. A direct shortcut should open the Antigravity window visibly.
+    assert.equal(calls[0].opts.windowsHide, false);
     assert.equal(calls[0].opts.env.ELECTRON_RUN_AS_NODE, undefined);
     assert.equal(calls[0].opts.env.HTTPS_PROXY, 'http://127.0.0.1:7897');
     assert.equal(calls[0].opts.env.GODEBUG, 'http2client=0');
