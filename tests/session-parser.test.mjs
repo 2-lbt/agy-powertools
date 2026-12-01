@@ -405,3 +405,54 @@ test('parseSessionData exposes database workspace metadata when trajectory_metad
   const parsed = parseSessionData('ws-conv', { appDataDir: root, includeSessions: false });
   assert.deepEqual(parsed.workspace, { name: 'demo-repo', path: 'D:/projects/demo-repo' });
 });
+
+test('parseSessionData latestTps ignores trailing zero-output aborted requests', t => {
+  const root = mkdtempSync(join(process.cwd(), '.agy-test-zero-tps-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const logs = join(root, 'brain', 'zero-tps-conv', '.system_generated', 'logs');
+  mkdirSync(logs, { recursive: true });
+  mkdirSync(join(root, 'conversations'));
+  writeFileSync(
+    join(logs, 'transcript.jsonl'),
+    [
+      JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: 'hi' }),
+      JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', content: 'ok', input_tokens: 100, output_tokens: 200 })
+    ].join('\n') + '\n'
+  );
+  const db = new DatabaseSync(join(root, 'conversations', 'zero-tps-conv.db'));
+  try {
+    db.exec('CREATE TABLE gen_metadata(idx INTEGER PRIMARY KEY, data BLOB); CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB);');
+    const insertGen = db.prepare('INSERT INTO gen_metadata(idx, data) VALUES (?, ?)');
+    const insertStep = db.prepare('INSERT INTO steps(idx, step_type, status, metadata) VALUES (?, ?, ?, ?)');
+    insertStep.run(0, 1, 3, pack(time(0), end(1)));
+    insertStep.run(1, 2, 3, pack(time(1), end(5)));
+    // First generation: 200 output tokens in 2s streaming -> 100 tok/s
+    const g1 = pack(
+      field(1, pack(
+        field(4, pack(uint(2, 100), uint(3, 200))),
+        field(11, uint(1, 1)),
+        field(12, uint(1, 2)),
+        field(21, neon)
+      )),
+      uint(2, 1)
+    );
+    // Trailing failed/zero-output generation: 0 output tokens in 3s -> must not overwrite latestTps with 0
+    const g2 = pack(
+      field(1, pack(
+        field(4, pack(uint(2, 100), uint(3, 0))),
+        field(11, uint(1, 2)),
+        field(12, uint(1, 1)),
+        field(21, neon)
+      )),
+      field(5, 'stream canceled'),
+      uint(2, 1)
+    );
+    insertGen.run(0, g1);
+    insertGen.run(1, g2);
+  } finally {
+    db.close();
+  }
+  const parsed = parseSessionData('zero-tps-conv', { appDataDir: root, includeSessions: false });
+  assert.equal(parsed.telemetry.latestTps, 100);
+  assert.equal(parsed.telemetry.tps, 100);
+});

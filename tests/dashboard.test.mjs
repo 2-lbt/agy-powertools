@@ -623,3 +623,16 @@ test('summarizeRequests computes buffered-tail-aware per-model avgTtftMs while i
   assert.equal(neon.avgTtftMs, null);
   assert.equal(argon.avgTtftMs, null);
 });
+
+test('resolveRequestSpeed returns null tps for zero-output timed requests instead of 0 tok/s', () => {
+  const zero = resolveRequestSpeed({ outputTokens: 0, ttftMs: 1200, streamingMs: 300 });
+  assert.equal(zero.tps, null);
+  assert.equal(zero.wholeTps, null);
+  assert.equal(zero.tpsMode, null);
+  assert.equal(zero.durationMs, 1500);
+
+  const positive = resolveRequestSpeed({ outputTokens: 100, ttftMs: 500, streamingMs: 2000 });
+  assert.equal(positive.tps, 50);
+  assert.equal(positive.wholeTps, 40);
+  assert.equal(positive.tpsMode, 'stream');
+});
