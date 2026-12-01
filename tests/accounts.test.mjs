@@ -6417,3 +6417,187 @@ test('PR #255: SubagentWorkspaceView merges live selectedSummary.phase while run
   wsTree = ui.renderSubagentWorkspace({ initialSessionId: 'sub_phase_1' });
   assert.equal(ui.find(wsTree, 'agy-subws-live-status'), null);
 });
+
+test('Overview charts fix sub-dollar cost sparkline, yearly heatmap future/peak bounds, project unpriced/other/time tooltips, distribution empty/unknown model, and range summaries', () => {
+  const day = 86_400_000;
+  const now = Date.now();
+
+  // 1. Sub-dollar cost sparkline scales to peak instead of clamping max to 1, and USD donut tip is formatted cleanly
+  {
+    const ui = createPanelHarness(null, { overviewRange: '24h', language: 'zh-CN', currency: 'USD', pricingMode: 'standard' });
+    const dash = {
+      requests: [
+        { id: 'c1', conversationId: 'cv1', projectName: 'p1', projectPath: '/work/p1', timestampMs: now - 10_000, model: 'Gemini 4 Neon (High)', inputTokens: 1000, cacheReadTokens: 0, outputTokens: 200, ttftMs: 1200, streamingMs: 1000, durationMs: 2200, costUsd: 0.01, status: 'success' },
+        { id: 'c2', conversationId: 'cv1', projectName: 'p1', projectPath: '/work/p1', timestampMs: now - 5_000, model: 'Gemini 4 Neon (High)', inputTokens: 1000, cacheReadTokens: 0, outputTokens: 200, ttftMs: 3600, streamingMs: 1000, durationMs: 4600, costUsd: 0.02, status: 'success' }
+      ]
+    };
+    const tree = ui.renderOverview(dash);
+    const metrics = ui.findAll(tree, n => n.props?.className === 'pt-card pt-metric');
+    assert.equal(metrics.length, 3);
+    // Sub-dollar cost sparkline scales to peak (y=4) instead of clamping max to 1
+    const costPoly = ui.findAll(metrics[2], n => n.type === 'polyline')[0];
+    assert.ok(costPoly?.props?.points.includes(',4'), `Expected sub-dollar cost sparkline peak at y=4, got: ${costPoly?.props?.points}`);
+    // Donut cost total tooltip uses formatted currency rather than raw IEEE-754 String(0.01 + 0.02)
+    const costDonutTotal = ui.find(tree, 'agy-distribution-cost-total');
+    assert.equal(costDonutTotal.props['data-pt-tip'], '$0.03');
+  }
+
+  // 2. Range summary labels for yesterday and 24h are distinct and accurate
+  {
+    const uiYest = createPanelHarness(null, { overviewRange: 'yesterday', language: 'zh-CN' });
+    const yestTree = uiYest.renderOverview({ requests: [] });
+    const yestSummary = uiYest.collectText(uiYest.find(yestTree, 'agy-range-summary'));
+    assert.match(yestSummary, /00:00 - 24:00$/);
+    assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(yestSummary), false);
+
+    const ui24h = createPanelHarness(null, { overviewRange: '24h', language: 'zh-CN' });
+    const tree24h = ui24h.renderOverview({ requests: [] });
+    const summary24h = ui24h.collectText(ui24h.find(tree24h, 'agy-range-summary'));
+    assert.match(summary24h, /\d{2}:\d{2}\s*-\s*现在$/);
+    assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(summary24h), false);
+    assert.notEqual(yestSummary, summary24h);
+  }
+
+  // 3. Yearly heatmap (>=365d) stops at today (no future dates) and scales max using visible window only
+  {
+    const ui = createPanelHarness(null, { overviewRange: 'all', language: 'zh-CN' });
+    const todayDate = new Date(now);
+    const todayStart = new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate()).getTime();
+    const todayTs = Math.max(todayStart, now - 1000);
+    const pad2 = v => String(v).padStart(2, '0');
+    const todayKey = `${todayDate.getFullYear()}-${pad2(todayDate.getMonth() + 1)}-${pad2(todayDate.getDate())}`;
+    const dash = {
+      requests: [
+        // Huge spike 420 days ago (outside visible 365+dow window)
+        { id: 'old-huge', conversationId: 'c0', timestampMs: now - 420 * day, model: 'Gemini 4 Neon', inputTokens: 10_000_000, cacheReadTokens: 0, outputTokens: 1_000_000, costUsd: 50, status: 'success' },
+        // Moderate usage today
+        { id: 'today-mod', conversationId: 'c1', timestampMs: todayTs, model: 'Gemini 4 Neon', inputTokens: 10_000, cacheReadTokens: 0, outputTokens: 1_000, costUsd: 0.05, status: 'success' }
+      ]
+    };
+    const tree = ui.renderOverview(dash);
+    const grid = ui.find(tree, 'agy-usage-heatmap');
+    const cells = ui.findAll(grid, n => n.props?.className === 'pt-heat-cell');
+    const lastCell = cells[cells.length - 1];
+    assert.ok(lastCell.props['data-pt-tip'].startsWith(`${todayKey}:`), `Last yearly heatmap cell should be today (${todayKey}), got: ${lastCell.props['data-pt-tip']}`);
+    // Today's cell should be max opacity (1) rather than diluted by 420-day-old spike
+    assert.equal(lastCell.props.style?.opacity, 1);
+  }
+
+  // 4. ProjectUsage: unpriced cost shows '-', selecting 6th project highlights '__other__', and 7d bucket tips include HH:MM
+  {
+    const ui = createPanelHarness(null, { overviewRange: 'weeklyQuota', language: 'zh-CN' });
+    const reqs = Array.from({ length: 6 }, (_, i) => ({
+      id: `p-${i}`,
+      conversationId: `pc-${i}`,
+      projectName: `proj${i}`,
+      projectPath: `/work/proj${i}`,
+      timestampMs: now - (i + 1) * 3600_000,
+      model: 'Custom Unpriced Model',
+      inputTokens: (6 - i) * 1000,
+      cacheReadTokens: 0,
+      outputTokens: 100,
+      costUsd: null,
+      status: 'success'
+    }));
+    let tree = ui.renderOverview({ requests: reqs });
+    // Project 7d bucket tooltips include time (HH:MM) when stepMs < 1 day
+    const heatCells = ui.findAll(ui.find(tree, 'agy-project-row-0'), n => n.props?.className === 'pt-project-heat-cell');
+    assert.ok(heatCells.some(c => /\d{2}\/\d{2} \d{2}:\d{2} - \d{2}\/\d{2} \d{2}:\d{2}/.test(c.props['data-pt-tip'] || '')));
+    // Selecting 6th project (index 5, collapsed into __other__) keeps __other__ undimmed
+    ui.find(tree, 'agy-project-row-5').props.onClick();
+    tree = ui.renderOverview({ requests: reqs });
+    const donut = ui.find(tree, 'agy-project-donut');
+    const otherSeg = ui.findAll(donut, n => n.type === 'circle' && n.props?.['data-project'] === '__other__')[0];
+    const topSeg = ui.findAll(donut, n => n.type === 'circle' && n.props?.['data-project'] === '/work/proj0')[0];
+    assert.equal(otherSeg.props['data-dim'], undefined);
+    assert.equal(topSeg.props['data-dim'], 'true');
+    // Switch ProjectUsage tab to cost -> unpriced projects show '-' instead of '$0.00'
+    const projectCard = ui.findAll(tree, n => n.type === 'section' && ui.collectText(n).includes('项目用量统计'))[0];
+    const costTabBtn = ui.findAll(projectCard, n => n.type === 'button' && ui.collectText(n).trim() === '费用')[0];
+    costTabBtn.props.onClick();
+    tree = ui.renderOverview({ requests: reqs });
+    assert.equal(ui.collectText(ui.find(tree, 'agy-project-donut-total')).trim(), '-');
+    const row0Text = ui.collectText(ui.find(tree, 'agy-project-row-0'));
+    assert.equal(row0Text.includes('$0.00'), false);
+    assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(row0Text), false);
+  }
+
+  // 5. Distribution shows empty state for 0-token error-only requests & empty model id falls back to '未知模型'
+  {
+    const ui = createPanelHarness(null, { overviewRange: '24h', language: 'zh-CN' });
+    const tree = ui.renderOverview({
+      requests: [
+        { id: 'err-only', conversationId: 'ce1', timestampMs: now - 5_000, model: '', inputTokens: 0, cacheReadTokens: 0, outputTokens: 0, costUsd: null, status: 'error', error: '503' }
+      ]
+    });
+    assert.ok(ui.find(tree, 'agy-distribution-empty'));
+    assert.equal(ui.find(tree, 'agy-distribution-legend'), null);
+    assert.ok(ui.collectText(ui.find(tree, 'agy-model-statistics')).includes('未知模型'));
+  }
+});
+
+test('Overview and EventTable validate stale accountFilter, preserve alias/device names from i18n, and handle >130k requests without Math.min stack overflow', () => {
+  const now = Date.now();
+  // 1. Stale selected account falls back to 'all' instead of stranding Overview / EventTable at 0 requests
+  {
+    const ui = createPanelHarness(
+      {
+        activeId: 'a1',
+        accounts: [
+          { id: 'a1', email: 'alice@example.com', alias: 'Settings' },
+          { id: 'a2', email: 'bob@example.com', alias: 'Work' }
+        ]
+      },
+      { overviewRange: 'today', language: 'zh-CN', multiAccount: true }
+    );
+    const initialDash = {
+      activeAccountEmail: 'alice@example.com',
+      accountEmails: ['alice@example.com', 'bob@example.com', 'gone@example.com'],
+      devices: [
+        { deviceId: 'dev-1', deviceName: 'Settings', isLocal: true },
+        { deviceId: 'dev-2', deviceName: 'Overview', isLocal: false }
+      ],
+      requests: [
+        { id: 'r1', conversationId: 'c1', timestampMs: now - 5_000, model: 'Gemini 4 Neon', inputTokens: 100, cacheReadTokens: 0, outputTokens: 50, costUsd: 0.01, status: 'success', accountEmail: 'alice@example.com', deviceId: 'dev-1', deviceName: 'Settings' },
+        { id: 'r2', conversationId: 'c2', timestampMs: now - 4_000, model: 'Gemini 4 Neon', inputTokens: 100, cacheReadTokens: 0, outputTokens: 50, costUsd: 0.01, status: 'success', accountEmail: 'gone@example.com', deviceId: 'dev-2', deviceName: 'Overview' }
+      ]
+    };
+    let tree = ui.renderOverview(initialDash);
+    // Device names matching i18n keys ('Overview') are preserved instead of translated to '概览'
+    assert.equal(ui.collectText(ui.find(tree, 'agy-overview-device-filter-dev-2')).trim(), 'Overview');
+    // Manually select 'gone@example.com'
+    ui.find(tree, 'agy-overview-account-filter-gone@example.com').props.onClick();
+    tree = ui.renderOverview(initialDash);
+    assert.equal(ui.find(tree, 'agy-overview-account-filter-gone@example.com').props.selected, true);
+    // Account disappears (e.g., peer sync disabled): must fall back to 'all' and still show remaining requests
+    const shrunkDash = {
+      activeAccountEmail: 'alice@example.com',
+      accountEmails: ['alice@example.com', 'bob@example.com'],
+      requests: [initialDash.requests[0]]
+    };
+    tree = ui.renderOverview(shrunkDash);
+    assert.equal(ui.find(tree, 'agy-overview-account-filter-all').props.selected, true);
+    assert.ok(ui.find(tree, 'agy-model-statistics'));
+
+    // EventTable preserves device names from i18n and falls back to 'all' when selected account disappears
+    let evTree = ui.renderEventTable(initialDash, false);
+    assert.equal(ui.collectText(ui.find(evTree, 'agy-device-filter-dev-2')).trim(), 'Overview');
+    ui.find(evTree, 'agy-account-filter-gone@example.com').props.onClick();
+    evTree = ui.renderEventTable(initialDash, false);
+    assert.equal(ui.find(evTree, 'agy-account-filter-gone@example.com').props.selected, true);
+    evTree = ui.renderEventTable(shrunkDash, false);
+    assert.equal(ui.find(evTree, 'agy-account-filter-all').props.selected, true);
+    assert.ok(ui.collectText(ui.find(evTree, 'agy-requests-table')).includes('Gemini 4 Neon'));
+  }
+
+  // 2. Huge request array (>130k) does not throw RangeError in oldestTimestamp calculation
+  {
+    const ui = createPanelHarness(null, { overviewRange: 'today', language: 'zh-CN' });
+    const huge = new Array(130_000);
+    const oldTs = now - 10 * 86_400_000;
+    for (let i = 0; i < huge.length; i++) {
+      huge[i] = { id: `h-${i}`, conversationId: 'ch', timestampMs: oldTs + i, model: 'Gemini 4 Neon', inputTokens: 1, cacheReadTokens: 0, outputTokens: 1, costUsd: 0, status: 'success' };
+    }
+    assert.doesNotThrow(() => ui.renderOverview({ requests: huge }));
+  }
+});

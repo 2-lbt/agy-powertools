@@ -77,6 +77,10 @@ test('quota tracker computes full-cycle 100% quota from resetTimeMs minus window
 test('request cache hit rate counts cached tokens within total input, not output',()=>{
  const events=requestEvents({generations:[{stepIndices:[],modelName:'Gemini',inputTokens:25,cacheReadTokens:75,outputTokens:1000},{stepIndices:[],modelName:'Gemini',inputTokens:0,cacheReadTokens:0,outputTokens:0}],times:new Map()},'source');
  assert.equal(events[0].cacheHitPercent,75);assert.equal(events[1].cacheHitPercent,null);
+ // Fallback IDs include conversationId to avoid cross-conversation collisions when requestId/executionId/timestampMs are absent
+ const evA=requestEvents({generations:[{index:0,executionId:'',stepIndices:[],modelName:'Gemini',error:'503',inputTokens:0,cacheReadTokens:0,outputTokens:0}],times:new Map()},'conv-a');
+ const evB=requestEvents({generations:[{index:0,executionId:'',stepIndices:[],modelName:'Gemini',error:'503',inputTokens:0,cacheReadTokens:0,outputTokens:0}],times:new Map()},'conv-b');
+ assert.notEqual(evA[0].id,evB[0].id);
 });
 
 test('Orchestrator planner and execution requests price by underlying model and count toward Gemini quota',()=>{
