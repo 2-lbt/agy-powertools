@@ -9884,7 +9884,7 @@ test('Issue #169: installThemeTooltips hides via visibility, dedupes stale popup
   ctx.__agyPowertools.dispose();
 });
 
-test('Issue #174 & PR #162: opt-in ComposerWorkingBeam animates under prefers-reduced-motion:reduce and pauses/resumes on blur & document.hidden', async () => {
+test('Issue #174, PR #162 & Issue #254: opt-in ComposerWorkingBeam animates under prefers-reduced-motion:reduce, throttles on visible blur, and pauses on document.hidden', async () => {
   const p = page(true);
   const docListeners = new Map();
   const winListeners = new Map();
@@ -10036,6 +10036,19 @@ test('Issue #174 & PR #162: opt-in ComposerWorkingBeam animates under prefers-re
   assert.ok(beamEl, 'ComposerWorkingBeam must be rendered when active');
 
   // Render ComposerWorkingBeam and attach mock WebGL canvas to canvasRef
+  const timerQueue = new Map();
+  let nextTimer = 1;
+  let cancelledTimers = 0;
+  const origSetTimeout = p.context.setTimeout;
+  const origClearTimeout = p.context.clearTimeout;
+  p.context.setTimeout = (cb, ms) => {
+    const id = nextTimer++;
+    timerQueue.set(id, { cb, ms });
+    return id;
+  };
+  p.context.clearTimeout = id => {
+    if (timerQueue.delete(id)) cancelledTimers++;
+  };
   refs.length = 0; states.length = 0; refIdx = 0; stateIdx = 0; pendingEffects.length = 0;
   const canvasNode = beamEl.type(beamEl.props);
   assert.equal(canvasNode.type, 'canvas');
@@ -10047,11 +10060,19 @@ test('Issue #174 & PR #162: opt-in ComposerWorkingBeam animates under prefers-re
 
   // 1. Even under prefers-reduced-motion:reduce, WebGL RAF schedules and advances phase smoothly
   assert.equal(rafQueue.size, 1);
+  assert.equal(timerQueue.size, 0);
   const runNextFrame = ts => {
     const first = rafQueue.entries().next().value;
     assert.ok(first, 'Expected scheduled RAF frame');
     rafQueue.delete(first[0]);
     first[1](ts);
+  };
+  const runNextTimer = () => {
+    const first = timerQueue.entries().next().value;
+    assert.ok(first, 'Expected scheduled throttle timer');
+    timerQueue.delete(first[0]);
+    first[1].cb();
+    return first[1].ms;
   };
   runNextFrame(100);
   runNextFrame(132);
@@ -10060,32 +10081,59 @@ test('Issue #174 & PR #162: opt-in ComposerWorkingBeam animates under prefers-re
   assert.ok(phases[1] > phases[0] && phases[2] > phases[1], 'Beam phase must advance under prefers-reduced-motion: reduce');
   assert.equal(rafQueue.size, 1, 'Beam must continue scheduling frames');
 
-  // 2. Window blur pauses RAF immediately (zero GPU/CPU while unfocused)
+  // 2. Window blur while still visible cancels native RAF and switches to throttled ~20fps (50ms) timer instead of freezing (Issue #254)
   focused = false;
   for (const fn of [...(winListeners.get('blur') || [])]) fn();
-  assert.equal(rafQueue.size, 0, 'blur must cancel scheduled RAF');
+  assert.equal(rafQueue.size, 0, 'blur must cancel native RAF');
   assert.ok(cancelledRafs >= 1);
+  assert.equal(timerQueue.size, 1, 'visible blur must schedule throttled timer');
+  const phaseBeforeBlurTick = phases.at(-1);
+  assert.equal(runNextTimer(), 50);
+  assert.equal(rafQueue.size, 1, 'throttled timer must queue a single RAF draw');
+  runNextFrame(220);
+  assert.ok(phases.at(-1) > phaseBeforeBlurTick, 'Beam phase must keep advancing while unfocused but visible');
+  assert.equal(rafQueue.size, 0, 'unfocused draw must not chain full-rate RAF');
+  assert.equal(timerQueue.size, 1, 'unfocused draw must schedule next throttled timer');
 
-  // 3. Window focus resumes RAF and phase keeps advancing
+  // 3. Window focus cancels throttle timer and immediately resumes full-rate RAF
   focused = true;
   for (const fn of [...(winListeners.get('focus') || [])]) fn();
-  assert.equal(rafQueue.size, 1, 'focus must resume RAF');
+  assert.equal(timerQueue.size, 0, 'focus must cancel pending throttle timer');
+  assert.ok(cancelledTimers >= 1);
+  assert.equal(rafQueue.size, 1, 'focus must immediately resume native RAF');
   const phaseBeforeResume = phases.at(-1);
-  runNextFrame(500);
+  runNextFrame(250);
   assert.ok(phases.at(-1) > phaseBeforeResume);
+  assert.equal(rafQueue.size, 1);
 
-  // 4. document.hidden=true pauses RAF; hidden=false resumes RAF
+  // 4. document.hidden=true pauses completely (both focused RAF and unfocused throttle timer)
   p.document.hidden = true;
   for (const fn of [...(docListeners.get('visibilitychange') || [])]) fn();
   assert.equal(rafQueue.size, 0, 'document.hidden must cancel RAF');
+  assert.equal(timerQueue.size, 0, 'document.hidden must not schedule throttle timer');
 
+  // Restoring visibility while unfocused resumes throttled mode; hiding again clears the throttle timer
+  focused = false;
   p.document.hidden = false;
   for (const fn of [...(docListeners.get('visibilitychange') || [])]) fn();
-  assert.equal(rafQueue.size, 1, 'document visible must resume RAF');
+  assert.equal(rafQueue.size, 0);
+  assert.equal(timerQueue.size, 1, 'visible unfocused restore must resume throttled timer');
 
-  // 5. Cleanup detaches listeners and cancels RAF
+  p.document.hidden = true;
+  for (const fn of [...(docListeners.get('visibilitychange') || [])]) fn();
+  assert.equal(timerQueue.size, 0, 'document.hidden must cancel throttle timer');
+
+  focused = true;
+  p.document.hidden = false;
+  for (const fn of [...(docListeners.get('visibilitychange') || [])]) fn();
+  assert.equal(rafQueue.size, 1, 'document visible & focused must resume RAF');
+
+  // 5. Cleanup detaches listeners and cancels RAF/timers
   for (const fn of cleanups) fn();
   assert.equal(rafQueue.size, 0);
+  assert.equal(timerQueue.size, 0);
+  p.context.setTimeout = origSetTimeout;
+  p.context.clearTimeout = origClearTimeout;
   p.context.__agyPowertools.dispose();
 });
 
