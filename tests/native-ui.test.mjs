@@ -12696,3 +12696,149 @@ test('Issue #237: native-host quota.observe wires settings.syncSharedQuotaPool f
   assert.equal(pooled.estimates[0].observedRequests, 3);
   assert.ok(pooled.estimates[0].estimateTokens > 0);
 });
+
+test('Issue #254: ComposerHalo renders subtle closed full-perimeter track behind partial and empty rings and omits it when full', async () => {
+  const renderQuotaHalo = async remainingFraction => {
+    const p = page(true);
+    const renderedTrees = [];
+    const card = {
+      children: [], isConnected: true, firstChild: null,
+      getBoundingClientRect() { return { width: 640, height: 104 }; },
+      insertBefore(node, before) {
+        const idx = this.children.indexOf(node);
+        if (idx >= 0) this.children.splice(idx, 1);
+        node.isConnected = true;
+        if (before && this.children.includes(before)) this.children.splice(this.children.indexOf(before), 0, node);
+        else this.children.push(node);
+        this.firstChild = this.children[0] || null;
+        for (let i = 0; i < this.children.length; i++) this.children[i].nextSibling = this.children[i + 1] || null;
+      }
+    };
+    const model = {
+      isConnected: true,
+      textContent: 'Gemini 4 Neon',
+      parentElement: { children: [], insertBefore() {} },
+      nextSibling: null,
+      closest: sel => (sel === '.surface-composer-card' ? card : null)
+    };
+    p.context.getComputedStyle = el => (el === card ? { borderRadius: '20px', display: 'flex' } : { display: 'flex', color: 'rgb(66, 133, 244)' });
+    p.context.React.createElement = (type, props, ...children) => ({ type, props: props || {}, children });
+    p.context.React.Fragment = 'fragment';
+    p.context.React.useRef = init => ({ current: init });
+    p.context.React.useId = () => ':r-halo-track:';
+    p.context.React.useState = init => [typeof init === 'function' ? init() : init, () => {}];
+    p.context.React.useEffect = fn => { fn(); };
+    p.context.__agyNativeAdapter.wrap = el => el;
+    p.context.ReactDOM = {
+      createRoot(mount) {
+        return {
+          render(tree) { if (mount.dataset?.agyPowertoolsRoot === 'quota-halo') renderedTrees.push(tree); },
+          unmount() {}
+        };
+      }
+    };
+    p.document.querySelectorAll = sel => (sel === '[data-testid="model-selector-trigger"]' ? [model] : []);
+    p.context.__agyNativeAdapter.composerCascadeId = () => 'conv-halo-254';
+    p.context.__agyNativeAdapter.executionState = () => null;
+    p.context.__agyNativeAdapter.service = () => ({
+      retrieveUserQuotaSummary: async () => ({
+        response: { groups: [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'g-5h', window: '5h', remainingFraction }] }] }
+      })
+    });
+    const settings = { enabled: true, composerQuotaHalo: true, composerWorkingBeam: false };
+    p.context.__agyInitialSettings = { ...settings };
+    p.context.__agyPowertoolsHost = raw => {
+      const req = JSON.parse(raw);
+      queueMicrotask(() => p.context.__agyPowertoolsReceive(req.id, req.method === 'settings.get' ? settings : {}));
+    };
+    vm.runInContext(source, p.context);
+    await new Promise(r => setTimeout(r, 30));
+
+    const renderNode = node => {
+      if (!node || typeof node !== 'object') return node;
+      if (Array.isArray(node)) return node.map(renderNode);
+      if (typeof node.type === 'function') {
+        const states = [];
+        let idx = 0;
+        const prevState = p.context.React.useState;
+        const prevEffect = p.context.React.useEffect;
+        p.context.React.useState = init => {
+          const i = idx++;
+          if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
+          return [states[i], v => { states[i] = typeof v === 'function' ? v(states[i]) : v; }];
+        };
+        p.context.React.useEffect = fn => { fn(); };
+        try {
+          let out = node.type({ ...node.props, children: node.children });
+          idx = 0;
+          p.context.React.useEffect = () => {};
+          out = node.type({ ...node.props, children: node.children });
+          return renderNode(out);
+        } finally {
+          p.context.React.useState = prevState;
+          p.context.React.useEffect = prevEffect;
+        }
+      }
+      return { ...node, children: (Array.isArray(node.children) ? node.children : [node.children]).map(renderNode) };
+    };
+    const findById = (node, id) => {
+      if (!node || typeof node !== 'object') return null;
+      if (Array.isArray(node)) { for (const x of node) { const r = findById(x, id); if (r) return r; } return null; }
+      if (node.props?.['data-testid'] === id) return node;
+      return findById(node.children, id);
+    };
+
+    try {
+      const styleText = p.nodes[0]?.textContent || '';
+      const tree = renderNode(renderedTrees.at(-1));
+      const svg = findById(tree, 'agy-composer-quota-halo');
+      return { svg, styleText };
+    } finally {
+      p.context.__agyPowertools.dispose();
+    }
+  };
+
+  // 1. Partially depleted quota (85%): closed full-perimeter track sits behind glow + active stroke with matching geometry
+  const partial = await renderQuotaHalo(0.85);
+  assert.ok(partial.svg, 'Expected quota halo SVG at 85%');
+  assert.equal(partial.svg.props['data-percent'], '85');
+  assert.match(partial.styleText, /\.agy-quota-halo-track\{stroke:color-mix\(in srgb,var\(--foreground,#888\) 12%,transparent\);transition:opacity 260ms ease\}/);
+  assert.match(partial.styleText, /\.dark \.agy-quota-halo-track\{stroke:color-mix\(in srgb,var\(--foreground,#888\) 14%,transparent\)\}/);
+  assert.match(partial.styleText, /@media\(prefers-reduced-motion:reduce\)\{[^\n]*\.agy-quota-halo-track[^\n]*transition:none\}/);
+
+  const partialPaths = (partial.svg.children || []).filter(c => c && c.type === 'path');
+  const partialTrackIdx = partialPaths.findIndex(n => n.props?.className === 'agy-quota-halo-track');
+  const partialGlowIdx = partialPaths.findIndex(n => n.props?.className === 'agy-quota-halo-glow');
+  const partialStrokeIdx = partialPaths.findIndex(n => n.props?.className === 'agy-quota-halo-stroke');
+  assert.equal(partialTrackIdx, 0, 'Track path must render first behind glow and stroke');
+  assert.ok(partialGlowIdx > partialTrackIdx && partialStrokeIdx > partialGlowIdx, 'Order must be track -> glow -> stroke');
+
+  const partialTrack = partialPaths[partialTrackIdx];
+  const partialStroke = partialPaths[partialStrokeIdx];
+  assert.equal(partialTrack.props.fill, 'none');
+  assert.equal(partialTrack.props.strokeWidth, partialStroke.props.strokeWidth);
+  assert.equal(partialTrack.props.strokeDasharray, undefined);
+  assert.equal(partialTrack.props.d, `${partialStroke.props.d} Z`, 'Track must be the closed full-perimeter version of the active stroke path');
+  assert.equal(partialStroke.props.strokeDasharray, '85.00 100');
+  assert.equal(partialStroke.props.strokeDashoffset, -15);
+
+  // 2. Full quota (100% / >= 99.8%): omits redundant track and renders clean full closed stroke
+  const full = await renderQuotaHalo(1);
+  assert.ok(full.svg, 'Expected quota halo SVG at 100%');
+  assert.equal(full.svg.props['data-percent'], '100');
+  const fullPaths = (full.svg.children || []).filter(c => c && c.type === 'path');
+  assert.equal(fullPaths.filter(n => n.props?.className === 'agy-quota-halo-track').length, 0, 'Full halo must omit redundant track');
+  const fullStroke = fullPaths.find(n => n.props?.className === 'agy-quota-halo-stroke');
+  assert.ok(fullStroke && fullStroke.props.d.endsWith(' Z'));
+  assert.equal(fullStroke.props.strokeDasharray, undefined);
+
+  // 3. Empty quota (0% / <= 0.4%): renders subtle closed full-perimeter track behind dashed empty stroke without glow
+  const empty = await renderQuotaHalo(0);
+  assert.ok(empty.svg, 'Expected quota halo SVG at 0%');
+  assert.equal(empty.svg.props['data-percent'], '0');
+  const emptyPaths = (empty.svg.children || []).filter(c => c && c.type === 'path');
+  assert.deepEqual(emptyPaths.map(n => n.props?.className), ['agy-quota-halo-track', 'agy-quota-halo-stroke']);
+  assert.equal(emptyPaths[0].props.d, emptyPaths[1].props.d);
+  assert.equal(emptyPaths[0].props.d.endsWith(' Z'), true);
+  assert.equal(emptyPaths[1].props.strokeDasharray, '4 4');
+});
