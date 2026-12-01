@@ -274,6 +274,19 @@ The extensions listed below are maintained and distributed independently by comm
 
 ## Changelog
 
+### v2.19.8
+
+**Features**
+- `paste` Add oversized clipboard plain-text paste handling (1-32 MiB): asynchronously save 1-32 MiB pasted plain text into PowerTools' local data directory with automatic 14-day / 256 MiB pruning and insert it as a file reference, localized across all 13 UI languages (PR #265, thanks @LeonMinGod)
+
+**Bug Fixes & Reliability**
+- `composer` Filter auxiliary compaction and zero-output requests from speed stats and sparklines, align window averages, format sub-second TTFT as `xxxms`, suppress stale pre-compact cache bars, render a full error ring on over-capacity, align swatch indices, display `<0.1%` for 1M context windows, switch `SpeedIcon` to a logarithmic scale, indent thinking tokens with a 13-language explanation, and fix letterboxed SVG hover coordinates (PRs #260, #261, #262, thanks @GavinYeow123)
+- `overview` Fix sub-dollar cost sparkline flattening, yearly heatmap future-date and visible-window scaling, unpriced project `-` / rank-6+ `__other__` highlighting / sub-day tooltips, 0-token empty headers, `yesterday` / `24h` range summaries, stale account filter fallback, >100k request stack overflow, alias/device-name translation protection, and model-enum backfill and fallback IDs (PRs #273, #274, thanks @GavinYeow123)
+- `quota` Separate `expired` vs `unstarted` weekly quota states with 7-day clamping, add targeted WAL/24h and bounded folder-peer manual refresh without full historical DB scans, align Overview/Health `recorded`/`retryErrors` and stream-first `avgTps` (#276, thanks @GavinYeow123), and pause 15s dashboard polling when hidden or on non-dashboard tabs (#275, thanks @GavinYeow123)
+- `session` Align `telemetry` token totals to SQLite `requests`, deduplicate `errorCount`, include non-streaming and checkpoint durations in `modelTimeMs`, cache pricing/FX reads by `mtimeMs:size`, and include the UTC date in local state caching (#263, thanks @GavinYeow123)
+- `accounts` Re-verify `stillDepleted()` before/after candidate lookup and before countdown execution, with a single-group `active` fallback (PR #259, thanks @yulong-ge)
+- `sidebar` Harden multi-tab side-question DOM/fiber recognition and shared provider pruning (#272, thanks @foreverchen9)
+
 ### v2.19.7
 
 **Features**

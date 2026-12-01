@@ -224,6 +224,19 @@ Cada ajuste se aplica al instante en **Powertools -> Configuración** y se guard
 
 ## Registro de cambios
 
+### v2.19.8
+
+**Novedades**
+- `paste` Añade manejo para texto plano pegado de gran tamaño (1-32 MiB): guarda de forma asíncrona texto plano pegado de 1-32 MiB en el directorio de datos local de PowerTools con limpieza automática (14 días / 256 MiB) y lo inserta como referencia de archivo en los 13 idiomas de la interfaz (PR #265, gracias a @LeonMinGod)
+
+**Correcciones y fiabilidad**
+- `composer` Filtra las solicitudes auxiliares de compactación y sin salida de las estadísticas de velocidad y minigráficos, alinea los promedios de ventana, formatea TTFT inferiores a un segundo como `xxxms`, suprime barras de caché obsoletas previas a la compactación, muestra un anillo de error completo al superar la capacidad, alinea los índices de muestra de color, muestra `<0.1%` en ventanas de 1M, cambia `SpeedIcon` a escala logarítmica, sangra los tokens de razonamiento con explicación en 13 idiomas y corrige las coordenadas de puntero en SVG con márgenes (PRs #260, #261, #262, gracias a @GavinYeow123)
+- `overview` Corrige el aplanado de minigráficos de costo por debajo de un dólar, el escalado de fechas futuras y ventana visible del mapa de calor anual, proyectos sin precio (`-`), resaltado de `__other__` a partir del puesto 6 y descripciones emergentes subdiarias, encabezados vacíos con 0 tokens, resúmenes de rango `yesterday`/`24h`, respaldo ante filtros de cuenta obsoletos, desbordamiento de pila con >100k solicitudes, protección contra traducción de alias y nombres de dispositivo, y relleno de enumeración de modelos e IDs de respaldo (PRs #273, #274, gracias a @GavinYeow123)
+- `quota` Separa los estados de cuota semanal `expired` y `unstarted` con acotación a 7 días, añade actualización manual dirigida de WAL/24h y pares de carpeta acotados sin escaneos históricos completos de la BD, alinea `recorded`/`retryErrors` entre Resumen y Salud junto con `avgTps` prioritario de streaming (#276, gracias a @GavinYeow123), y pausa el sondeo del panel cada 15 s cuando está oculto o en otras pestañas (#275, gracias a @GavinYeow123)
+- `session` Alinea los totales de tokens de `telemetry` con `requests` de SQLite, deduplica `errorCount`, incluye duraciones sin streaming y de puntos de control en `modelTimeMs`, cachea lecturas de precios/divisas por `mtimeMs:size` e incluye la fecha UTC en la caché de estado local (#263, gracias a @GavinYeow123)
+- `accounts` Vuelve a verificar `stillDepleted()` antes y después de buscar candidatos y antes de ejecutar la cuenta atrás, con respaldo `active` para grupo único (PR #259, gracias a @yulong-ge)
+- `sidebar` Refuerza el reconocimiento DOM/fiber de preguntas secundarias multipestaña y la depuración de proveedores compartidos (#272, gracias a @foreverchen9)
+
 ### v2.19.7
 
 **Novedades**

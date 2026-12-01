@@ -215,6 +215,19 @@ Her ayar **Powertools -> Ayarlar** altında canlı olarak uygulanır ve otomatik
 <a id="surum-notlari"></a>
 ## Sürüm Notları
 
+### v2.19.8
+
+**Yeni Özellikler**
+- `paste` Çok büyük pano düz metin yapıştırma desteği (1-32 MiB) eklendi: 1-32 MiB boyutundaki yapıştırılan düz metni otomatik 14 gün / 256 MiB temizleme ile PowerTools yerel veri dizinine eşzamansız olarak kaydeder ve 13 arayüz dilinin tamamında dosya başvurusu olarak ekler (PR #265, teşekkürler @LeonMinGod)
+
+**Hata Düzeltmeleri ve Güvenilirlik**
+- `composer` Yardımcı sıkıştırma ve sıfır çıktılı istekler hız istatistikleri ile mini grafiklerden filtrelendi, pencere ortalamaları hizalandı, saniye altı TTFT `xxxms` biçiminde gösterildi, sıkıştırma öncesi eski önbellek çubukları bastırıldı, kapasite aşımında tam hata halkası çizildi, renk örneği dizinleri hizalandı, 1M pencereler için `<0.1%` gösterildi, `SpeedIcon` logaritmik ölçeğe alındı, düşünme tokenları 13 dilde açıklama ile girintilendi ve letterbox SVG üzerine gelme koordinatları düzeltildi (PR #260, #261, #262, teşekkürler @GavinYeow123)
+- `overview` Dolar altı maliyet mini grafiklerinin düzleşmesi, yıllık ısı haritasında gelecek tarih ve görünür pencere ölçeklendirmesi, fiyatlandırılmamış projelerde `-`, 6. sıradan sonra `__other__` vurgulaması ve gün altı araç ipuçları, 0 token boş başlıklar, `yesterday`/`24h` aralık özetleri, geçersiz hesap filtresi geri dönüşü, >100k istek yığın taşması, takma ad/cihaz adı çeviri koruması ile model enum tamamlama ve yedek kimlikler düzeltildi (PR #273, #274, teşekkürler @GavinYeow123)
+- `quota` Haftalık kotada `expired` ve `unstarted` durumları 7 günlük sınırlama ile ayrıldı, tam geçmiş veritabanı taraması olmadan hedefli WAL/24h ve sınırlı klasör eş manuel yenilemesi eklendi, Genel Bakış ve Sağlık ekranlarında `recorded`/`retryErrors` ile akış öncelikli `avgTps` hizalandı (#276, teşekkürler @GavinYeow123) ve pencere gizliyken veya pano dışı sekmelerde 15 sn pano yoklaması duraklatıldı (#275, teşekkürler @GavinYeow123)
+- `session` `telemetry` token toplamları SQLite `requests` tablosuyla hizalandı, `errorCount` tekilleştirildi, akış dışı ve kontrol noktası süreleri `modelTimeMs` değerine eklendi, fiyat/kur okumaları `mtimeMs:size` ile önbelleğe alındı ve yerel durum önbelleğine UTC tarihi eklendi (#263, teşekkürler @GavinYeow123)
+- `accounts` Aday aramasından önce ve sonra ile geri sayım yürütülmeden önce `stillDepleted()` yeniden doğrulanır ve tek gruplu senaryolarda `active` geri dönüşü sağlanır (PR #259, teşekkürler @yulong-ge)
+- `sidebar` Çok sekmeli yan soru DOM/fiber tanıma ve paylaşılan sağlayıcı temizliği güçlendirildi (#272, teşekkürler @foreverchen9)
+
 ### v2.19.7
 
 **Yeni Özellikler**

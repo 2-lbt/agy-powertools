@@ -224,6 +224,19 @@ Alle Einstellungen greifen sofort unter **Powertools -> Einstellungen** und werd
 
 ## Changelog
 
+### v2.19.8
+
+**Neue Funktionen**
+- `paste` Unterstützt das Einfügen sehr großer Klartexte (1-32 MiB): Speichert eingefügten Klartext von 1-32 MiB asynchron im lokalen PowerTools-Datenverzeichnis mit automatischer Bereinigung (14 Tage / 256 MiB) und fügt ihn als Dateiverweis ein, lokalisiert in allen 13 Oberflächensprachen (PR #265, danke an @LeonMinGod)
+
+**Fehlerbehebungen und Zuverlässigkeit**
+- `composer` Filtert Hilfs-, Komprimierungs- und Null-Ausgabe-Anfragen aus Geschwindigkeitsstatistiken und Sparklines, gleicht Fensterdurchschnitte an, formatiert Subsekunden-TTFT als `xxxms`, unterdrückt veraltete Cache-Balken vor Komprimierung, zeichnet bei Überschreitung einen vollständigen Fehlerring, richtet Farbfeld-Indizes aus, zeigt `<0.1%` für 1M-Kontextfenster an, stellt `SpeedIcon` auf eine logarithmische Skala um, rückt Denk-Tokens samt Erklärung in 13 Sprachen ein und korrigiert Hover-Koordinaten bei Letterbox-SVGs (PRs #260, #261, #262, danke an @GavinYeow123)
+- `overview` Behebt abgeflachte Kosten-Sparklines unter einem Dollar, Zukunftsdaten- und Sichtfenster-Skalierung der Jahres-Heatmap, unbepreiste Projekte (`-`), Hervorhebung von `__other__` ab Rang 6 sowie Sub-Tages-Tooltips, leere Kopfzeilen bei 0 Tokens, `yesterday`/`24h`-Bereichszusammenfassungen, Fallback für veraltete Kontofilter, Stack-Overflow bei >100k Anfragen, Übersetzungsschutz für Alias-/Gerätenamen sowie Modell-Enum-Backfill und Fallback-IDs (PRs #273, #274, danke an @GavinYeow123)
+- `quota` Trennt `expired` und `unstarted` beim Wochenkontingent mit 7-Tage-Begrenzung, ergänzt gezielte manuelle WAL/24h- und begrenzte Ordner-Peer-Aktualisierungen ohne vollständige historische DB-Scans, gleicht `recorded`/`retryErrors` zwischen Übersicht und Zustand sowie Stream-first-`avgTps` ab (#276, danke an @GavinYeow123) und pausiert das 15-s-Dashboard-Polling bei ausgeblendetem Fenster oder inaktiven Tabs (#275, danke an @GavinYeow123)
+- `session` Gleicht `telemetry`-Token-Summen mit der SQLite-Tabelle `requests` ab, dedupliziert `errorCount`, berücksichtigt Nicht-Streaming- und Checkpoint-Dauern in `modelTimeMs`, cached Preis-/Wechselkurs-Lesevorgänge per `mtimeMs:size` und nimmt das UTC-Datum in den lokalen Zustandscache auf (#263, danke an @GavinYeow123)
+- `accounts` Prüft `stillDepleted()` vor und nach der Kandidatensuche sowie vor Ablauf des Countdowns erneut und ergänzt einen `active`-Fallback für Einzelgruppen (PR #259, danke an @yulong-ge)
+- `sidebar` Härtet die DOM-/Fiber-Erkennung von Nebenfragen über mehrere Tabs sowie die Bereinigung gemeinsamer Provider (#272, danke an @foreverchen9)
+
 ### v2.19.7
 
 **Neue Funktionen**

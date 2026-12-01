@@ -229,6 +229,19 @@ Mọi thiết lập áp dụng trực tiếp trong **Powertools -> Cài đặt**
 <a id="lich-su-phien-ban"></a>
 ## Lịch sử phiên bản
 
+### v2.19.8
+
+**Tính năng mới**
+- `paste` Hỗ trợ dán văn bản thuần kích thước lớn từ bảng tạm (1-32 MiB): lưu bất đồng bộ văn bản thuần 1-32 MiB vào thư mục dữ liệu cục bộ của PowerTools với cơ chế tự động dọn dẹp 14 ngày / 256 MiB và chèn dưới dạng tham chiếu tệp trên đầy đủ 13 ngôn ngữ giao diện (PR #265, cảm ơn @LeonMinGod)
+
+**Sửa lỗi và độ tin cậy**
+- `composer` Lọc các yêu cầu nén phụ trợ và yêu cầu đầu ra bằng 0 khỏi thống kê tốc độ và biểu đồ đường nhỏ, căn chỉnh trung bình theo cửa sổ, định dạng TTFT dưới 1 giây theo dạng `xxxms`, ẩn thanh bộ nhớ đệm cũ trước khi nén, hiển thị đầy đủ vòng lỗi khi vượt dung lượng, căn chỉnh chỉ số ô màu, hiển thị `<0.1%` cho cửa sổ 1M, chuyển `SpeedIcon` sang thang logarit, thụt lề token suy nghĩ kèm giải thích trên 13 ngôn ngữ và sửa tọa độ di chuột cho SVG có khung đệm (PR #260, #261, #262, cảm ơn @GavinYeow123)
+- `overview` Sửa lỗi biểu đồ đường nhỏ chi phí dưới 1 USD bị phẳng, chia tỷ lệ ngày tương lai và cửa sổ hiển thị của bản đồ nhiệt năm, dự án chưa có giá `-`, tô sáng `__other__` từ hạng 6 trở đi và chú giải dưới 1 ngày, tiêu đề trống khi 0 token, tóm tắt khoảng `yesterday`/`24h`, dự phòng khi bộ lọc tài khoản lỗi thời, tràn ngăn xếp với >100k yêu cầu, bảo vệ biệt danh/tên thiết bị khỏi bị dịch nhầm, cùng điền bổ sung enum model và ID dự phòng (PR #273, #274, cảm ơn @GavinYeow123)
+- `quota` Tách biệt trạng thái hạn mức tuần `expired` và `unstarted` kèm giới hạn 7 ngày, bổ sung làm mới thủ công có mục tiêu theo WAL/24h và ngang hàng thư mục có giới hạn mà không cần quét toàn bộ CSDL lịch sử, đồng bộ `recorded`/`retryErrors` giữa Tổng quan và Trạng thái cùng `avgTps` ưu tiên luồng trực tiếp (#276, cảm ơn @GavinYeow123), đồng thời tạm dừng thăm dò bảng điều khiển mỗi 15 giây khi ẩn hoặc ở tab khác (#275, cảm ơn @GavinYeow123)
+- `session` Đồng bộ tổng token của `telemetry` với bảng `requests` trong SQLite, khử trùng lặp `errorCount`, tính cả thời lượng không truyền trực tiếp và điểm kiểm tra vào `modelTimeMs`, lưu bộ nhớ đệm đọc giá/tỷ giá theo `mtimeMs:size` và đưa ngày UTC vào bộ nhớ đệm trạng thái cục bộ (#263, cảm ơn @GavinYeow123)
+- `accounts` Xác minh lại `stillDepleted()` trước/sau khi tìm tài khoản ứng viên và trước khi thực thi đếm ngược, kèm dự phòng `active` cho trường hợp một nhóm (PR #259, cảm ơn @yulong-ge)
+- `sidebar` Gia cố nhận diện DOM/fiber cho câu hỏi phụ đa tab và dọn dẹp trình cung cấp dùng chung (#272, cảm ơn @foreverchen9)
+
 ### v2.19.7
 
 **Tính năng mới**

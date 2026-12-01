@@ -224,6 +224,19 @@ Chaque réglage s'applique en temps réel dans **Powertools -> Paramètres** et 
 
 ## Historique des versions
 
+### v2.19.8
+
+**Nouveautés**
+- `paste` Ajoute la prise en charge du collage de texte brut volumineux (1 à 32 Mio) : enregistre de manière asynchrone le texte brut collé de 1 à 32 Mio dans le répertoire de données local de PowerTools avec purge automatique (14 jours / 256 Mio) et l'insère comme référence de fichier, traduit dans les 13 langues d'interface (PR #265, merci @LeonMinGod)
+
+**Corrections et fiabilité**
+- `composer` Filtre les requêtes auxiliaires de compactage et sans sortie des statistiques de vitesse et courbes sparkline, aligne les moyennes de fenêtre, formate les TTFT inférieurs à la seconde en `xxxms`, supprime les barres de cache obsolètes d'avant compactage, affiche un anneau d'erreur complet en cas de dépassement de capacité, aligne les indices d'échantillons de couleur, affiche `<0.1%` pour les fenêtres 1M, passe `SpeedIcon` en échelle logarithmique, indente les tokens de réflexion avec une explication en 13 langues et corrige les coordonnées de survol des SVG avec bandes de cadrage (PR #260, #261, #262, merci @GavinYeow123)
+- `overview` Corrige l'aplatissement des courbes de coût inférieures au dollar, la mise à l'échelle des dates futures et de la fenêtre visible de la carte thermique annuelle, les projets non tarifés (`-`), la mise en évidence de `__other__` au-delà du rang 5 et les infobulles infrajournalières, les en-têtes vides à 0 token, les résumés de plage `yesterday`/`24h`, le repli sur filtre de compte obsolète, le débordement de pile au-delà de 100k requêtes, la protection des alias/noms d'appareils contre la traduction ainsi que le remplissage des énumérations de modèles et les identifiants de secours (PR #273, #274, merci @GavinYeow123)
+- `quota` Distingue les états de quota hebdomadaire `expired` et `unstarted` avec bornage sur 7 jours, ajoute un rafraîchissement manuel ciblé WAL/24h et pairs de dossier bornés sans analyse historique complète de la base, aligne `recorded`/`retryErrors` entre Aperçu et Santé ainsi que `avgTps` orienté streaming (#276, merci @GavinYeow123), et met en pause l'interrogation du tableau de bord toutes les 15 s lorsque la fenêtre est masquée ou sur un autre onglet (#275, merci @GavinYeow123)
+- `session` Aligne les totaux de tokens de `telemetry` sur la table SQLite `requests`, déduplique `errorCount`, inclut les durées hors streaming et de points de contrôle dans `modelTimeMs`, met en cache les lectures de tarifs/taux de change par `mtimeMs:size` et inclut la date UTC dans le cache d'état local (#263, merci @GavinYeow123)
+- `accounts` Revérifie `stillDepleted()` avant et après la recherche de candidats ainsi qu'avant l'exécution du compte à rebours, avec repli `active` en groupe unique (PR #259, merci @yulong-ge)
+- `sidebar` Renforce la reconnaissance DOM/fiber des questions secondaires multi-onglets et l'élagage des fournisseurs partagés (#272, merci @foreverchen9)
+
 ### v2.19.7
 
 **Nouveautés**
