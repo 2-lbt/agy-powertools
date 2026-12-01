@@ -797,6 +797,7 @@ test('native-host proxy.relaunch returns fail-closed manualRestartRequired with 
         async send(method, params) {
           if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame' } } };
           if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script' };
+          if (method === 'Runtime.evaluate' && params?.expression?.includes('navigator.userAgent')) return { result: { value: { isHub: true } } };
           if (params?.expression?.startsWith('globalThis.__agyPowertoolsReceive?.(')) {
             vm.runInNewContext(params.expression, {
               __agyPowertoolsReceive: (id, data) => { lastReply = JSON.parse(JSON.stringify(data)); }
@@ -1295,6 +1296,7 @@ test('Issues #141, #145 & PR #143: native-host exposes proxy autoRelaunchState a
           async send(method, params) {
             if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame' } } };
             if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script' };
+            if (method === 'Runtime.evaluate' && params?.expression?.includes('navigator.userAgent')) return { result: { value: { isHub: true } } };
             if (method === 'Runtime.evaluate') {
               const expr = String(params?.expression || '');
               if (isSwarm) swarmEvals.push(expr);
@@ -1464,6 +1466,7 @@ test('native-host owns the account switch lock through preflight and relaunch, t
         async send(method, params) {
           if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame' } } };
           if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script' };
+          if (method === 'Runtime.evaluate' && params?.expression?.includes('navigator.userAgent')) return { result: { value: { isHub: true } } };
           if (params?.expression?.startsWith('globalThis.__agyPowertoolsReceive?.(')) {
             vm.runInNewContext(params.expression, { __agyPowertoolsReceive: (id, data) => replies.set(id, data) });
           }

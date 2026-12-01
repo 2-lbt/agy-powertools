@@ -36,7 +36,7 @@ function createMockCdpClient({ origin, sshKind = '', sshHost = '', title = 'Anti
           return {
             result: {
               value: {
-                ua: 'Mozilla/5.0 Antigravity/2.34.0',
+                ua: 'Mozilla/5.0 Antigravity/2.34.0', isHub: true,
                 sshKind,
                 sshHost,
                 title: sshHost ? `Proj - Antigravity (SSH: ${sshHost})` : title

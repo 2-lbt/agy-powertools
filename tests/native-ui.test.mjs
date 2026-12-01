@@ -5102,6 +5102,7 @@ test('PR #102 & macOS direct-launch RPCs: native-host guards quota attribution a
         async send(method, params) {
           if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame' } } };
           if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script' };
+          if (method === 'Runtime.evaluate' && params?.expression?.includes('navigator.userAgent')) return { result: { value: { isHub: true } } };
           if (params?.expression?.startsWith('globalThis.__agyPowertoolsReceive?.(')) {
             vm.runInNewContext(params.expression, { __agyPowertoolsReceive: (_id, data) => { lastReply = JSON.parse(JSON.stringify(data)); } });
           }

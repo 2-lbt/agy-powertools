@@ -541,6 +541,7 @@ test('native-host customCss.get/set RPCs work even when disabled and hot-reload 
       async send(method, params) {
         if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main-frame' } } };
         if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script-1' };
+        if (method === 'Runtime.evaluate' && params?.expression?.includes('navigator.userAgent')) return { result: { value: { isHub: true } } };
         if (method === 'Runtime.evaluate') {
           evalLog.push(params.expression);
           if (params.expression.includes('ready:Boolean(globalThis.__agyLocalization)')) {

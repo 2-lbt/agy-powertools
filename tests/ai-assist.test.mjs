@@ -81,6 +81,79 @@ function makeWebStreamResponse(chunks, { status = 200, contentType = 'text/event
   };
 }
 
+test('direct AI model discovery keeps credentials on same-origin redirects and strips them for every subsequent origin', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-ai-redirect-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const relay = 'https://relay.example.test';
+  const mirror = 'https://mirror.example.test';
+  for (const [provider, authHeader] of [
+    ['openai', 'authorization'], ['anthropic', 'x-api-key'], ['gemini', 'x-goog-api-key']
+  ]) {
+    await t.test(provider, async sub => {
+      const calls = [];
+      const locations = ['/other/models', `${mirror}/models`, `${relay}/final/models`];
+      sub.mock.method(globalThis, 'fetch', async (url, init) => {
+        calls.push({ url, init });
+        if (locations.length) return new Response(null, { status: 307, headers: { Location: locations.shift() } });
+        return Response.json({ data: [], models: [] });
+      });
+      const result = await listModels({ provider, baseUrl: relay, apiKey: 'fixture-key', home, env: {} });
+      assert.equal(result.ok, true);
+      assert.deepEqual(calls.slice(1).map(call => call.url), [`${relay}/other/models`, `${mirror}/models`, `${relay}/final/models`]);
+      assert.ok(calls.every(call => call.init.redirect === 'manual' && call.init.method === 'GET'));
+      assert.match(new Headers(calls[0].init.headers).get(authHeader), /fixture-key/);
+      assert.equal(new Headers(calls[1].init.headers).get(authHeader), new Headers(calls[0].init.headers).get(authHeader));
+      assert.equal(new Headers(calls[2].init.headers).has(authHeader), false);
+      assert.equal(new Headers(calls[3].init.headers).has(authHeader), false);
+    });
+  }
+});
+
+test('AI completion follows loopback redirects with the correct method, body and headers', async () => {
+  for (const status of [301, 302, 303, 307, 308]) {
+    const calls = [];
+    const result = await completeText({
+      provider: 'openai', baseUrl: 'http://127.0.0.1:8080/v1', model: 'fixture', apiKey: 'fixture-key', prompt: 'Hello',
+      fetcher: async (url, init) => {
+        calls.push({ url, init });
+        if (calls.length === 1) return makeJsonResponse({}, { status, headers: { Location: '/relay?alt=sse' } });
+        return makeJsonResponse({ choices: [{ message: { content: 'hello' } }] });
+      }
+    });
+    assert.equal(result, 'hello');
+    assert.equal(calls.length, 2);
+    const [initial, final] = calls;
+    assert.equal(final.url, 'http://127.0.0.1:8080/relay?alt=sse');
+    assert.equal(final.init.redirect, 'manual');
+    assert.equal(new Headers(final.init.headers).get('authorization'), 'Bearer fixture-key');
+    const preserveBody = status === 307 || status === 308;
+    assert.equal(final.init.method, preserveBody ? 'POST' : 'GET');
+    assert.equal(final.init.body, preserveBody ? initial.init.body : undefined);
+    assert.equal(new Headers(final.init.headers).has('content-type'), preserveBody);
+  }
+});
+
+test('AI model discovery rejects downgrades, invalid destinations and a sixth redirect', async () => {
+  for (const [location, error, expectedCalls] of [
+    ['http://127.0.0.1:8080/models', /HTTPS to HTTP/, 1],
+    ['file:///models', /Unsupported protocol/, 1],
+    ['https://user:pass@relay.example.test/models', /embed credentials/, 1],
+    ['/loop', /five redirects/, 6]
+  ]) {
+    let calls = 0;
+    const result = await listModels({
+      provider: 'anthropic', baseUrl: 'https://relay.example.test', apiKey: 'fixture-key',
+      fetcher: async () => {
+        calls += 1;
+        return new Response(null, { status: 302, headers: { Location: location } });
+      }
+    });
+    assert.equal(result.ok, false);
+    assert.match(result.error, error);
+    assert.equal(calls, expectedCalls);
+  }
+});
+
 // ============================================================================
 // 1. lib/ai-provider.mjs tests (4 protocols: openai, openai-responses, anthropic, gemini)
 // ============================================================================
@@ -2995,7 +3068,7 @@ test('native-host Beta AI RPCs manage providers, model discovery, tests, transla
             if (method === 'Runtime.evaluate') {
               const expr = String(params.expression || '');
               if (expr.includes('navigator.userAgent')) {
-                return { result: { value: { ua: 'Antigravity/2.35.2', sshKind: '', sshHost: '', title: target.title } } };
+                return { result: { value: { ua: 'Antigravity/2.35.2', isHub: true, sshKind: '', sshHost: '', title: target.title } } };
               }
               if (expr.includes('globalThis.__agyPowertoolsReceive')) {
                 const match = expr.match(/globalThis\.__agyPowertoolsReceive\?\.\((\d+),([\s\S]+)\)$/);
