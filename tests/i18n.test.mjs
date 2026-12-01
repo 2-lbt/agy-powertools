@@ -1868,6 +1868,38 @@ test('Model statistics Avg TTFT column header localizes cleanly across all 13 la
   assert.equal(uiText('平均首字', 'Avg TTFT', 'th'), 'TTFT เฉลี่ย');
 });
 
+test('Issue #276 Overview quota and request count labels are localized without middle dots', () => {
+  const doc = { nodeType: 9, createTreeWalker: () => ({ nextNode: () => null }), querySelectorAll: () => [] };
+  const ctx = vm.createContext({ document: doc, NodeFilter: { SHOW_TEXT: 4 }, MutationObserver: class { observe() {} disconnect() {} }, __agyToZhTw: toZhTw });
+  vm.runInContext(readFileSync('lib/native-i18n.js', 'utf8'), ctx);
+  const { uiText, t } = ctx.__agyI18n;
+  const forbiddenDot = /[\u00b7\u2022\u2027\u30fb]/u;
+  const pairs = [
+    ['本轮周限额已过重置时间，待刷新最新周期', '本輪週限額已過重置時間，待重新整理最新週期', 'Weekly reset time passed; awaiting latest quota refresh'],
+    ['重试错误', '重試錯誤', 'Retry errors']
+  ];
+  assert.equal(packLanguages.length, 10);
+  for (const [zh, tw, en] of pairs) {
+    assert.equal(uiText(zh, en, 'zh-CN'), zh);
+    assert.equal(uiText(zh, en, 'zh-TW'), tw);
+    assert.equal(tw, toZhTw(zh));
+    assert.equal(uiText(zh, en, 'en'), en);
+    for (const value of [zh, tw, en]) assert.doesNotMatch(value, forbiddenDot);
+    for (const language of packLanguages) {
+      const pack = getLocalePack(language);
+      ctx.__agyLocalePack = pack;
+      const translated = uiText(zh, en, language);
+      assert.equal(translated, pack.uiEntries[en], language);
+      assert.notEqual(translated, en, language);
+      assert.doesNotMatch(translated, forbiddenDot, language);
+      const recorded = t('已记录', language);
+      assert.notEqual(recorded, 'Recorded', language);
+      assert.notEqual(recorded, '已记录', language);
+      assert.doesNotMatch(recorded, forbiddenDot, language);
+    }
+  }
+});
+
 test('Issue #237 Shared quota pool toggle strings localize cleanly across all 13 languages without forbidden dots', () => {
   const source = readFileSync('lib/native-i18n.js', 'utf8');
   const doc = { nodeType: 9, createTreeWalker: () => ({ nextNode: () => null }), querySelectorAll: () => [] };

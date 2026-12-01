@@ -672,6 +672,34 @@ test('AccountSwitcher, Quotas, and Settings implement master switch risk warning
 });
 
 
+test('Overview shows expired quota and reconciles request totals with Health tooltips', () => {
+  const now = Date.now();
+  const day = 86_400_000;
+  const rangeStart = now - 4 * day;
+  const ui = createPanelHarness(null, { multiAccount: false }, {
+    account: { groups: [{ buckets: [{ bucketId: 'gemini-weekly', resetTimeMs: rangeStart, remainingFraction: 0.5 }] }] }
+  });
+  const request = (id, timestampMs, status, retryErrors = []) => ({ id, timestampMs, model: 'Gemini', status, retryErrors });
+  const tree = ui.renderOverview({ requests: [
+    request('success', rangeStart + 1000, 'success', ['429', '503']),
+    request('recorded-with-success', rangeStart + 2000, 'recorded'),
+    request('recorded-alone', rangeStart + day + 60_000, 'recorded')
+  ] });
+  assert.equal(ui.collectText(ui.find(tree, 'agy-range-summary')), '本轮周限额已过重置时间，待刷新最新周期');
+  const [requestsCard] = ui.findAll(tree, node => node.props?.className === 'pt-card pt-metric');
+  assert.equal(ui.collectText(ui.findAll(requestsCard, node => node.props?.className === 'pt-value')[0]), '3');
+  assert.match(ui.collectText(requestsCard), /1 成功\s+0 错误\s+2 已记录\s+2 重试错误/);
+
+  const [row] = ui.findAll(tree, node => node.props?.className === 'pt-health-row');
+  assert.match(ui.collectText(row), /100%/);
+  const cells = ui.findAll(row, node => node.props?.className === 'pt-health-cell');
+  assert.equal(cells[0].props['data-pt-tip'], '1/1 成功 + 1 已记录 / 2 重试错误');
+  assert.equal(cells[8].props['data-pt-tip'], '1 已记录');
+  assert.ok(cells[8].props.style.background);
+  assert.equal(cells[1].props['data-pt-tip'], '无请求');
+  assert.equal(cells[1].props.style, undefined);
+});
+
 test('Overview defaults to Current weekly quota (本轮周限额内用量), displays exact reset timestamps without middle dots, and exposes Settings control', () => {
   const now = Date.now();
   const resetSec = Math.floor((now + 6 * 86400_000 + 15 * 3600_000) / 1000);

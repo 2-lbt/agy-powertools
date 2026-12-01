@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -12,6 +14,7 @@ import { requestEvents, resolveUsageDataDirs, usageDashboard } from '../lib/anal
 import { classifyCheckpoint, readDatabase } from '../lib/database.mjs';
 import { annotateCacheAnomalies, robustPeakTps, summarizeRequests } from '../lib/dashboard.mjs';
 import { startNativeIntegration } from '../lib/native-host.mjs';
+import { buildPeerSnapshot, writePeerSnapshot } from '../lib/usage-sync.mjs';
 test('buffered provider responses use whole-request timing while genuine streamed responses exclude TTFT',()=>{
  const events=requestEvents({generations:[
   {requestId:'same-id',stepIndices:[8],modelName:'model',inputTokens:100,cacheReadTokens:0,outputTokens:1000,thinkingTokens:800,responseTokens:200,ttftMs:9990,streamingMs:10},
@@ -524,6 +527,43 @@ test('usageDashboard persists db-events-cache incrementally, purges deleted DBs,
   }
 });
 
+test('refreshActive rereads WAL and recent DBs with unchanged stamps while reusing cold events', t => {
+  const profile = mkdtempSync(join(tmpdir(), 'agy-active-dbs-'));
+  const sec = Math.floor(Date.now() / 1000) - 600;
+  const old = sec - 3 * 86400;
+  const paths = {};
+  const mtimes = { wal: old, recent: sec, cold: old };
+  const seed = (id, inTok) => writeSyntheticConversationDb(profile, id, { requestId: id, inTok, sec });
+  let writer, mockStat;
+  try {
+    for (const id of Object.keys(mtimes)) paths[id] = seed(id, 100);
+    writer = new DatabaseSync(paths.wal);
+    writer.exec('PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE wal_marker(id INTEGER);');
+    const walPath = `${paths.wal}-wal`;
+    const originalStat = fs.statSync;
+    const frozenWalStat = originalStat(walPath);
+    mockStat = t.mock.method(fs, 'statSync', (path, ...args) => path === walPath ? frozenWalStat : originalStat(path, ...args));
+    syncBuiltinESMExports();
+    const pinMtimes = () => {
+      for (const [id, mtime] of Object.entries(mtimes)) utimesSync(paths[id], mtime, mtime);
+    };
+    const usage = options => Object.fromEntries(usageDashboard(profile, { includeCli: false, ...options }).requests.map(r => [r.id, r.inputTokens]));
+    pinMtimes();
+    assert.deepEqual(usage(), { wal: 100, recent: 100, cold: 100 });
+    for (const id of Object.keys(mtimes)) seed(id, 120);
+    assert.ok(originalStat(walPath).size > frozenWalStat.size);
+    pinMtimes();
+    assert.deepEqual(usage({ maxAgeMs: 0 }), { wal: 100, recent: 100, cold: 100 });
+    assert.deepEqual(usage({ refreshActive: true }), { wal: 120, recent: 120, cold: 100 });
+    assert.deepEqual(usage({ force: true }), { wal: 120, recent: 120, cold: 120 });
+  } finally {
+    mockStat?.mock.restore();
+    syncBuiltinESMExports();
+    writer?.close();
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
 test('usageDashboard hydrates from valid db-events-cache across cold key switches and falls back on corrupt or mismatched versions', () => {
   const profileA = mkdtempSync(join(tmpdir(), 'agy-db-cache-cold-a-'));
   const profileB = mkdtempSync(join(tmpdir(), 'agy-db-cache-cold-b-'));
@@ -695,10 +735,11 @@ test('usageDashboard honors maxAgeMs cache TTL and invalidates archiveMemCache w
   }
 });
 
-test('native-host dashboard and quota.observe avoid forced full DB rescans by default', async () => {
+test('native-host manual dashboard refresh picks up recent databases and shared peers', async () => {
   const root = mkdtempSync(join(tmpdir(), 'agy-host-incremental-'));
   const appDir = join(root, 'antigravity');
   const dataDir = join(root, 'plugin-data');
+  const syncDir = join(root, 'shared');
   const portFile = join(root, 'port');
   const origin = 'https://127.0.0.1:5124';
   const prevEnvDir = process.env.ANTIGRAVITY_APP_DATA_DIR;
@@ -714,7 +755,7 @@ test('native-host dashboard and quota.observe avoid forced full DB rescans by de
     utimesSync(dbPath, sec, sec);
 
     writeFileSync(portFile, '12346\n');
-    writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ enabled: true, multiAccount: false, pricingMode: 'standard' }));
+    writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ enabled: true, multiAccount: false, pricingMode: 'standard', syncEnabled: true, syncDir }));
     globalThis.fetch = async () => ({ json: async () => [{ id: 'w1', type: 'page', title: 'Antigravity', url: origin + '/c/a', webSocketDebuggerUrl: 'ws://127.0.0.1:12346/devtools/page/a' }] });
 
     stop = startNativeIntegration({
@@ -752,12 +793,15 @@ test('native-host dashboard and quota.observe avoid forced full DB rescans by de
     assert.equal(first.totalRequests, 1);
     assert.equal(first.requests[0].inputTokens, 100_000);
 
-    // Same 3-byte varint size (100_000 -> 200_000) and pinned mtime: neither dashboard(force:true) nor quota.observe forces a full DB rescan
+    // A pinned stamp stays cached on passive calls, but manual refresh rereads the recent DB.
     writeSyntheticConversationDb(appDir, 'conv-host', { requestId: 'host-req-1', inTok: 200_000, sec });
     utimesSync(dbPath, sec, sec);
+    writePeerSnapshot(syncDir, 'device-test-peer.json', buildPeerSnapshot({ deviceId: 'test-peer', deviceName: 'Test peer' }));
 
+    assert.equal((await rpc('dashboard')).requests[0].inputTokens, 100_000);
     const refreshClick = await rpc('dashboard', { force: true });
-    assert.equal(refreshClick.requests[0].inputTokens, 100_000);
+    assert.equal(refreshClick.requests[0].inputTokens, 200_000);
+    assert.ok(refreshClick.devices.some(device => device.deviceId === 'test-peer'));
 
     const obsReply = await rpc('quota.observe', {
       groups: [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.99, resetTimeMs }] }],
@@ -766,7 +810,7 @@ test('native-host dashboard and quota.observe avoid forced full DB rescans by de
     assert.equal(obsReply.skipped, undefined);
     assert.equal(obsReply.estimates[0].observedRequests, 1);
     const savedSamples = JSON.parse(readFileSync(join(dataDir, 'quota-samples.json'), 'utf8'));
-    assert.equal(savedSamples[0].checkpoints.at(-1).observedTokens, 100_010);
+    assert.equal(savedSamples[0].checkpoints.at(-1).observedTokens, 200_010);
 
     // Real incremental addition (new file / changed stamp) is picked up immediately on dashboard(force:true)
     const db2 = writeSyntheticConversationDb(appDir, 'conv-host-2', { requestId: 'host-req-2', inTok: 50, sec: sec + 60 });

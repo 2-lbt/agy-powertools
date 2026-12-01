@@ -1,6 +1,75 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { annotateCacheAnomalies, dateRange, distributionModels, distributionProjects, isBufferedTailFlush, modelIdentity, projectIdentity, resolveRequestSpeed, resolveWeeklyQuotaWindow, robustPeakTps, summarizeProjects, summarizeRequests, subscriptionIdentity, timestampToMs } from '../lib/dashboard.mjs';
+import { annotateCacheAnomalies, dateRange, distributionModels, distributionProjects, isBufferedTailFlush, modelIdentity, projectIdentity, resolveRequestSpeed, resolveWeeklyQuotaWindow, robustPeakTps, summarizeDevices, summarizeProjects, summarizeRequests, subscriptionIdentity, timestampToMs } from '../lib/dashboard.mjs';
+
+test('weekly quota bounds stale resets and includes expired pool starts in mixed ranges', () => {
+  const day = 86_400_000;
+  const now = 30 * day;
+  const bucket = (name, resetTimeMs) => ({ buckets: [{ bucketId: `${name}-weekly`, resetTimeMs, remainingFraction: resetTimeMs == null ? 1 : 0.5 }] });
+  const rangeFor = (...groups) => resolveWeeklyQuotaWindow({ now, account: { groups }, fetchedAtMs: now - 1000 });
+  const gemini = timestampMs => ({ model: 'Gemini 4 Neon', timestampMs, status: 'success' });
+  const claude = timestampMs => ({ model: 'Claude Sonnet', timestampMs, status: 'success' });
+
+  const recent = rangeFor(bucket('gemini', now - 5 * day), bucket('claude', now - 2 * day));
+  assert.equal(recent.status, 'expired');
+  assert.equal(recent.start, now - 5 * day);
+  assert.equal(recent.end, now);
+  assert.equal(recent.match(gemini(recent.start - 1)), false);
+  assert.equal(recent.match(gemini(recent.start)), true);
+  assert.equal(recent.match(claude(recent.start)), false);
+  assert.equal(rangeFor(bucket('gemini', now)).status, 'expired');
+
+  const stale = rangeFor(bucket('gemini', now - 7 * day), bucket('claude', now - 20 * day));
+  assert.equal(stale.status, 'fallback');
+  assert.equal(stale.start, now - 7 * day);
+  assert.equal(stale.match(claude(stale.start - 1)), false);
+  assert.equal(stale.match(claude(stale.start)), true);
+
+  const unstarted = rangeFor(bucket('gemini', now - 5 * day), bucket('claude', null));
+  assert.equal(unstarted.status, 'expired');
+  assert.equal(unstarted.start, now - 5 * day);
+  assert.equal(unstarted.match(claude(now - day)), false);
+  assert.equal(unstarted.match(claude(now - 500)), true);
+
+  const mixed = rangeFor(bucket('gemini', now + 5 * day), bucket('claude', now - 5 * day));
+  assert.equal(mixed.status, 'active');
+  assert.equal(mixed.start, now - 5 * day);
+  assert.equal(mixed.resetTimeMs, now + 5 * day);
+  const summary = summarizeRequests([claude(now - 4 * day), claude(now - 3 * day), gemini(now - day)], mixed);
+  assert.equal(summary.requests.length, 3);
+  assert.equal(summary.points[0].requests, 0);
+  assert.equal(summary.models.find(m => m.id === 'claude-sonnet').healthBuckets[6].good, 1);
+
+  const mixedStale = rangeFor(bucket('gemini', now + 5 * day), bucket('claude', now - 20 * day));
+  assert.equal(mixedStale.start, now - 7 * day);
+  assert.equal(mixedStale.match(claude(mixedStale.start - 1)), false);
+  assert.equal(mixedStale.match(claude(mixedStale.start)), true);
+});
+
+test('request counts separate recorded and retry errors, and average speeds prefer stream timing', () => {
+  const request = (timestampMs, fields) => ({ timestampMs, model: 'Gemini', deviceId: 'local', status: 'success', ...fields });
+  const stream = { outputTokens: 100, tpsMode: 'stream', tpsDurationMs: 1000 };
+  const whole = { outputTokens: 10, tpsMode: 'whole', tpsDurationMs: 5000 };
+  const rows = [
+    request(1, { ...stream, retryErrors: ['429', '503'], retries: 4 }),
+    request(2, { ...stream, tpsDurationMs: 3000 }),
+    request(3, whole),
+    request(4, { status: 'recorded', retries: 1 }),
+    request(5, { status: 'error', error: 'final', retryErrors: ['429', 'final', ' '] }),
+    request(10, { ...whole, model: 'Claude', deviceId: 'peer' }),
+    request(20, { status: 'recorded' })
+  ];
+  const result = summarizeRequests(rows, { start: 0, end: 320 });
+  assert.equal(result.requests.length, 7);
+  assert.deepEqual([result.success, result.errors, result.recorded, result.retryErrorCount], [4, 1, 2, 4]);
+  const gemini = result.models.find(m => m.id === 'gemini');
+  assert.deepEqual([gemini.success, gemini.errors, gemini.recorded, gemini.retryErrorCount], [3, 1, 2, 4]);
+  assert.deepEqual(gemini.healthBuckets[0], { good: 3, errors: 1, recorded: 1, retryErrorCount: 4 });
+  assert.deepEqual(gemini.healthBuckets[2], { good: 0, errors: 0, recorded: 1, retryErrorCount: 0 });
+  assert.equal(gemini.avgTps, 50);
+  assert.equal(result.models.find(m => m.id === 'claude').avgTps, 2);
+  assert.deepEqual(summarizeDevices(rows).map(d => [d.id, d.avgTps]), [['local', 50], ['peer', 2]]);
+});
 test('calendar ranges use local midnight and a Monday week boundary',()=>{
  const now=+new Date(2026,10,13,12,30),midnight=+new Date(2026,10,13);
  assert.deepEqual(dateRange('today',now),{start:midnight,end:now});
@@ -444,10 +513,12 @@ test('robustPeakTps filters short-stream inflation and isolated buffered spikes 
   ], { start: 0, end: 10000 });
   const neon = summary.models.find(m => m.id === 'gemini-4-neon');
   assert.equal(neon.peakTps, 165);
-  // Stale buffered-tail row contributes its full 18492ms duration rather than 865ms to avgTps
-  const expectedOut = neonRows.reduce((s, r) => s + r.outputTokens, 0) + 1707;
-  const expectedDur = neonRows.reduce((s, r) => s + r.tpsDurationMs, 0) + 18492;
+  // The stale buffered tail counts as whole-request timing and is excluded when genuine streams exist.
+  const expectedOut = neonRows.reduce((s, r) => s + r.outputTokens, 0);
+  const expectedDur = neonRows.reduce((s, r) => s + r.tpsDurationMs, 0);
   assert.ok(Math.abs(neon.avgTps - expectedOut * 1000 / expectedDur) < 1e-9);
+  const fallback = summarizeRequests([staleTail], { start: 0, end: 10000 });
+  assert.equal(fallback.models[0].avgTps, 1707 * 1000 / 18492);
 });
 
 test('projectIdentity normalizes POSIX, Windows, name-only, and unassigned project metadata', () => {
