@@ -22,11 +22,11 @@ function request(timestampMs, isRemotePeer = false) {
   };
 }
 
-function fixture(t) {
+function fixture(t, { bucketId = 'gemini-weekly', resetTimeMs = BASE + 6 * 86_400_000 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'agy-quota-sync-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const observe = (remainingFraction, requests, now = BASE) => createQuotaTracker(dir).observe(
-    [{ buckets: [{ bucketId: 'gemini-weekly', remainingFraction, resetTimeMs: BASE + 6 * 86_400_000 }] }],
+  const observe = (remainingFraction, requests, now = BASE, reset = resetTimeMs) => createQuotaTracker(dir).observe(
+    [{ buckets: [{ bucketId, remainingFraction, resetTimeMs: reset }] }],
     requests,
     RATES,
     now,
@@ -35,6 +35,155 @@ function fixture(t) {
   const sample = () => JSON.parse(readFileSync(join(dir, 'quota-samples.json'), 'utf8'))[0];
   return { observe, sample };
 }
+
+test('quota calibration uses the net fraction and cost of the reported 5h bounce trace (#253)', t => {
+  const firstAt = Date.parse('2026-12-01T20:58:31+08:00');
+  const { observe } = fixture(t, { bucketId: 'gemini-5h', resetTimeMs: firstAt + 4 * 3_600_000 });
+  // The report provides cumulative costs at the first, second, and last points.
+  // Distribute the remaining spend across the intervening samples, including both rises.
+  const trace = [
+    [0, 0.97424, 4_168_900],
+    [13 * MINUTE + 12_000, 0.95739, 1_558_900],
+    [14 * MINUTE + 57_000, 0.96335, 101_250],
+    [15 * MINUTE + 58_000, 0.95634, 500_000],
+    [22 * MINUTE + 8_000, 0.96335, 107_500],
+    [32 * MINUTE + 18_000, 0.95913, 669_350]
+  ];
+  const requests = [];
+  let estimate;
+  for (const [offset, fraction, inputTokens] of trace) {
+    const now = firstAt + offset;
+    requests.push({ ...request(now - 2_000), inputTokens, outputTokens: 0 });
+    estimate = observe(fraction, requests, now);
+  }
+
+  assert.equal(estimate.observedRequests, 5);
+  assert.ok(Math.abs(estimate.observedCostUsd - 5.874) < 1e-9);
+  const netFraction = 0.01511;
+  assert.ok(Math.abs(estimate.estimateUsd - 5.874 / netFraction) < 1e-9);
+  assert.ok(Math.abs(estimate.estimateTokens - 2_937_000 / netFraction) < 1e-5);
+});
+
+for (const [label, drop, beforeDrop] of [['remote gap', 2 / 64, 0.90625], ['small unexplained drop', 1 / 64, 0.8984375]]) {
+  test(`quota bounce calibration excludes a mid-cycle ${label}`, t => {
+    const { observe, sample } = fixture(t);
+    const requests = [request(BASE - 10_000)];
+    const addRequest = minute => requests.push(request(BASE + minute * MINUTE - 10_000));
+
+    observe(0.9375, requests);
+    addRequest(1);
+    observe(0.90625, requests, BASE + MINUTE);
+    addRequest(2);
+    observe(0.921875, requests, BASE + 2 * MINUTE);
+    addRequest(3);
+    observe(beforeDrop, requests, BASE + 3 * MINUTE);
+    const afterDrop = beforeDrop - drop;
+    observe(afterDrop, requests, BASE + 4 * MINUTE);
+
+    addRequest(5);
+    const estimate = observe(afterDrop - 1 / 64, requests, BASE + 5 * MINUTE);
+    assert.equal(sample().hasRemoteGap, drop === 2 / 64 ? true : undefined);
+    assert.equal(estimate.observedRequests, 4);
+    assert.ok(Math.abs(estimate.observedCostUsd - 10.4) < 1e-9);
+    const measuredDelta = 0.9375 - beforeDrop + 1 / 64;
+    assert.ok(Math.abs(estimate.estimateUsd - 10.4 / measuredDelta) < 1e-9);
+    assert.equal(estimate.estimateTokens, 4_200_000 / measuredDelta);
+  });
+}
+
+test('upward jitter preserves all checkpoint slots and contributes to the live estimate', t => {
+  const { observe, sample } = fixture(t);
+  const requests = [request(BASE - 10_000)];
+  observe(0.9375, requests);
+  for (let i = 1; i <= 15; i++) {
+    const now = BASE + i * MINUTE;
+    requests.push(request(now - 10_000));
+    observe(0.9375 - i / 64, requests, now);
+  }
+  const checkpoints = sample().checkpoints;
+  assert.equal(checkpoints.length, 16);
+
+  let estimate;
+  for (let i = 16; i <= 32; i++) {
+    const now = BASE + i * MINUTE;
+    requests.push(request(now - 10_000));
+    estimate = observe(i % 2 ? 0.71875 : 0.7109375, requests, now);
+  }
+  assert.deepEqual(sample().checkpoints, checkpoints);
+  assert.equal(estimate.observedRequests, 32);
+  assert.ok(Math.abs(estimate.estimateUsd - (32 * 2.6) / (0.9375 - 0.7109375)) < 1e-9);
+});
+
+test('a gap after an uncheckpointed rise can still recover delayed peer usage', t => {
+  const { observe, sample } = fixture(t);
+  const requests = [request(BASE - 10_000)];
+  observe(0.875, requests);
+  requests.push(request(BASE + 10_000));
+  observe(0.8125, requests, BASE + MINUTE);
+  requests.push(request(BASE + MINUTE + 10_000));
+  observe(0.828125, requests, BASE + 2 * MINUTE);
+  observe(0.828125, requests, BASE + 3 * MINUTE - 5_000);
+  assert.equal(sample().checkpoints.length, 2);
+
+  const afterDrop = 0.8046875;
+  observe(afterDrop, requests, BASE + 3 * MINUTE);
+  assert.equal(sample().hasRemoteGap, true);
+  assert.deepEqual(sample().checkpoints.map(cp => cp.fraction), [0.875, 0.8125, 0.828125, afterDrop]);
+
+  requests.push(request(BASE + 2 * MINUTE + 10_000, true));
+  const estimate = observe(afterDrop, requests, BASE + 4 * MINUTE);
+  assert.equal(sample().hasRemoteGap, undefined);
+  assert.equal(estimate.observedRequests, 3);
+  assert.ok(Math.abs(estimate.estimateUsd - 7.8 / (0.875 - afterDrop)) < 1e-9);
+});
+
+test('quota cycle start keeps new requests when the old reset overlaps the nominal start', t => {
+  const { observe } = fixture(t, { bucketId: 'gemini-5h' });
+  const reset = BASE + 5 * 3_600_000;
+  const requests = [request(BASE - 10_000), ...[1, 2, 3].map(i => request(BASE + i * MINUTE))];
+  observe(0.4, requests, BASE + 10 * MINUTE, BASE + 12 * MINUTE);
+
+  const estimate = observe(0.95, requests, BASE + 13 * MINUTE, reset);
+  assert.equal(estimate.cycleStartMs, BASE);
+  assert.equal(estimate.observedRequests, 3);
+  assert.ok(Math.abs(estimate.observedCostUsd - 7.8) < 1e-9);
+});
+
+test('quota cycle start ignores same-cycle reset timestamp drift', t => {
+  const { observe } = fixture(t, { bucketId: 'gemini-5h' });
+  const reset = BASE + 5 * 3_600_000;
+  const requests = [1, 2, 3].map(i => request(BASE + i * MINUTE));
+  observe(0.95, requests, BASE + MINUTE * 60, reset - 30_000);
+
+  const estimate = observe(0.949, requests, BASE + MINUTE * 61, reset);
+  assert.equal(estimate.cycleStartMs, BASE);
+  assert.equal(estimate.observedRequests, 3);
+  assert.ok(Math.abs(estimate.estimateUsd - 7.8 / 0.051) < 1e-9);
+});
+
+test('quota cycle start ignores an old receipt sampled after its own reset', t => {
+  const { observe } = fixture(t, { bucketId: 'gemini-5h' });
+  const reset = BASE + 5 * 3_600_000;
+  const requests = [1, 2, 3].map(i => request(BASE + i * MINUTE));
+  observe(0.4, requests, BASE + 41 * MINUTE, BASE + 40 * MINUTE);
+
+  const estimate = observe(0.95, requests, BASE + 42 * MINUTE, reset);
+  assert.equal(estimate.cycleStartMs, BASE);
+  assert.equal(estimate.observedRequests, 3);
+});
+
+test('quota cycle start keeps clipping at the last valid observation on an early reset', t => {
+  const { observe } = fixture(t, { bucketId: 'gemini-5h' });
+  const oldReset = 100_000;
+  const newReset = 200_000;
+  const oldRequests = [2_000, 3_000, 4_000].map(billedAt => request(billedAt - 1_000));
+  observe(0.98, oldRequests, 5_000, oldReset);
+
+  const estimate = observe(0.97, oldRequests, 6_000, newReset);
+  assert.equal(estimate.cycleStartMs, 5_000);
+  assert.equal(estimate.observedRequests, 0);
+  assert.equal(estimate.estimateUsd, null);
+});
 
 test('delayed peer requests fill an unexplained mid-cycle drop after tracker reload', t => {
   const { observe, sample } = fixture(t);
