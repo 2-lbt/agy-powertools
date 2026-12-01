@@ -1342,7 +1342,7 @@ test('PR #161 compaction badges and dynamic speed tooltips localize cleanly acro
   }
 });
 
-test('Wave 2 proxy auto-detect (PR #155) and long paste auto-attach (Issue #135) strings localize cleanly across all 12 languages without forbidden dots', () => {
+test('Proxy auto-detect and long-paste attachment strings localize across all 13 languages without forbidden dots', () => {
   const forbiddenDot = /[\u00b7\u2022\u2027\u30fb]/u;
   const source = readFileSync('lib/native-i18n.js', 'utf8');
   const doc = { nodeType: 9, createTreeWalker: () => ({ nextNode: () => null }), querySelectorAll: () => [] };
@@ -1370,7 +1370,10 @@ test('Wave 2 proxy auto-detect (PR #155) and long paste auto-attach (Issue #135)
     ['本地端口', '本機端口', 'Local port'],
     ['需鉴权', '需鑑權', 'Auth required'],
     ['粘贴长文本自动转为附件', '貼上長文本自動轉為附件', 'Auto-attach long pasted text'],
-    ['默认关闭。在输入框粘贴超长纯文本时自动转为 .txt 附件（仅存会话私有目录，不写入工作区）。', '預設關閉。在輸入框貼上超長純文本時自動轉為 .txt 附件（僅存會話私有目錄，不寫入工作區）。', 'Disabled by default. Converts long pasted plain text in the composer into a .txt attachment stored in the private conversation directory without touching your workspace.'],
+    ['默认关闭。长纯文本会转为 .txt 附件。超过 1 MiB 的文本保存在 PowerTools 本地数据目录，并以文件引用插入（上限 32 MiB）。', '預設關閉。長純文本會轉為 .txt 附件。超過 1 MiB 的文本儲存在 PowerTools 本機資料目錄，並以檔案引用插入（上限 32 MiB）。', 'Disabled by default. Long plain text is converted to a .txt attachment. Text larger than 1 MiB is saved in the local PowerTools data directory and inserted as a file reference (up to 32 MiB).'],
+    ['无法自动引用粘贴文本', '無法自動引用貼上文本', 'Could not attach pasted text'],
+    ['原文仍在剪贴板，请保存为文件后手动引用。', '原文仍在剪貼簿，請儲存為檔案後手動引用。', 'The text is still on your clipboard. Save it as a file and attach it manually.'],
+    ['请手动引用已保存的文件。', '請手動引用已儲存的檔案。', 'Attach the saved file manually.'],
     ['触发阈值', '觸發閾值', 'Threshold'],
     ['粘贴纯文本达到该字符数时自动转为 .txt 附件。', '貼上純文本達到該字符數時自動轉為 .txt 附件。', 'Convert pasted plain text to a .txt attachment at or above this character count.'],
     ['1000 字符', '1000 字符', '1,000 chars'],

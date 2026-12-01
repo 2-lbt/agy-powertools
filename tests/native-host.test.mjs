@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,8 +9,10 @@ import { startNativeIntegration } from '../lib/native-host.mjs';
 
 const origin = 'https://127.0.0.1:54999';
 const fileMethods = ['open', 'openWithList', 'openWith', 'reveal', 'copy', 'path', 'attach'];
+const pasteBinding = '__agyPowertoolsPasteHost';
+const pasteMethod = 'file.savePastedText';
 
-async function startHost(t, { evaluateProbe, platform = process.platform, env = {}, options = {} }) {
+async function startHost(t, { evaluateProbe, platform = process.platform, env = {}, settings = {}, options = {} }) {
   const dataDir = mkdtempSync(join(tmpdir(), 'agy-host-security-'));
   const portFile = join(dataDir, 'DevToolsActivePort');
   const localFile = join(dataDir, 'Downloads sample.png');
@@ -27,16 +29,17 @@ async function startHost(t, { evaluateProbe, platform = process.platform, env = 
   const createContext = () => receive({ method: 'Runtime.executionContextCreated', params: { context: {
     id: contextId, origin, auxData: { isDefault: true, frameId: 'frame' }
   } } });
-  const rpc = async (method, uri = pathToFileURL(localFile).href, params = {}) => {
+  const sendBinding = async (name, method, payload) => {
     const id = ++requestId;
     await receive({ method: 'Runtime.bindingCalled', params: {
-      name: '__agyPowertoolsHost', executionContextId: contextId, payload: JSON.stringify({ id, method, uri, ...params })
+      name, executionContextId: contextId, payload: JSON.stringify({ ...payload, id, method })
     } });
     return replies.get(id);
   };
+  const rpc = (method, uri = pathToFileURL(localFile).href, params = {}) => sendBinding('__agyPowertoolsHost', method, { uri, ...params });
   const host = startNativeIntegration({
     dataDir, portFile, platform, env, wsl: false,
-    settings: { get: () => ({ enabled: true, fileContextMenu: true }) },
+    settings: { get: () => ({ enabled: true, fileContextMenu: true, ...settings }) },
     parseSessionData: () => ({}),
     ...options,
     onStatus() {},
@@ -67,7 +70,7 @@ async function startHost(t, { evaluateProbe, platform = process.platform, env = 
   });
   await host.ready;
   return {
-    host, calls, dataDir, localFile, rpc, isClosed: () => closed,
+    host, calls, dataDir, localFile, rpc, sendBinding, isClosed: () => closed,
     async navigate() {
       await receive({ method: 'Runtime.executionContextsCleared' });
       contextId += 1;
@@ -162,6 +165,8 @@ test('CDP retries the hub probe before installing its binding and preserves loca
     'Page.getFrameTree', 'Runtime.enable', 'Runtime.evaluate', 'Runtime.evaluate', 'Runtime.evaluate', 'Runtime.addBinding'
   ]);
   assert.equal(state.calls[5].params.name, '__agyPowertoolsHost');
+  assert.equal(state.calls[6].method, 'Runtime.addBinding');
+  assert.equal(state.calls[6].params.name, pasteBinding);
   assert.equal(state.isClosed(), false);
   assert.equal((await state.rpc('file.attach')).base64, Buffer.from('sample').toString('base64'));
 
@@ -197,9 +202,10 @@ test('CDP closes rejected or unavailable hub probes without binding or injection
 test('SSH renderer or SSH host configuration blocks every local file RPC', async t => {
   for (const windowSsh of [true, false]) {
     await t.test(windowSsh ? 'renderer SSH' : 'host SSH', async sub => {
-      const { rpc } = await startHost(sub, {
+      const { rpc, sendBinding } = await startHost(sub, {
         platform: 'linux',
         env: windowSsh ? {} : { SSH_CONNECTION: '127.0.0.1 12345 127.0.0.1 22' },
+        settings: { pasteCollapse: true },
         evaluateProbe: () => ({ result: { value: { isHub: true, sshKind: windowSsh ? 'ssh' : '' } } })
       });
       for (const method of ['open', 'openWith', 'reveal', 'copy']) {
@@ -211,6 +217,77 @@ test('SSH renderer or SSH host configuration blocks every local file RPC', async
       assert.equal(attachment.mode, 'mention');
       assert.equal(attachment.path, '/remote/sample.png');
       assert.equal(attachment.base64, undefined);
+      assert.match((await sendBinding(pasteBinding, pasteMethod, { base64: 'dGVzdA==' })).error, /SSH/);
     });
   }
+});
+
+test('The long-paste binding saves lossless files inside PowerTools data with the file menu disabled', async t => {
+  const settings = { fileContextMenu: false, pasteCollapse: true };
+  const { dataDir, localFile, sendBinding } = await startHost(t, {
+    settings,
+    evaluateProbe: () => ({ result: { value: { isHub: true } } })
+  });
+  const bytes = Buffer.from('INFO 日志\r\n'.repeat(200_000));
+  const base64 = bytes.toString('base64');
+  assert.equal(await sendBinding('__agyPowertoolsHost', pasteMethod, { base64: 'dGVzdA==' }), undefined);
+  assert.equal(await sendBinding(pasteBinding, 'file.path', { uri: pathToFileURL(localFile).href }), undefined);
+  for (const invalid of ['', 'invalid!', 'YQ', 'YQ=\n', 'YR==', 'YWJ=']) {
+    assert.match((await sendBinding(pasteBinding, pasteMethod, { base64: invalid })).error, /无效/);
+  }
+  const dir = join(dataDir, 'pasted-text');
+  const file = await sendBinding(pasteBinding, pasteMethod, { base64, path: localFile });
+  assert.equal(file.path, join(dir, file.name));
+  assert.equal(file.uri, pathToFileURL(file.path).href);
+  assert.equal(file.mode, 'mention');
+  assert.deepEqual(readdirSync(dir), [file.name]);
+  assert.deepEqual(readFileSync(file.path), bytes);
+  assert.equal(readFileSync(localFile, 'utf8'), 'sample');
+
+  settings.pasteCollapse = false;
+  assert.match((await sendBinding(pasteBinding, pasteMethod, { base64: 'dGVzdA==' })).error, /长文本粘贴已关闭/);
+});
+
+test('Saving pasted text prunes stale files and removes the oldest fresh files first when over budget', async t => {
+  const { dataDir, sendBinding } = await startHost(t, {
+    settings: { pasteCollapse: true },
+    evaluateProbe: () => ({ result: { value: { isHub: true } } })
+  });
+  const dir = join(dataDir, 'pasted-text');
+  mkdirSync(dir);
+  const now = Date.now();
+  const day = 24 * 60 * 60 * 1000;
+  const fixtures = [
+    ['pasted-stale.txt', 15, 1],
+    ['pasted-older.txt', 2, 129 * 1024 * 1024],
+    ['pasted-recent.txt', 1, 128 * 1024 * 1024],
+    ['unrelated.txt', 15, 1]
+  ];
+  for (const [name, daysAgo, size] of fixtures) {
+    const path = join(dir, name);
+    writeFileSync(path, 'x');
+    truncateSync(path, size);
+    const timestamp = new Date(now - daysAgo * day);
+    utimesSync(path, timestamp, timestamp);
+  }
+  const linkedDir = join(dir, 'pasted-link.txt');
+  symlinkSync(dataDir, linkedDir, 'junction');
+
+  const file = await sendBinding(pasteBinding, pasteMethod, { base64: 'dGVzdA==' });
+  assert.deepEqual(readdirSync(dir).sort(), [file.name, 'pasted-link.txt', 'pasted-recent.txt', 'unrelated.txt'].sort());
+  assert.equal(readFileSync(file.path, 'utf8'), 'test');
+  assert.equal(readFileSync(join(linkedDir, 'Downloads sample.png'), 'utf8'), 'sample');
+});
+
+test('Saving pasted text rejects a linked destination directory', async t => {
+  const { dataDir, sendBinding } = await startHost(t, {
+    settings: { pasteCollapse: true },
+    evaluateProbe: () => ({ result: { value: { isHub: true } } })
+  });
+  const target = join(dataDir, 'other-directory');
+  mkdirSync(target);
+  symlinkSync(target, join(dataDir, 'pasted-text'), 'junction');
+
+  assert.match((await sendBinding(pasteBinding, pasteMethod, { base64: 'dGVzdA==' })).error, /目录无效/);
+  assert.deepEqual(readdirSync(target), []);
 });
