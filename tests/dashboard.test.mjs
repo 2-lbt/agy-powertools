@@ -561,3 +561,36 @@ test('distributionProjects slices top-N by metric, collapses overflow under __ot
   assert.equal(byRequests[2].id, '__other__');
   assert.equal(byRequests[2].value, 5);
 });
+
+test('summarizeRequests computes buffered-tail-aware per-model avgTtftMs while ignoring auxiliary and non-positive samples', () => {
+  const base = Date.UTC(2026, 10, 15, 12, 0, 0);
+  const requests = [
+    { model: 'Gemini 4 Hydrogen (High)', timestampMs: base + 1000, inputTokens: 100, outputTokens: 200, ttftMs: 1200, streamingMs: 1000, durationMs: 2200, status: 'success' },
+    { model: 'Gemini 4 Hydrogen (Medium)', timestampMs: base + 2000, inputTokens: 100, outputTokens: 200, ttftMs: 2800, streamingMs: 1000, durationMs: 3800, status: 'success' },
+    // Buffered tail flushes should be excluded when genuine streamed samples exist for the model
+    { model: 'Gemini 4 Hydrogen (High)', timestampMs: base + 2200, inputTokens: 100, outputTokens: 1000, ttftMs: 18000, streamingMs: 100, durationMs: 18100, tpsMode: 'whole', status: 'success' },
+    { model: 'Gemini 4 Hydrogen (High)', timestampMs: base + 2400, inputTokens: 100, outputTokens: 800, ttftMs: 24000, streamingMs: 200, durationMs: 24200, tpsMode: 'stream', status: 'success' },
+    // Invalid / non-positive / auxiliary samples should be excluded
+    { model: 'Gemini 4 Hydrogen (High)', timestampMs: base + 3000, inputTokens: 100, outputTokens: 0, ttftMs: null, status: 'error' },
+    { model: 'Gemini 4 Hydrogen (High)', timestampMs: base + 3500, inputTokens: 100, outputTokens: 100, ttftMs: 0, streamingMs: 1000, durationMs: 1000, status: 'success' },
+    { model: 'Gemini 4 Hydrogen (High)', timestampMs: base + 4000, inputTokens: 100, outputTokens: 0, ttftMs: -50, status: 'error' },
+    { model: 'Gemini 4 Hydrogen (High)', timestampMs: base + 4200, inputTokens: 100, outputTokens: 0, ttftMs: Number.NaN, status: 'error' },
+    { model: 'Gemini 4 Hydrogen (High)', kind: 'compaction', role: 'compaction', timestampMs: base + 5000, inputTokens: 5000, outputTokens: 500, ttftMs: 90000, durationMs: 95000, status: 'success' },
+    { model: 'Gemini 4 Hydrogen (High)', kind: 'checkpoint', role: 'checkpoint', timestampMs: base + 5200, inputTokens: 2000, outputTokens: 200, ttftMs: 45000, durationMs: 46000, status: 'success' },
+    // All-buffered model should fall back to its buffered samples rather than returning null
+    { model: 'Gemini 4 Carbon (High)', timestampMs: base + 5500, inputTokens: 200, outputTokens: 900, ttftMs: 14000, streamingMs: 100, durationMs: 14100, tpsMode: 'whole', status: 'success' },
+    { model: 'Gemini 4 Carbon (Medium)', timestampMs: base + 5700, inputTokens: 200, outputTokens: 1200, ttftMs: 16000, streamingMs: 150, durationMs: 16150, status: 'success' },
+    // Model with no valid positive TTFT samples stays null
+    { model: 'Gemini 4 Neon (High)', timestampMs: base + 6000, inputTokens: 100, outputTokens: 100, ttftMs: null, streamingMs: 1000, durationMs: 1000, status: 'success' },
+    { model: 'Gemini 4 Neon (High)', timestampMs: base + 6200, inputTokens: 100, outputTokens: 100, ttftMs: 0, streamingMs: 1000, durationMs: 1000, status: 'success' }
+  ];
+  const summary = summarizeRequests(requests, { start: base, end: base + 10000 }, [{ modelId: 'gemini-4-argon', label: 'Gemini 4 Argon' }]);
+  const hydrogen = summary.models.find(m => m.id === 'gemini-4-hydrogen');
+  const carbon = summary.models.find(m => m.id === 'gemini-4-carbon');
+  const neon = summary.models.find(m => m.id === 'gemini-4-neon');
+  const argon = summary.models.find(m => m.id === 'gemini-4-argon');
+  assert.equal(hydrogen.avgTtftMs, 2000);
+  assert.equal(carbon.avgTtftMs, 15000);
+  assert.equal(neon.avgTtftMs, null);
+  assert.equal(argon.avgTtftMs, null);
+});
