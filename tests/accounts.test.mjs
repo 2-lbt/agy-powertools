@@ -488,6 +488,105 @@ function createPanelHarness(accountsData, opts = {}, hooks = {}) {
   };
 }
 
+test('Issue #275 pauses dashboard polling while hidden or outside dashboard tabs and resumes once when visible', () => {
+  const loads = [];
+  const intervals = new Set();
+  const visibilityListeners = new Set();
+  const effects = [];
+  const queued = [];
+  let requestedSubagent = '';
+  const document = {
+    hidden: true,
+    createElement: () => ({ dataset: {}, remove() {} }),
+    head: { append() {} },
+    querySelector: () => null,
+    addEventListener(type, listener) { if (type === 'visibilitychange') visibilityListeners.add(listener); },
+    removeEventListener(type, listener) { if (type === 'visibilitychange') visibilityListeners.delete(listener); }
+  };
+  const ui = createPanelHarness(null, { externalSubagents: true }, {
+    document,
+    useEffect: (effect, deps) => queued.push({ effect, deps }),
+    consumeRequestedExternalSubagent: () => { const id = requestedSubagent; requestedSubagent = ''; return id; },
+    onLoadDashboard: force => loads.push(force),
+    setInterval(fn, delay) { const timer = { fn, delay }; intervals.add(timer); return timer; },
+    clearInterval: timer => intervals.delete(timer)
+  });
+  const render = () => {
+    queued.length = 0;
+    const tree = ui.renderPage();
+    queued.forEach(({ effect, deps }, i) => {
+      const previous = effects[i];
+      if (deps && previous?.deps?.length === deps.length && deps.every((dep, j) => Object.is(dep, previous.deps[j]))) return;
+      previous?.cleanup?.();
+      effects[i] = { deps, cleanup: effect() };
+    });
+    return tree;
+  };
+  const unmount = () => {
+    for (const effect of effects.splice(0)) effect.cleanup?.();
+    ui.unmountComponent('page');
+  };
+  const setHidden = hidden => {
+    document.hidden = hidden;
+    for (const listener of visibilityListeners) listener();
+  };
+  const assertPaused = listenerCount => {
+    assert.equal(intervals.size, 0);
+    assert.equal(visibilityListeners.size, listenerCount);
+  };
+  const activeTimer = () => {
+    assert.equal(visibilityListeners.size, 1);
+    assert.deepEqual([...intervals].map(timer => timer.delay), [15000]);
+    return [...intervals][0];
+  };
+
+  let tree = render();
+  assertPaused(1);
+  assert.deepEqual(loads, []);
+  setHidden(false);
+  const timer = activeTimer();
+  setHidden(false);
+  assert.equal(activeTimer(), timer);
+  assert.deepEqual(loads, [false]);
+  timer.fn();
+  assert.deepEqual(loads, [false, false]);
+
+  document.hidden = true;
+  timer.fn();
+  setHidden(true);
+  assertPaused(1);
+  assert.equal(loads.length, 2);
+  setHidden(false);
+  assert.notEqual(activeTimer(), timer);
+  assert.equal(loads.length, 3);
+
+  for (const tab of ['settings', 'quota']) {
+    ui.find(tree, `agy-tab-${tab}`).props.onClick();
+    tree = render();
+    setHidden(true);
+    setHidden(false);
+    assertPaused(0);
+    assert.equal(loads.length, 3);
+  }
+  for (const tab of ['overview', 'requests', 'errors', 'pricing']) {
+    const previousTimer = [...intervals][0];
+    const previousLoads = loads.length;
+    ui.find(tree, `agy-tab-${tab}`).props.onClick();
+    tree = render();
+    assert.notEqual(activeTimer(), previousTimer);
+    assert.equal(loads.length, previousLoads + 1);
+  }
+
+  unmount();
+  assertPaused(0);
+  requestedSubagent = 'sub_no_dashboard';
+  const previousLoads = loads.length;
+  assert.equal(render().props.initialSessionId, 'sub_no_dashboard');
+  assertPaused(0);
+  assert.equal(loads.length, previousLoads);
+  unmount();
+});
+
 test('AccountSwitcher, Quotas, and Settings implement master switch risk warning, Argon group, integrated native settings, and refresh controls', () => {
   const now = Date.now();
   const realAccounts = [
