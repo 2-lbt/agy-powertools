@@ -12842,3 +12842,152 @@ test('Issue #254: ComposerHalo renders subtle closed full-perimeter track behind
   assert.equal(emptyPaths[0].props.d.endsWith(' Z'), true);
   assert.equal(emptyPaths[1].props.strokeDasharray, '4 4');
 });
+
+test('Issue #250: autoSwitchQuotaGroup filters both 5% forced verification and depletion auto-switch across any, gemini, claude, and active modes', async t => {
+  async function createHarness({ autoSwitchQuotaGroup = 'any', model = 'Gemini 4 Neon', geminiFrac = 0.8, claudeFrac = 0.8 } = {}) {
+    const p = page(true);
+    p.context.location.pathname = '/c/conv-qgroup';
+    const intervalCbs = [];
+    p.context.setInterval = (cb, ms) => { intervalCbs.push({ cb, ms }); return intervalCbs.length; };
+    let execState = { conversationId: 'conv-qgroup', status: 1 };
+    let fakeNow = 1_795_700_000_000;
+    let curModel = model;
+    let curGemini = geminiFrac;
+    let curClaude = claudeFrac;
+    const quotaCalls = [];
+    const candidateCalls = [];
+    const options = { enabled: true, multiAccount: true, autoSwitchAccount: true, autoSwitchQuotaGroup };
+    const cand = { id: 'acct-b', email: 'bob@example.com', name: 'Bob', hasCredential: true, disabled: false, groups: [] };
+    const accounts = { activeId: 'acct-a', accounts: [{ id: 'acct-a', email: 'alice@example.com', hasCredential: true }, cand] };
+    p.context.Date = class extends Date {
+      static now() { return fakeNow; }
+    };
+    p.context.__agyNativeAdapter.installPage = () => true;
+    p.context.__agyPanels = () => ({ Page: () => null, dispose() {} });
+    p.context.__agyNativeAdapter.executionState = () => execState;
+    p.context.__agyNativeAdapter.capabilities = () => ({ email: 'alice@example.com', name: 'Alice', model: curModel });
+    p.context.__agyNativeAdapter.service = () => ({
+      retrieveUserQuotaSummary: opts => {
+        quotaCalls.push({ ...opts });
+        return Promise.resolve({
+          response: {
+            groups: [
+              { displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: curGemini, resetTimeMs: fakeNow + 3600_000 }] },
+              { displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-5h', window: '5h', remainingFraction: curClaude, resetTimeMs: fakeNow + 3600_000 }] }
+            ]
+          }
+        });
+      }
+    });
+    p.context.__agyPowertoolsHost = raw => {
+      const req = JSON.parse(raw);
+      queueMicrotask(() => {
+        if (req.method === 'settings.get') p.context.__agyPowertoolsReceive(req.id, options);
+        else if (req.method === 'state') p.context.__agyPowertoolsReceive(req.id, { conversationId: 'conv-qgroup', turns: [], requests: [] });
+        else if (req.method === 'accounts.list' || req.method === 'accounts.syncActive') p.context.__agyPowertoolsReceive(req.id, accounts);
+        else if (req.method === 'accounts.autoSwitchCandidate') {
+          candidateCalls.push({ depletedGroupKey: req.depletedGroupKey, activeModel: req.activeModel, autoSwitchQuotaGroup: req.autoSwitchQuotaGroup });
+          p.context.__agyPowertoolsReceive(req.id, { candidate: cand, candidates: [cand], cooldownRemainingMs: 0 });
+        } else {
+          p.context.__agyPowertoolsReceive(req.id, { ok: true });
+        }
+      });
+    };
+    p.context.__agyInitialSettings = options;
+    vm.runInContext(source, p.context);
+    t.after(() => p.context.__agyPowertools.dispose());
+    const flush = async () => {
+      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setImmediate(resolve));
+    };
+    await flush();
+    const tick = async (ms = 0, running = false) => {
+      fakeNow += ms;
+      execState = { conversationId: 'conv-qgroup', status: running ? 2 : 1, notFullyIdle: false };
+      intervalCbs.find(i => i.ms === 2000).cb();
+      await flush();
+    };
+    return {
+      quotaCalls,
+      candidateCalls,
+      tick,
+      setModel: m => { curModel = m; },
+      setQuotas: ({ gemini, claude }) => {
+        if (gemini !== undefined) curGemini = gemini;
+        if (claude !== undefined) curClaude = claude;
+      }
+    };
+  }
+
+  // 1. Default 'any': depleted Claude triggers auto-switch even when active model is Gemini
+  const anyH = await createHarness({ autoSwitchQuotaGroup: 'any', model: 'Gemini 4 Neon', geminiFrac: 0.9, claudeFrac: 0 });
+  assert.equal(anyH.candidateCalls.length, 1);
+  assert.deepEqual(anyH.candidateCalls[0], {
+    depletedGroupKey: 'claude',
+    activeModel: 'Gemini 4 Neon',
+    autoSwitchQuotaGroup: 'any'
+  });
+
+  // 2. 'gemini': low/depleted Claude (3p) NEVER triggers 5% forced verification OR auto-switch;
+  //    depleted Gemini DOES trigger verification & switches with activeModel: '' even when UI model is Claude!
+  const gemH = await createHarness({ autoSwitchQuotaGroup: 'gemini', model: 'Claude Opus 5.5', geminiFrac: 0.85, claudeFrac: 0.03 });
+  assert.equal(gemH.candidateCalls.length, 0);
+  await gemH.tick(1000, true);
+  await gemH.tick(1000, false);
+  assert.equal(gemH.quotaCalls.some(c => c.forceRefresh === true), false, 'gemini mode must not force-verify when only Claude is <= 5%');
+  gemH.setQuotas({ gemini: 0.85, claude: 0 });
+  await gemH.tick(65_000, false);
+  assert.equal(gemH.candidateCalls.length, 0, 'gemini mode must ignore depleted Claude group');
+  gemH.setQuotas({ gemini: 0.04, claude: 0 });
+  await gemH.tick(65_000, false);
+  await gemH.tick(1000, true);
+  gemH.setQuotas({ gemini: 0, claude: 0.9 });
+  await gemH.tick(1000, false);
+  assert.equal(gemH.quotaCalls.some(c => c.forceRefresh === true), true, 'gemini mode must force-verify when Gemini is <= 5%');
+  assert.equal(gemH.candidateCalls.length, 1);
+  assert.deepEqual(gemH.candidateCalls[0], {
+    depletedGroupKey: 'gemini',
+    activeModel: '',
+    autoSwitchQuotaGroup: 'gemini'
+  });
+
+  // 3. 'claude': low/depleted Gemini NEVER triggers 5% forced verification OR auto-switch;
+  //    depleted Claude DOES trigger verification & switches with activeModel: '' even when UI model is Gemini!
+  const claudeH = await createHarness({ autoSwitchQuotaGroup: 'claude', model: 'Gemini 4 Neon', geminiFrac: 0.02, claudeFrac: 0.85 });
+  assert.equal(claudeH.candidateCalls.length, 0);
+  await claudeH.tick(1000, true);
+  await claudeH.tick(1000, false);
+  assert.equal(claudeH.quotaCalls.some(c => c.forceRefresh === true), false, 'claude mode must not force-verify when only Gemini is <= 5%');
+  claudeH.setQuotas({ gemini: 0, claude: 0.85 });
+  await claudeH.tick(65_000, false);
+  assert.equal(claudeH.candidateCalls.length, 0, 'claude mode must ignore depleted Gemini group');
+  claudeH.setQuotas({ gemini: 0.9, claude: 0.03 });
+  await claudeH.tick(65_000, false);
+  await claudeH.tick(1000, true);
+  claudeH.setQuotas({ gemini: 0.9, claude: 0 });
+  await claudeH.tick(1000, false);
+  assert.equal(claudeH.quotaCalls.some(c => c.forceRefresh === true), true, 'claude mode must force-verify when Claude is <= 5%');
+  assert.equal(claudeH.candidateCalls.length, 1);
+  assert.deepEqual(claudeH.candidateCalls[0], {
+    depletedGroupKey: 'claude',
+    activeModel: '',
+    autoSwitchQuotaGroup: 'claude'
+  });
+
+  // 4. 'active': triggers verification & switch ONLY when the currently selected model's group depletes
+  const actH = await createHarness({ autoSwitchQuotaGroup: 'active', model: 'Gemini 4 Neon', geminiFrac: 0.85, claudeFrac: 0 });
+  assert.equal(actH.candidateCalls.length, 0, 'active mode on Gemini must ignore depleted Claude');
+  await actH.tick(1000, true);
+  await actH.tick(1000, false);
+  assert.equal(actH.quotaCalls.some(c => c.forceRefresh === true), false, 'active mode on Gemini must not force-verify when only Claude is depleted');
+  actH.setModel('Claude Opus 5.5');
+  await actH.tick(1000, true);
+  await actH.tick(1000, false);
+  assert.equal(actH.quotaCalls.some(c => c.forceRefresh === true), true, 'active mode on Claude must force-verify when Claude is depleted');
+  assert.equal(actH.candidateCalls.length, 1);
+  assert.deepEqual(actH.candidateCalls[0], {
+    depletedGroupKey: 'claude',
+    activeModel: 'Claude Opus 5.5',
+    autoSwitchQuotaGroup: 'active'
+  });
+});

@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 import {
   quotaGroupMeta,
+  resolveModelQuotaGroup,
   accountBucketStatus,
   summarizeAccountQuota,
   formatRelativeTime,
@@ -310,9 +311,9 @@ function createPanelHarness(accountsData, opts = {}, hooks = {}) {
     mT: 'select-menu',
     nT: 'select-item'
   });
-  vm.runInContext(`(() => { ${dashboardCode}\n${helperCode}\nglobalThis.__agyDashboard = { modelIdentity, timestampToMs, resolveWeeklyQuotaWindow, dateRange, summarizeRequests, subscriptionIdentity, distributionModels, summarizeDevices, distributionDevices, projectIdentity, summarizeProjects, distributionProjects }; globalThis.__agyAccounts = { quotaGroupMeta, accountBucketStatus, summarizeAccountQuota, formatRelativeTime, formatResetCountdown, formatCompactCountdown, accountInitials, selectAutoSwitchCandidate }; })();`, context);
+  vm.runInContext(`(() => { ${dashboardCode}\n${helperCode}\nglobalThis.__agyDashboard = { modelIdentity, timestampToMs, resolveWeeklyQuotaWindow, dateRange, summarizeRequests, subscriptionIdentity, distributionModels, summarizeDevices, distributionDevices, projectIdentity, summarizeProjects, distributionProjects }; globalThis.__agyAccounts = { quotaGroupMeta, resolveModelQuotaGroup, accountBucketStatus, summarizeAccountQuota, formatRelativeTime, formatResetCountdown, formatCompactCountdown, accountInitials, selectAutoSwitchCandidate }; })();`, context);
   vm.runInContext(panelsCode, context);
-  const currentOpts = { enabled: true, language: 'zh-CN', overviewRange: 'weeklyQuota', titlebarQuickPanel: true, multiAccount: true, accountSwitcher: true, accountViewMode: 'list', accountQuotaWindow: '5h', autoSwitchAccount: false, proxyEnabled: false, ...opts };
+  const currentOpts = { enabled: true, language: 'zh-CN', overviewRange: 'weeklyQuota', titlebarQuickPanel: true, multiAccount: true, accountSwitcher: true, accountViewMode: 'list', accountQuotaWindow: '5h', autoSwitchAccount: false, autoSwitchQuotaGroup: 'any', proxyEnabled: false, ...opts };
   const panels = context.__agyPanels({
     version: '2.15.0',
     platform: hooks.platform || '',
@@ -5997,4 +5998,226 @@ test('createAccountsStore preserves availableModels across reload for auto-switc
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('Issue #250: resolveModelQuotaGroup, strict target group matching, and autoSwitchQuotaGroup ranking work across any/active/gemini/claude', async () => {
+  const { rankAutoSwitchCandidates } = await import('../lib/account-helpers.mjs');
+  const now = 1_700_000_000_000;
+
+  // 1. resolveModelQuotaGroup maps Gemini, Claude/GPT/OpenAI/3p, and Argon accurately
+  assert.equal(resolveModelQuotaGroup('Gemini 4 Neon (High)'), 'gemini');
+  assert.equal(resolveModelQuotaGroup('Orchestrator (Gemini 4 Carbon)'), 'gemini');
+  assert.equal(resolveModelQuotaGroup('Orchestrator'), 'gemini');
+  assert.equal(resolveModelQuotaGroup('Claude Opus 5.5'), 'claude');
+  assert.equal(resolveModelQuotaGroup('Orchestrator (Claude Sonnet 4.6)'), 'claude');
+  assert.equal(resolveModelQuotaGroup('GPT-5.4'), 'claude');
+  assert.equal(resolveModelQuotaGroup('OpenAI o3'), 'claude');
+  assert.equal(resolveModelQuotaGroup('3p-5h'), 'claude');
+  assert.equal(resolveModelQuotaGroup('Gemini 4 Argon'), 'argon');
+  assert.equal(resolveModelQuotaGroup('Gemini 4 Argon', [{ displayName: 'Gemini Models' }, { displayName: 'Gemini 4 Argon' }]), 'argon');
+  assert.equal(resolveModelQuotaGroup('Gemini 4 Argon', [{ displayName: 'Gemini Models' }, { displayName: 'Claude and GPT models' }]), 'gemini');
+  assert.equal(resolveModelQuotaGroup(''), '');
+  assert.equal(resolveModelQuotaGroup('Unknown Custom Model'), '');
+
+  const claudeOnlyAcct = {
+    id: 'claude-only', email: 'claude@example.com', disabled: false, hasCredential: true,
+    tier: { id: 'g1-pro-tier', name: 'Google AI Pro' },
+    availableModels: ['Claude Opus 5.5'],
+    groups: [
+      { displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-5h', window: '5h', remainingFraction: 1, resetTimeMs: null }] }
+    ]
+  };
+  const geminiOnlyAcct = {
+    id: 'gemini-only', email: 'gemini@example.com', disabled: false, hasCredential: true,
+    tier: { id: 'g1-pro-tier', name: 'Google AI Pro' },
+    availableModels: ['Gemini 4 Neon (High)'],
+    groups: [
+      { displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.85, resetTimeMs: now + 3600_000 }] }
+    ]
+  };
+  const geminiDepletedClaudeFull = {
+    id: 'g0-c100', email: 'g0c100@example.com', disabled: false, hasCredential: true,
+    tier: { id: 'g1-pro-tier', name: 'Google AI Pro' },
+    availableModels: ['Gemini 4 Neon (High)', 'Claude Opus 5.5'],
+    groups: [
+      { displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.02, resetTimeMs: now + 3600_000 }] },
+      { displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-5h', window: '5h', remainingFraction: 0.95, resetTimeMs: now + 3600_000 }] }
+    ]
+  };
+  const geminiFullClaudeDepleted = {
+    id: 'g90-c0', email: 'g90c0@example.com', disabled: false, hasCredential: true,
+    tier: { id: 'g1-pro-tier', name: 'Google AI Pro' },
+    availableModels: ['Gemini 4 Neon (High)', 'Claude Opus 5.5'],
+    groups: [
+      { displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.9, resetTimeMs: now + 3600_000 }] },
+      { displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-5h', window: '5h', remainingFraction: 0.01, resetTimeMs: now + 3600_000 }] }
+    ]
+  };
+  const unsyncedFresh = {
+    id: 'fresh-unsynced', email: 'fresh@example.com', disabled: false, hasCredential: true,
+    tier: { id: 'g1-pro-tier', name: 'Google AI Pro' },
+    groups: []
+  };
+
+  // 2. Bug fix: explicit depletedGroupKey MUST NOT silently fall back to summary.groups[0] when missing that group
+  const strictGemini = rankAutoSwitchCandidates([claudeOnlyAcct, unsyncedFresh], 'active', 'gemini', now, 0.05);
+  assert.deepEqual(strictGemini.map(r => r.acct.id), ['fresh-unsynced']);
+
+  // 3. autoSwitchQuotaGroup === 'gemini' ranks strictly on Gemini even when activeModel is Claude!
+  const geminiMode = rankAutoSwitchCandidates(
+    [claudeOnlyAcct, geminiOnlyAcct, geminiDepletedClaudeFull, geminiFullClaudeDepleted],
+    'active',
+    'gemini',
+    now,
+    0.05,
+    { activeModel: 'Claude Opus 5.5', autoSwitchQuotaGroup: 'gemini' }
+  );
+  assert.deepEqual(geminiMode.map(r => r.acct.id), ['g90-c0', 'gemini-only']);
+
+  // 4. autoSwitchQuotaGroup === 'claude' ranks strictly on Claude even when activeModel is Gemini!
+  const claudeMode = rankAutoSwitchCandidates(
+    [claudeOnlyAcct, geminiOnlyAcct, geminiDepletedClaudeFull, geminiFullClaudeDepleted],
+    'active',
+    'claude',
+    now,
+    0.05,
+    { activeModel: 'Gemini 4 Neon (High)', autoSwitchQuotaGroup: 'claude' }
+  );
+  assert.deepEqual(claudeMode.map(r => r.acct.id), ['claude-only', 'g0-c100']);
+
+  // 5. autoSwitchQuotaGroup === 'active' derives target group from activeModel and enforces model compatibility
+  const activeClaude = rankAutoSwitchCandidates(
+    [claudeOnlyAcct, geminiOnlyAcct, geminiDepletedClaudeFull, geminiFullClaudeDepleted],
+    'active',
+    '',
+    now,
+    0.05,
+    { activeModel: 'Claude Opus 5.5', autoSwitchQuotaGroup: 'active' }
+  );
+  assert.deepEqual(activeClaude.map(r => r.acct.id), ['claude-only', 'g0-c100']);
+
+  const activeGemini = rankAutoSwitchCandidates(
+    [claudeOnlyAcct, geminiOnlyAcct, geminiDepletedClaudeFull, geminiFullClaudeDepleted],
+    'active',
+    '',
+    now,
+    0.05,
+    { activeModel: 'Gemini 4 Neon (High)', autoSwitchQuotaGroup: 'active' }
+  );
+  assert.deepEqual(activeGemini.map(r => r.acct.id), ['g90-c0', 'gemini-only']);
+
+  // 6. createAccountsStore.pickAutoSwitch threads autoSwitchQuotaGroup through to rankAutoSwitchCandidates
+  const dir = mkdtempSync(join(tmpdir(), 'agy-accounts-qgroup-'));
+  try {
+    const vault = createFakeVault({ 'gemini:antigravity': 'token-A' });
+    const store = createAccountsStore(dir, { now: () => now, vault });
+    store.syncActive({
+      email: 'alpha@example.com',
+      name: 'Alpha',
+      tier: { id: 'g1-pro-tier', name: 'Google AI Pro' },
+      groups: [
+        { displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0, resetTimeMs: now + 3600_000 }] },
+        { displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-5h', window: '5h', remainingFraction: 0.9, resetTimeMs: now + 3600_000 }] }
+      ]
+    });
+    vault.slots.set('gemini:antigravity', 'token-B');
+    store.syncActive({
+      email: 'beta@example.com',
+      name: 'Beta',
+      tier: { id: 'g1-pro-tier', name: 'Google AI Pro' },
+      availableModels: ['Gemini 4 Neon (High)'],
+      groups: [
+        { displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.9, resetTimeMs: now + 3600_000 }] }
+      ]
+    });
+    vault.slots.set('gemini:antigravity', 'token-A');
+    store.syncActive({
+      email: 'alpha@example.com',
+      name: 'Alpha',
+      tier: { id: 'g1-pro-tier', name: 'Google AI Pro' },
+      groups: [
+        { displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0, resetTimeMs: now + 3600_000 }] },
+        { displayName: 'Claude and GPT models', buckets: [{ bucketId: '3p-5h', window: '5h', remainingFraction: 0.9, resetTimeMs: now + 3600_000 }] }
+      ]
+    });
+    const pickedGemini = store.pickAutoSwitch('gemini', { activeModel: 'Claude Opus 5.5', autoSwitchQuotaGroup: 'gemini' });
+    assert.equal(pickedGemini.candidate?.email, 'beta@example.com');
+    const pickedClaude = store.pickAutoSwitch('claude', { activeModel: 'Gemini 4 Neon (High)', autoSwitchQuotaGroup: 'claude' });
+    assert.equal(pickedClaude.candidate, null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Issue #250: Settings renders autoSwitchQuotaGroup sub-row conditionally under autoSwitchAccount, indexes search keywords, and Quotas toolbar tooltip reflects non-default filter', () => {
+  const changes = [];
+  const accountsData = {
+    activeId: 'acct-a',
+    vaultSupported: true,
+    accounts: [
+      { id: 'acct-a', email: 'alpha@example.com', name: 'Alpha', hasCredential: true, disabled: false, groups: [] }
+    ]
+  };
+  const ui = createPanelHarness(accountsData, { enabled: true, language: 'zh-CN', multiAccount: true, autoSwitchAccount: false, autoSwitchQuotaGroup: 'any' }, {
+    onChange: patch => changes.push({ ...patch })
+  });
+
+  // 1. Navigate to Accounts tab in Settings: sub-row hidden when autoSwitchAccount is false
+  let tree = ui.renderSettings();
+  ui.find(tree, 'agy-settings-cat-accounts').props.onClick();
+  tree = ui.renderSettings();
+  const toggleSwitch = ui.find(tree, 'agy-setting-autoSwitchAccount');
+  assert.ok(toggleSwitch);
+  assert.equal(ui.find(tree, 'agy-setting-row-autoSwitchQuotaGroup'), null);
+
+  // 2. Enable autoSwitchAccount -> sub-row renders with pt-bubble-panel, pt-bubble-title, and 4-option Select
+  toggleSwitch.props.onCheckedChange(true);
+  assert.deepEqual(changes.at(-1), { autoSwitchAccount: true });
+  tree = ui.renderSettings();
+  const drawer = ui.find(tree, 'agy-setting-row-autoSwitchQuotaGroup');
+  const selectEl = ui.find(tree, 'agy-setting-autoSwitchQuotaGroup');
+  assert.ok(drawer && selectEl);
+  assert.equal(drawer.props.className, 'pt-bubble-panel');
+  assert.equal(ui.findAll(drawer, n => n.props?.className === 'pt-bubble-title').length, 1);
+  const drawerText = ui.collectText(drawer);
+  assert.ok(drawerText.includes('触发额度分组'));
+  assert.ok(drawerText.includes('控制哪组 5 小时或周额度耗尽时触发自动切号'));
+  assert.ok(ui.find(tree, 'agy-setting-autoSwitchQuotaGroup-any'));
+  assert.ok(ui.find(tree, 'agy-setting-autoSwitchQuotaGroup-active'));
+  assert.ok(ui.find(tree, 'agy-setting-autoSwitchQuotaGroup-gemini'));
+  assert.ok(ui.find(tree, 'agy-setting-autoSwitchQuotaGroup-claude'));
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(drawerText), false);
+
+  // Changing dropdown updates autoSwitchQuotaGroup
+  ui.find(tree, 'agy-setting-autoSwitchQuotaGroup-gemini').props.onClick();
+  assert.deepEqual(changes.at(-1), { autoSwitchQuotaGroup: 'gemini' });
+
+  // 3. Quotas toolbar tooltip omits group suffix on default 'any' and shows localized suffix on non-default
+  let quotasTree = ui.renderQuotas();
+  const autoCtrl = ui.find(quotasTree, 'agy-autoswitch-control');
+  assert.ok(autoCtrl);
+  assert.ok(autoCtrl.props['data-pt-tip'].includes('触发额度分组: 仅 Gemini 额度'));
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(autoCtrl.props['data-pt-tip']), false);
+
+  const defaultQuotasUi = createPanelHarness(accountsData, { enabled: true, language: 'zh-CN', multiAccount: true, autoSwitchAccount: true, autoSwitchQuotaGroup: 'any' });
+  const defaultCtrl = defaultQuotasUi.find(defaultQuotasUi.renderQuotas(), 'agy-autoswitch-control');
+  assert.ok(defaultCtrl);
+  assert.equal(defaultCtrl.props['data-pt-tip'].includes('触发额度分组'), false);
+
+  // 4. English Settings + cross-category search discovery + English Quotas tooltip
+  const enUi = createPanelHarness(accountsData, { enabled: true, language: 'en', multiAccount: true, autoSwitchAccount: true, autoSwitchQuotaGroup: 'active' });
+  let enTree = enUi.renderSettings();
+  enUi.find(enTree, 'agy-settings-search').props.onChange({ target: { value: 'Trigger quota group' } });
+  enTree = enUi.renderSettings();
+  const enDrawer = enUi.find(enTree, 'agy-setting-row-autoSwitchQuotaGroup');
+  assert.ok(enDrawer);
+  const enDrawerText = enUi.collectText(enDrawer);
+  assert.ok(enDrawerText.includes('Trigger quota group'));
+  assert.ok(enDrawerText.includes('Follow active model group'));
+  assert.equal(/[\u4e00-\u9fff]/.test(enDrawerText), false);
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(enDrawerText), false);
+
+  const enCtrl = enUi.find(enUi.renderQuotas(), 'agy-autoswitch-control');
+  assert.ok(enCtrl.props['data-pt-tip'].includes('Trigger quota group: Follow active model group'));
+  assert.equal(/[\u4e00-\u9fff\u00b7\u2022\u2027\u30fb]/.test(enCtrl.props['data-pt-tip']), false);
 });
