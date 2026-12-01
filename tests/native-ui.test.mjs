@@ -9912,6 +9912,146 @@ test('Issue #174 & PR #162: opt-in ComposerWorkingBeam animates under prefers-re
   p.context.__agyPowertools.dispose();
 });
 
+test('ComposerWorkingBeam avoids document.body mutations in accent palette and falls back on webglcontextlost', async () => {
+  const p = page(true);
+  const canvasListeners = new Map();
+  const addTo = (map, type, fn) => { if (!map.has(type)) map.set(type, new Set()); map.get(type).add(fn); };
+  let bodyAppends = 0;
+  const origBodyAppend = p.document.body.append;
+  p.document.body.append = (...args) => { bodyAppends++; return origBodyAppend?.apply(p.document.body, args); };
+  p.document.hidden = false;
+  p.document.hasFocus = () => true;
+  p.context.getComputedStyle = el => ({
+    color: 'rgb(66, 133, 244)',
+    getPropertyValue: prop => (el === p.document.documentElement && prop === '--primary' ? '#4285F4' : '')
+  });
+  const rafQueue = new Map();
+  let nextRaf = 1;
+  p.context.requestAnimationFrame = cb => { const id = nextRaf++; rafQueue.set(id, cb); return id; };
+  p.context.cancelAnimationFrame = id => { rafQueue.delete(id); };
+
+  const mockGl = {
+    VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4,
+    ARRAY_BUFFER: 5, STATIC_DRAW: 6, FLOAT: 7, COLOR_BUFFER_BIT: 8, TRIANGLE_STRIP: 9,
+    createShader: () => ({}), shaderSource() {}, compileShader() {}, getShaderParameter: () => true, deleteShader() {},
+    createProgram: () => ({}), attachShader() {}, linkProgram() {}, getProgramParameter: () => true, deleteProgram() {},
+    createBuffer: () => ({}), bindBuffer() {}, bufferData() {}, deleteBuffer() {},
+    getAttribLocation: () => 0, enableVertexAttribArray() {}, vertexAttribPointer() {}, useProgram() {},
+    getUniformLocation: (_prog, name) => name, viewport() {}, uniform2f() {}, uniform1f() {},
+    uniform4fv() {}, uniform1i() {}, clearColor() {}, clear() {}, drawArrays() {},
+    isContextLost: () => false
+  };
+  const mockCanvas = {
+    width: 0, height: 0,
+    getContext: () => mockGl,
+    addEventListener: (type, fn) => addTo(canvasListeners, type, fn),
+    removeEventListener: (type, fn) => canvasListeners.get(type)?.delete(fn)
+  };
+  const origCreateEl = p.document.createElement;
+  p.document.createElement = tag => {
+    const el = origCreateEl.call(p.document, tag);
+    if (tag === 'canvas') {
+      el.getContext = () => ({ clearRect() {}, fillRect() {}, getImageData: () => ({ data: [66, 133, 244, 255] }) });
+    }
+    return el;
+  };
+
+  const renderedTrees = [];
+  const card = {
+    children: [], isConnected: true, firstChild: null,
+    getBoundingClientRect() { return { width: 640, height: 104 }; },
+    insertBefore(node) { node.isConnected = true; this.children.push(node); }
+  };
+  const model = {
+    isConnected: true,
+    textContent: 'Gemini 4 Neon',
+    parentElement: { children: [], insertBefore() {} },
+    nextSibling: null,
+    closest: sel => (sel === '.surface-composer-card' ? card : null)
+  };
+  p.context.getComputedStyle = el => ({
+    borderRadius: '20px',
+    display: 'flex',
+    color: 'rgb(66, 133, 244)',
+    getPropertyValue: prop => (el === p.document.documentElement && prop === '--primary' ? '#4285F4' : '')
+  });
+  p.context.React.createElement = (type, props, ...children) => ({ type, props: props || {}, children });
+  p.context.React.Fragment = 'fragment';
+  p.context.React.useId = () => ':r-beam-accent:';
+  p.context.__agyNativeAdapter.wrap = el => el;
+  p.context.ReactDOM = {
+    createRoot(mount) {
+      return {
+        render(tree) { if (mount.dataset?.agyPowertoolsRoot === 'quota-halo') renderedTrees.push(tree); },
+        unmount() {}
+      };
+    }
+  };
+  p.document.querySelectorAll = sel => (sel === '[data-testid="model-selector-trigger"]' ? [model] : []);
+  p.context.__agyNativeAdapter.composerCascadeId = () => 'conv-beam-accent';
+  p.context.__agyNativeAdapter.executionState = cid => ({ conversationId: cid, status: 2, notFullyIdle: true });
+  p.context.__agyInitialSettings = { enabled: true, composerWorkingBeam: true, composerWorkingBeamPalette: 'accent' };
+  p.context.__agyPowertoolsHost = raw => {
+    const req = JSON.parse(raw);
+    queueMicrotask(() => p.context.__agyPowertoolsReceive(req.id, req.method === 'settings.get' ? p.context.__agyInitialSettings : {}));
+  };
+  vm.runInContext(source, p.context);
+  await new Promise(r => setTimeout(r, 20));
+
+  const haloTree = renderedTrees.at(-1);
+  assert.ok(haloTree);
+  const refs = [];
+  const states = [];
+  let refIdx = 0; let stateIdx = 0;
+  const pendingEffects = [];
+  const cleanups = [];
+  let fallbackTriggered = false;
+  p.context.React.useRef = v => { if (refIdx >= refs.length) refs.push({ current: v }); return refs[refIdx++]; };
+  p.context.React.useState = init => {
+    const i = stateIdx++;
+    if (i >= states.length) states.push(typeof init === 'function' ? init() : init);
+    return [states[i], v => {
+      const next = typeof v === 'function' ? v(states[i]) : v;
+      states[i] = next;
+      if (next === true) fallbackTriggered = true;
+    }];
+  };
+  p.context.React.useEffect = fn => { pendingEffects.push(fn); };
+
+  haloTree.type(haloTree.props);
+  for (const fn of pendingEffects.splice(0)) { const c = fn(); if (typeof c === 'function') cleanups.push(c); }
+  refIdx = 0; stateIdx = 0;
+  const haloOut = haloTree.type(haloTree.props);
+  const beamEl = (Array.isArray(haloOut.children) ? haloOut.children : [haloOut.children]).find(c => c && typeof c.type === 'function');
+  assert.ok(beamEl);
+
+  refs.length = 0; states.length = 0; refIdx = 0; stateIdx = 0; pendingEffects.length = 0;
+  const canvasNode = beamEl.type(beamEl.props);
+  canvasNode.props.ref.current = mockCanvas;
+  for (const fn of pendingEffects.splice(0)) { const c = fn(); if (typeof c === 'function') cleanups.push(c); }
+
+  // Run multiple frames spanning >500ms palette refresh intervals; document.body must never be mutated
+  bodyAppends = 0;
+  for (const ts of [100, 700, 1400]) {
+    const [id, cb] = rafQueue.entries().next().value;
+    rafQueue.delete(id);
+    cb(ts);
+  }
+  assert.equal(bodyAppends, 0, 'resolveAccentRgb must not append temporary probe elements to document.body');
+
+  // webglcontextlost must stop RAF and switch to SVG fallback cleanly
+  let prevented = false;
+  for (const fn of [...(canvasListeners.get('webglcontextlost') || [])]) {
+    fn({ preventDefault() { prevented = true; } });
+  }
+  assert.equal(prevented, true);
+  assert.equal(rafQueue.size, 0);
+  assert.equal(fallbackTriggered, true);
+
+  for (const fn of cleanups) fn();
+  p.context.__agyPowertools.dispose();
+});
+
 test('PR #166: native-ui syncs defaults, wires installAutoAllow with localizer.originalText, logs autoAllow.log RPC, and exposes autoAllowLog', async () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-auto-1';

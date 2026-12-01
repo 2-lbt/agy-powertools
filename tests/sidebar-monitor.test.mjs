@@ -1081,6 +1081,66 @@ test('sidebar monitor supports drag-resizing, keyboard resizing, Home/double-cli
   nodes = collectNodes(mon2.RunningGroup());
   assert.equal(nodes.find(n => n.props?.['data-testid'] === 'agy-sidebar-running-list').props.style.maxHeight, '212px');
   assert.equal(storage.has('agy-powertools:sidebar-running-group-height'), false);
+
+  // Window blur mid-drag must restore body cursor/userSelect, release pointer capture, and detach listeners
+  const blurBefore = winListeners.get('blur')?.size || 0;
+  const keydownBefore = winListeners.get('keydown')?.size || 0;
+  const capturedPointers = new Set();
+  handleNode = collectNodes(mon2.RunningGroup()).find(n => n.props?.['data-testid'] === 'agy-sidebar-running-resize');
+  handleNode.props.onPointerDown({
+    button: 0,
+    pointerId: 7,
+    clientY: 200,
+    preventDefault() {},
+    stopPropagation() {},
+    currentTarget: {
+      setPointerCapture: id => capturedPointers.add(id),
+      hasPointerCapture: id => capturedPointers.has(id),
+      releasePointerCapture: id => capturedPointers.delete(id),
+      parentElement: { querySelector: () => ({ getBoundingClientRect: () => ({ height: 212 }) }) }
+    }
+  });
+  assert.equal(capturedPointers.has(7), true);
+  assert.equal(document.body.style.cursor, 'row-resize');
+  assert.equal(document.body.style.userSelect, 'none');
+  win.emit('pointermove', { clientY: 260 });
+  win.emit('blur', {});
+  assert.equal(capturedPointers.has(7), false);
+  assert.equal(document.body.style.cursor, '');
+  assert.equal(document.body.style.userSelect, '');
+  assert.equal(winListeners.get('pointermove')?.size || 0, 0);
+  assert.equal(winListeners.get('blur')?.size || 0, blurBefore);
+  assert.equal(storage.get('agy-powertools:sidebar-running-group-height'), '272');
+
+  // Escape mid-drag reverts to prevMaxHeight (even when rendered list height is smaller) without persisting
+  const heightBeforeEsc = storage.get('agy-powertools:sidebar-running-group-height');
+  let escStorageWrites = 0;
+  const origSetItem = context.localStorage.setItem;
+  const origRemoveItem = context.localStorage.removeItem;
+  context.localStorage.setItem = (...args) => { escStorageWrites++; return origSetItem(...args); };
+  context.localStorage.removeItem = (...args) => { escStorageWrites++; return origRemoveItem(...args); };
+  handleNode = collectNodes(mon2.RunningGroup()).find(n => n.props?.['data-testid'] === 'agy-sidebar-running-resize');
+  handleNode.props.onPointerDown({
+    button: 0,
+    clientY: 200,
+    preventDefault() {},
+    stopPropagation() {},
+    currentTarget: { parentElement: { querySelector: () => ({ getBoundingClientRect: () => ({ height: 120 }) }) } }
+  });
+  win.emit('pointermove', { clientY: 360 });
+  nodes = collectNodes(mon2.RunningGroup());
+  assert.equal(nodes.find(n => n.props?.['data-testid'] === 'agy-sidebar-running-list').props.style.maxHeight, '280px');
+  win.emit('keydown', { key: 'Escape', preventDefault() {} });
+  context.localStorage.setItem = origSetItem;
+  context.localStorage.removeItem = origRemoveItem;
+  nodes = collectNodes(mon2.RunningGroup());
+  assert.equal(nodes.find(n => n.props?.['data-testid'] === 'agy-sidebar-running-list').props.style.maxHeight, '272px');
+  assert.equal(document.body.style.cursor, '');
+  assert.equal(document.body.style.userSelect, '');
+  assert.equal(storage.get('agy-powertools:sidebar-running-group-height'), heightBeforeEsc);
+  assert.equal(escStorageWrites, 0);
+  assert.equal(winListeners.get('keydown')?.size || 0, keydownBefore);
+  assert.equal(winListeners.get('pointermove')?.size || 0, 0);
   mon2.dispose();
 });
 
