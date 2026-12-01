@@ -224,6 +224,16 @@ Cada opção entra em vigor imediatamente em **Powertools -> Configurações** e
 
 ## Registro de alterações
 
+### v2.19.5
+
+**Novidades**
+- `i18n` Adiciona o tailandês (`ไทย`, 13º idioma da interface), cobrindo menus nativos, página de configurações, contagens regressivas e detecção de omissão na tradução do raciocínio (PR #232, obrigado a @EEMEEMMEEx)
+- `pricing` Expande a exibição de taxas de câmbio em tempo real para 16 moedas globais (`USD`, `CNY`, `HKD`, `TWD`, `EUR`, `GBP`, `JPY`, `KRW`, `THB`, `SGD`, `CAD`, `AUD`, `BRL`, `TRY`, `VND`, `RUB`), com formatação automática sem casas decimais para `JPY`/`KRW`/`VND` e compatibilidade com caches `fx-rate.json` antigos (expandido a partir do PR #232, obrigado a @EEMEEMMEEx)
+
+**Correções**
+- `quota` Torna mais restrita a política de sincronização de cota em segundo plano: a consulta periódica, a sincronização ao final de cada turno e a abertura normal da Visão geral agora leem apenas o cache local do `language_server` do cliente sem acionar automaticamente `forceRefresh: true` em segundo plano; interrompe a consulta em segundo plano quando os indicadores de cota e a troca automática de conta estão desativados e o painel está fechado; adiciona um intervalo de espera de 30 segundos na atualização manual e de 5 minutos na verificação de troca automática por esgotamento (#231, obrigado a @xCube007)
+- `ui` Unifica a hierarquia de tamanho da fonte, peso e altura de linha entre as linhas principais de configurações, títulos de subgavetas, rótulos de controles deslizantes e descrições, evitando que rótulos secundários pareçam mais espessos do que as linhas principais ou apertados no macOS e em outras plataformas (#225, obrigado a @inkcoalw-arch)
+
 ### v2.19.4
 
 **Correções**

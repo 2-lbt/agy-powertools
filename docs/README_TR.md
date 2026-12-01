@@ -215,6 +215,16 @@ Her ayar **Powertools -> Ayarlar** altında canlı olarak uygulanır ve otomatik
 <a id="surum-notlari"></a>
 ## Sürüm Notları
 
+### v2.19.5
+
+**Yeni Özellikler**
+- `i18n` Yerel menüleri, ayarlar sayfasını, geri sayımları ve düşünme çevirisi atlama algılamasını kapsayan Tayca (`ไทย`, 13. arayüz dili) eklendi (PR #232, teşekkürler @EEMEEMMEEx)
+- `pricing` Canlı döviz kuru gösterimi 16 küresel para birimine (`USD`, `CNY`, `HKD`, `TWD`, `EUR`, `GBP`, `JPY`, `KRW`, `THB`, `SGD`, `CAD`, `AUD`, `BRL`, `TRY`, `VND`, `RUB`) genişletildi; `JPY`/`KRW`/`VND` için ondalıksız otomatik biçimlendirme ve eski `fx-rate.json` önbellekleriyle geriye dönük uyumluluk sağlandı (PR #232 temel alınarak genişletildi, teşekkürler @EEMEEMMEEx)
+
+**Hata Düzeltmeleri**
+- `quota` Arka plan kota eşitleme ilkesi sıkılaştırıldı: periyodik arka plan yoklaması, her tur sonundaki eşitleme ve Genel Bakış'ın normal açılışı artık arka planda otomatik olarak `forceRefresh: true` tetiklemeden yalnızca istemcinin yerel `language_server` önbelleğini okur; kota göstergeleri ile otomatik hesap değiştirme kapalıysa ve panel açık değilse arka plan yoklaması durdurulur; elle yenilemeye 30 saniyelik, kota tükendiğinde otomatik hesap değiştirme doğrulamasına ise 5 dakikalık bekleme süresi eklendi (#231, teşekkürler @xCube007)
+- `ui` Ayarlar sayfasındaki ana satırlar ile alt çekmece başlıkları, kaydırıcı etiketleri ve açıklama metinlerinin yazı tipi boyutu, kalınlık ve satır yüksekliği hiyerarşisi birleştirildi; macOS ve diğer platformlarda alt öğe etiketlerinin üst satırlardan daha kalın veya sıkışık görünmesi giderildi (#225, teşekkürler @inkcoalw-arch)
+
 ### v2.19.4
 
 **Hata Düzeltmeleri**

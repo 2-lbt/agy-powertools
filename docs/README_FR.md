@@ -224,6 +224,16 @@ Chaque réglage s'applique en temps réel dans **Powertools -> Paramètres** et 
 
 ## Historique des versions
 
+### v2.19.5
+
+**Nouveautés**
+- `i18n` Ajoute le thaï (`ไทย`, 13e langue d'interface), couvrant les menus natifs, la page des paramètres, les comptes à rebours et la détection d'omission de la traduction de la réflexion (PR #232, merci @EEMEEMMEEx)
+- `pricing` Étend l'affichage des taux de change en temps réel à 16 devises mondiales (`USD`, `CNY`, `HKD`, `TWD`, `EUR`, `GBP`, `JPY`, `KRW`, `THB`, `SGD`, `CAD`, `AUD`, `BRL`, `TRY`, `VND`, `RUB`), avec formatage automatique sans décimales pour `JPY`/`KRW`/`VND` et compatibilité descendante avec les anciens caches `fx-rate.json` (étendu à partir de PR #232, merci @EEMEEMMEEx)
+
+**Corrections**
+- `quota` Resserre la politique de synchronisation des quotas en arrière-plan : le sondage périodique, la synchronisation en fin de tour et l'ouverture normale d'Aperçu lisent désormais uniquement le cache local du `language_server` client sans déclencher automatiquement `forceRefresh: true` en arrière-plan ; arrête le sondage en arrière-plan lorsque les affichages de quota et le changement automatique de compte sont désactivés et que le panneau est fermé ; ajoute un délai de refroidissement de 30 secondes pour l'actualisation manuelle et de 5 minutes pour la vérification du changement automatique en cas d'épuisement (#231, merci @xCube007)
+- `ui` Unifie la hiérarchie de taille de police, de graisse et d'interligne entre les lignes principales des paramètres, les titres de sous-tiroirs, les libellés de curseurs et les descriptions, afin d'éviter que les libellés secondaires n'apparaissent plus gras que les lignes parentes ou tassés sur macOS et d'autres plateformes (#225, merci @inkcoalw-arch)
+
 ### v2.19.4
 
 **Corrections**

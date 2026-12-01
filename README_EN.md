@@ -274,6 +274,16 @@ The extensions listed below are maintained and distributed independently by comm
 
 ## Changelog
 
+### v2.19.5
+
+**Features**
+- `i18n` Add Thai (`ไทย`, 13th UI language) covering native menus, settings, countdowns, and thinking-translation skip detection (PR #232, thanks @EEMEEMMEEx)
+- `pricing` Expand live exchange-rate display to 16 global currencies (`USD`, `CNY`, `HKD`, `TWD`, `EUR`, `GBP`, `JPY`, `KRW`, `THB`, `SGD`, `CAD`, `AUD`, `BRL`, `TRY`, `VND`, `RUB`), with automatic zero-decimal formatting for `JPY`/`KRW`/`VND` and backward compatibility with legacy `fx-rate.json` caches (extended from PR #232, thanks @EEMEEMMEEx)
+
+**Bug Fixes**
+- `quota` Tighten background quota sync policy: periodic polling, post-turn sync, and normal Overview opens now read only the client `language_server` local cache instead of triggering `forceRefresh: true` automatically in the background; stop background polling when quota indicators and auto-switch are off and the panel is closed; add a 30-second cooldown to manual refresh and a 5-minute cooldown to exhausted auto-switch verification (#231, thanks @xCube007)
+- `ui` Unify font size, weight, and line-height hierarchy across settings primary rows, sub-drawer titles, slider labels, and descriptions so sub-item labels no longer appear bolder than parent rows or cramped on macOS and other platforms (#225, thanks @inkcoalw-arch)
+
 ### v2.19.4
 
 **Bug Fixes**

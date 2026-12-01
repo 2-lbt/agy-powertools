@@ -224,6 +224,16 @@ Alle Einstellungen greifen sofort unter **Powertools -> Einstellungen** und werd
 
 ## Changelog
 
+### v2.19.5
+
+**Neue Funktionen**
+- `i18n` Fügt Thailändisch (`ไทย`, 13. Oberflächensprache) hinzu und deckt native Menüs, die Einstellungsseite, Countdowns sowie die Spracherkennung zum Überspringen der Denkprozess-Übersetzung ab (PR #232, danke an @EEMEEMMEEx)
+- `pricing` Erweitert die Live-Wechselkursanzeige auf 16 globale Währungen (`USD`, `CNY`, `HKD`, `TWD`, `EUR`, `GBP`, `JPY`, `KRW`, `THB`, `SGD`, `CAD`, `AUD`, `BRL`, `TRY`, `VND`, `RUB`), formatiert `JPY`/`KRW`/`VND` automatisch ohne Nachkommastellen und bleibt abwärtskompatibel zu bestehenden `fx-rate.json`-Caches (erweitert auf Basis von PR #232, danke an @EEMEEMMEEx)
+
+**Fehlerbehebungen**
+- `quota` Verschärft die Richtlinie für die Kontingentsynchronisierung im Hintergrund: periodisches Hintergrund-Polling, Synchronisierungen nach Gesprächsrunden und das normale Öffnen der Übersicht lesen nur noch den lokalen `language_server`-Cache des Clients, ohne im Hintergrund automatisch `forceRefresh: true` auszulösen; das Hintergrund-Polling stoppt, wenn Kontingentanzeigen und automatischer Kontowechsel deaktiviert sind und das Panel geschlossen ist; ergänzt eine 30-Sekunden-Abkühlzeit für manuelles Aktualisieren sowie eine 5-Minuten-Abkühlzeit für die Verifizierung beim automatischen Kontowechsel nach Erschöpfung (#231, danke an @xCube007)
+- `ui` Vereinheitlicht Schriftgröße, Schriftstärke und Zeilenabstand über Hauptzeilen der Einstellungen, Unterbereich-Titel, Schieberegler-Beschriftungen und Beschreibungstexte hinweg, sodass Unterpunkte auf macOS und anderen Plattformen nicht mehr fetter als übergeordnete Zeilen oder gedrängt wirken (#225, danke an @inkcoalw-arch)
+
 ### v2.19.4
 
 **Fehlerbehebungen**

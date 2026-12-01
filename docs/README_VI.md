@@ -229,6 +229,16 @@ Mọi thiết lập áp dụng trực tiếp trong **Powertools -> Cài đặt**
 <a id="lich-su-phien-ban"></a>
 ## Lịch sử phiên bản
 
+### v2.19.5
+
+**Tính năng mới**
+- `i18n` Bổ sung tiếng Thái (`ไทย`, ngôn ngữ giao diện thứ 13), bao phủ menu gốc, trang cài đặt, bộ đếm ngược và phát hiện bỏ qua dịch suy nghĩ (PR #232, cảm ơn @EEMEEMMEEx)
+- `pricing` Mở rộng hiển thị tỷ giá trực tiếp lên 16 đơn vị tiền tệ phổ biến toàn cầu (`USD`, `CNY`, `HKD`, `TWD`, `EUR`, `GBP`, `JPY`, `KRW`, `THB`, `SGD`, `CAD`, `AUD`, `BRL`, `TRY`, `VND`, `RUB`), tự động định dạng không chữ số thập phân cho `JPY`/`KRW`/`VND` và tương thích ngược với bộ nhớ đệm `fx-rate.json` cũ (mở rộng dựa trên PR #232, cảm ơn @EEMEEMMEEx)
+
+**Sửa lỗi**
+- `quota` Siết chặt chính sách đồng bộ hạn mức nền: thăm dò định kỳ trong nền, đồng bộ sau mỗi lượt hội thoại và mở trang Tổng quan thông thường giờ chỉ đọc bộ nhớ đệm cục bộ của `language_server` phía máy khách, không tự động kích hoạt `forceRefresh: true` trong nền; dừng thăm dò nền khi tắt các hiển thị hạn mức và tự động đổi tài khoản đồng thời bảng đang đóng; bổ sung thời gian chờ 30 giây cho làm mới thủ công và 5 phút cho bước xác minh tự động đổi tài khoản khi cạn hạn mức (#231, cảm ơn @xCube007)
+- `ui` Thống nhất hệ thống cỡ chữ, độ đậm và khoảng cách dòng giữa các hàng chính của trang cài đặt với tiêu đề ngăn con, nhãn thanh trượt và văn bản mô tả, tránh tình trạng nhãn mục con trông đậm hơn hàng cha hoặc bố cục chật chội trên macOS và các nền tảng khác (#225, cảm ơn @inkcoalw-arch)
+
 ### v2.19.4
 
 **Sửa lỗi**
