@@ -321,6 +321,7 @@ function createPanelHarness(accountsData, opts = {}, hooks = {}) {
     defaults: currentOpts,
     options: () => currentOpts,
     fxRate: () => (typeof hooks.fxRate === 'function' ? hooks.fxRate() : hooks.fxRate),
+    fxRates: () => (typeof hooks.fxRates === 'function' ? hooks.fxRates() : hooks.fxRates),
     settingsError: () => '',
     state: () => (typeof hooks.state === 'function' ? hooks.state() : (hooks.state ?? { contextWindow: { maxTokens: 200000 } })),
     accounts: () => accountsData,
@@ -2652,10 +2653,47 @@ test('Token unit (compact/zh), silent live FX currency display (USD/CNY with 6.7
   // Select CNY -> saves currency and renders NO manual rate panel/input
   setUi.find(tree, 'agy-currency-select-CNY').props.onClick();
   assert.deepEqual({ ...changes.at(-1) }, { currency: 'CNY' });
+  // All 16 global currency options are rendered cleanly with ISO code + symbol labels
+  for (const [code, label] of [
+    ['USD', 'USD ($)'], ['CNY', 'CNY (¥)'], ['HKD', 'HKD (HK$)'], ['TWD', 'TWD (NT$)'],
+    ['EUR', 'EUR (€)'], ['GBP', 'GBP (£)'], ['JPY', 'JPY (¥)'], ['KRW', 'KRW (₩)'],
+    ['THB', 'THB (฿)'], ['SGD', 'SGD (S$)'], ['CAD', 'CAD (C$)'], ['AUD', 'AUD (A$)'],
+    ['BRL', 'BRL (R$)'], ['TRY', 'TRY (₺)'], ['VND', 'VND (₫)'], ['RUB', 'RUB (₽)']
+  ]) {
+    const opt = setUi.find(tree, `agy-currency-select-${code}`);
+    assert.ok(opt, `missing currency option ${code}`);
+    assert.equal(setUi.collectText(opt).trim(), label);
+  }
+  setUi.find(tree, 'agy-currency-select-JPY').props.onClick();
+  assert.deepEqual({ ...changes.at(-1) }, { currency: 'JPY' });
   tree = setUi.renderSettings();
   assert.equal(setUi.find(tree, 'agy-setting-row-cnyRate'), null);
   assert.equal(setUi.find(tree, 'agy-cny-rate-input'), null);
   assert.equal(setUi.collectText(tree).includes('参考汇率'), false);
+
+  // 5. Multi-currency rendering: zero-decimal JPY & VND (no .00 clutter) + 2-decimal THB & EUR
+  const jpyUi = createPanelHarness(null, { enabled: true, language: 'zh-CN', overviewRange: '24h', tokenUnit: 'compact', currency: 'JPY', multiAccount: false }, { fxRates: { JPY: 155 } });
+  const jpyOvText = jpyUi.collectText(jpyUi.renderOverview(sampleDash));
+  assert.ok(jpyOvText.includes('费用 (JPY)'));
+  assert.ok(jpyOvText.includes('¥1,550'));
+  assert.equal(jpyOvText.includes('¥1,550.00'), false);
+  const jpyPriceText = jpyUi.collectText(jpyUi.renderPricing(sampleDash));
+  assert.ok(jpyPriceText.includes('每百万 Token 单价 (JPY)'));
+  assert.ok(jpyPriceText.includes('¥620'));
+  assert.ok(jpyPriceText.includes('¥3,100'));
+
+  const thbUi = createPanelHarness(null, { enabled: true, language: 'en', overviewRange: '24h', tokenUnit: 'compact', currency: 'THB', multiAccount: false }, { fxRates: { THB: 35 } });
+  const thbOvText = thbUi.collectText(thbUi.renderOverview(sampleDash));
+  assert.ok(thbOvText.includes('Cost (THB)'));
+  assert.ok(thbOvText.includes('฿350.00'));
+  const thbPriceText = thbUi.collectText(thbUi.renderPricing(sampleDash));
+  assert.ok(thbPriceText.includes('Price per 1M tokens (THB)'));
+  assert.ok(thbPriceText.includes('฿140.00'));
+
+  const vndUi = createPanelHarness(null, { enabled: true, language: 'en', overviewRange: '24h', tokenUnit: 'compact', currency: 'VND', multiAccount: false });
+  const vndOvText = vndUi.collectText(vndUi.renderOverview(sampleDash));
+  assert.ok(vndOvText.includes('₫254,000'));
+  assert.equal(vndOvText.includes('₫254,000.00'), false);
 
   // Live Settings search from default general tab finds both rows via Chinese & English keywords
   setUi.find(tree, 'agy-settings-cat-general').props.onClick();
@@ -2665,6 +2703,12 @@ test('Token unit (compact/zh), silent live FX currency display (USD/CNY with 6.7
   assert.ok(setUi.find(tree, 'agy-setting-row-currency'));
   assert.equal(setUi.find(tree, 'agy-setting-row-cnyRate'), null);
   assert.equal(setUi.find(tree, 'agy-setting-row-tokenUnit'), null);
+
+  for (const query of ['泰铢', '日元', '欧元', 'THB', 'EUR']) {
+    setUi.find(tree, 'agy-settings-search').props.onChange({ target: { value: query } });
+    tree = setUi.renderSettings();
+    assert.ok(setUi.find(tree, 'agy-setting-row-currency'), `search query "${query}" should find currency row`);
+  }
 
   setUi.find(tree, 'agy-settings-search').props.onChange({ target: { value: '亿' } });
   tree = setUi.renderSettings();

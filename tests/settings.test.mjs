@@ -192,10 +192,14 @@ test('settings persist, merge safely, and reject unknown options without changin
     store.set({ pricingMode: 'promo' }); assert.equal(store.get().pricingMode, 'promo');
     store.set({ pricingMode: 'standard' }); assert.equal(store.get().pricingMode, 'standard');
     assert.deepEqual([...TOKEN_UNITS], ['compact', 'zh']);
-    assert.deepEqual([...CURRENCIES], ['USD', 'CNY']);
+    assert.deepEqual([...CURRENCIES], ['USD', 'CNY', 'HKD', 'TWD', 'EUR', 'GBP', 'JPY', 'KRW', 'THB', 'SGD', 'CAD', 'AUD', 'BRL', 'TRY', 'VND', 'RUB']);
     assert.equal(DEFAULT_SETTINGS.tokenUnit, 'compact');
     assert.equal(DEFAULT_SETTINGS.currency, 'USD');
     assert.equal(Object.hasOwn(DEFAULT_SETTINGS, 'cnyRate'), false);
+    for (const currency of CURRENCIES) {
+      store.set({ currency });
+      assert.equal(store.get().currency, currency);
+    }
     store.set({ tokenUnit: 'zh', currency: 'CNY' });
     assert.equal(store.get().tokenUnit, 'zh');
     assert.equal(store.get().currency, 'CNY');
@@ -211,7 +215,7 @@ test('settings persist, merge safely, and reject unknown options without changin
     store.set({contextLimit:256000});assert.equal(store.get().contextLimit,256000);
     store.set({contextLimit:0});assert.equal(store.get().contextLimit,0);
     const before = readFileSync(join(directory, 'settings.json'), 'utf8');
-    for (const value of [{ compact: 'false' }, { pinOverview: 'yes' }, { pinOverview: 1 }, { turnMeta: 'yes' }, { userBubbleTint: 'yes' }, { userBubblePreset: 'neon' }, { userBubbleColor: 'red' }, { userBubbleColor: '#123;color:red' }, { userBubbleStrength: 5 }, { userBubbleStrength: 105 }, { userBubbleStrength: 20.5 }, { sessionSearch: 'yes' }, { sidebarFolderDrop: 'yes' }, { sidebarFolderDropPin: 'yes' }, { composerQuotaWindow: '1d' }, { composerQuotaWindow: true }, { composerQuotaHaloWindow: '1d' }, { composerQuotaHaloTone: 'neon' }, { composerIndicatorTone: 'mono' }, { composerIndicatorCompact: 'yes' }, { composerQuota: 1 }, { composerWorkingBeamSpeed: 20 }, { composerWorkingBeamSpeed: 205 }, { composerWorkingBeamSpeed: 100.5 }, { composerWorkingBeamSpeed: '100' }, { sidebarRunningBeam: 'yes' }, { sidebarRunningBeamPalette: 'quota' }, { sidebarRunningBeamStyle: 'pulse' }, { sidebarRunningBeamStyle: 'orbit' }, { sidebarRunningBeamStyle: 123 }, { sidebarRunningBeamSpeed: 20 }, { sidebarRunningBeamSpeed: 205 }, { sidebarRunningBeamSpeed: 100.5 }, { sidebarRunningBeamSpeed: '100' }, { sidebarHideNativeSpinner: 1 }, { sidebarRunningGroup: 'on' }, { sidebarRunningGroupKeepUnread: 'on' }, { unknown: true }, { toString: false }, {language:'invalid'}, {overviewRange:'custom'}, {overviewRange:'invalid'}, {pricingMode:'batch'}, {pricingMode:true}, {tokenUnit:'metric'}, {tokenUnit:1}, {currency:'EUR'}, {currency:'cny'}, {cnyRate:7.2}, {accountViewMode:'grid'}, {accountQuotaWindow:'1h'}, {proxyUrl:'ftp://127.0.0.1:21'}, {proxyUrl:'http://127.0.0.1:7897;calc'}, {proxyBypass:'localhost"bad'}, {contextLimit:999999}, []]) assert.throws(() => store.set(value), /设置/);
+    for (const value of [{ compact: 'false' }, { pinOverview: 'yes' }, { pinOverview: 1 }, { turnMeta: 'yes' }, { userBubbleTint: 'yes' }, { userBubblePreset: 'neon' }, { userBubbleColor: 'red' }, { userBubbleColor: '#123;color:red' }, { userBubbleStrength: 5 }, { userBubbleStrength: 105 }, { userBubbleStrength: 20.5 }, { sessionSearch: 'yes' }, { sidebarFolderDrop: 'yes' }, { sidebarFolderDropPin: 'yes' }, { composerQuotaWindow: '1d' }, { composerQuotaWindow: true }, { composerQuotaHaloWindow: '1d' }, { composerQuotaHaloTone: 'neon' }, { composerIndicatorTone: 'mono' }, { composerIndicatorCompact: 'yes' }, { composerQuota: 1 }, { composerWorkingBeamSpeed: 20 }, { composerWorkingBeamSpeed: 205 }, { composerWorkingBeamSpeed: 100.5 }, { composerWorkingBeamSpeed: '100' }, { sidebarRunningBeam: 'yes' }, { sidebarRunningBeamPalette: 'quota' }, { sidebarRunningBeamStyle: 'pulse' }, { sidebarRunningBeamStyle: 'orbit' }, { sidebarRunningBeamStyle: 123 }, { sidebarRunningBeamSpeed: 20 }, { sidebarRunningBeamSpeed: 205 }, { sidebarRunningBeamSpeed: 100.5 }, { sidebarRunningBeamSpeed: '100' }, { sidebarHideNativeSpinner: 1 }, { sidebarRunningGroup: 'on' }, { sidebarRunningGroupKeepUnread: 'on' }, { unknown: true }, { toString: false }, {language:'invalid'}, {overviewRange:'custom'}, {overviewRange:'invalid'}, {pricingMode:'batch'}, {pricingMode:true}, {tokenUnit:'metric'}, {tokenUnit:1}, {currency:'ZZZ'}, {currency:'cny'}, {cnyRate:7.2}, {accountViewMode:'grid'}, {accountQuotaWindow:'1h'}, {proxyUrl:'ftp://127.0.0.1:21'}, {proxyUrl:'http://127.0.0.1:7897;calc'}, {proxyBypass:'localhost"bad'}, {contextLimit:999999}, []]) assert.throws(() => store.set(value), /设置/);
     assert.equal(readFileSync(join(directory, 'settings.json'), 'utf8'), before);
     store.set(DEFAULT_SETTINGS); assert.deepEqual(store.get(), DEFAULT_SETTINGS);
     store.set({ compact: false, language: DEFAULT_SETTINGS.language === 'en' ? 'zh-CN' : 'en' });
@@ -237,11 +241,11 @@ test('detectSystemLanguage selects zh-CN, zh-TW, or en across BCP-47 and POSIX u
   assert.equal(detectSystemLanguage({ locale: 'C.UTF-8', env: { LANG: 'zh_CN.UTF-8' } }), 'zh-CN');
 });
 
-test('all twelve locale tags and POSIX locale names persist across settings stores', () => {
+test('all thirteen locale tags and POSIX locale names persist across settings stores', () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-locales-'));
   try {
     const store = createSettingsStore(dir);
-    for (const [tag, language] of Object.entries({'zh-CN':'zh-CN','zh-TW':'zh-TW','en-GB':'en','fr-FR':'fr','ja-JP':'ja','ko-KR':'ko','de-DE':'de','es-ES':'es','ru-RU':'ru','vi-VN':'vi','pt-BR':'pt-BR','tr-TR':'tr'})) {
+    for (const [tag, language] of Object.entries({'zh-CN':'zh-CN','zh-TW':'zh-TW','en-GB':'en','fr-FR':'fr','ja-JP':'ja','ko-KR':'ko','de-DE':'de','es-ES':'es','ru-RU':'ru','vi-VN':'vi','pt-BR':'pt-BR','tr-TR':'tr','th-TH':'th'})) {
       assert.equal(detectSystemLanguage({locale:tag}), language);
       assert.equal(detectSystemLanguage({env:{LC_MESSAGES:tag.replace('-', '_')+'.UTF-8'}}), language);
       store.set({language});
@@ -252,6 +256,8 @@ test('all twelve locale tags and POSIX locale names persist across settings stor
     assert.equal(detectSystemLanguage({env:{LANG:'pt_BR.UTF-8'}}), 'pt-BR');
     assert.equal(detectSystemLanguage({locale:'tr'}), 'tr');
     assert.equal(detectSystemLanguage({env:{LANG:'tr_TR.UTF-8'}}), 'tr');
+    assert.equal(detectSystemLanguage({locale:'th'}), 'th');
+    assert.equal(detectSystemLanguage({env:{LANG:'th_TH.UTF-8'}}), 'th');
     assert.equal(detectSystemLanguage({locale:'it_IT.UTF-8'}), 'en');
   } finally { rmSync(dir, {recursive:true, force:true}); }
 });
@@ -332,13 +338,13 @@ test('stripProxyUrlCredentials and exportSettingsPayload strip proxy auth and ex
   const beamInnerImport = sanitizeImportedSettings({
     format: SETTINGS_EXPORT_FORMAT,
     schemaVersion: 1,
-    settings: { sidebarRunningBeamStyle: 'pulse-inner' }
+    settings: { sidebarRunningBeamStyle: 'pulse-inner', currency: 'JPY' }
   });
-  assert.deepEqual(beamInnerImport.patch, { sidebarRunningBeamStyle: 'pulse-inner' });
+  assert.deepEqual(beamInnerImport.patch, { sidebarRunningBeamStyle: 'pulse-inner', currency: 'JPY' });
   const beamBadImport = sanitizeImportedSettings({
     format: SETTINGS_EXPORT_FORMAT,
     schemaVersion: 1,
-    settings: { sidebarRunningBeam: true, sidebarRunningBeamStyle: 'invalid-style', composerWorkingBeamSpeed: 10, sidebarRunningBeamSpeed: 250, tokenUnit: 'invalid', currency: 'EUR', cnyRate: 7.2, composerIndicatorTone: 'bright', composerQuotaHaloTone: 'rainbow', composerIndicatorCompact: 'yes', composerQuota: 1, composerQuotaWindow: '1d', pinOverview: 'yes' }
+    settings: { sidebarRunningBeam: true, sidebarRunningBeamStyle: 'invalid-style', composerWorkingBeamSpeed: 10, sidebarRunningBeamSpeed: 250, tokenUnit: 'invalid', currency: 'ZZZ', cnyRate: 7.2, composerIndicatorTone: 'bright', composerQuotaHaloTone: 'rainbow', composerIndicatorCompact: 'yes', composerQuota: 1, composerQuotaWindow: '1d', pinOverview: 'yes' }
   });
   assert.deepEqual(beamBadImport.patch, { sidebarRunningBeam: true });
   assert.deepEqual(beamBadImport.skippedKeys.sort(), ['cnyRate', 'composerIndicatorCompact', 'composerIndicatorTone', 'composerQuota', 'composerQuotaHaloTone', 'composerQuotaWindow', 'composerWorkingBeamSpeed', 'currency', 'pinOverview', 'sidebarRunningBeamSpeed', 'sidebarRunningBeamStyle', 'tokenUnit']);

@@ -301,6 +301,7 @@ test('Traditional Chinese (zh-TW) uses Taiwan IT terminology, converts UI string
   assert.equal(formatRelativeTime(0, 120000, 'zh-TW'), '2 分鐘前');
   assert.match(formatResetCountdown(7200000, 0, 'pt-BR'), /^Redefine em 2\s*h$/u);
   assert.match(formatResetCountdown(7200000, 0, 'tr'), /^Sıfırlanmasına 2\s*sa/u);
+  assert.match(formatResetCountdown(7200000, 0, 'th'), /^รีเซ็ตใน 2/u);
   assert.equal(formatResetCountdown(7200000, 0, 'zh-TW'), '2 小時後重置');
   const html=renderAuxPaneHtml({version:'2.13.1',language:'zh-TW'});
   assert.match(html,/<html lang="zh-TW">/);
@@ -611,8 +612,8 @@ test('every pack covers the native catalog, static UI calls, and sidebar menus',
   const basePatternRegexes = getLocalePack(packLanguages[0]).patterns.map(([pattern]) => pattern);
   const mismatchToastEn = 'Account switch failed: logged in as another account. Please re-login the target account.';
   const mismatchToastZh = '切号未生效：当前登录的仍是其他账号，已标记目标凭据失效，请重新登录目标账号。';
-  const WORKED_RE = /^(?:Worked for\b|用时(?:\s|$)|用時(?:\s|$)|Durée\s*:|作業時間(?:\s|$)|작업 시간(?:\s|$)|Bearbeitungszeit(?:\s|$)|Tiempo de trabajo(?:\s|$)|Время работы(?:\s|$)|Đã xử lý(?:\s|$)|Trabalhou por(?:\s|$)|Çalışma\s*:)/;
-  const UPDATES_RE = /(?:[\u00b7\u2022\-]\s*)?(\d+)\s+(?:updates?\b|条进度|條進度|étapes?\b|件の更新|개 업데이트|Aktualisierung(?:en)?\b|actualizaci[oó]n(?:es)?\b|обновлени\S*|cập nhật\b|atualiza\u00e7(?:\u00e3o|\u00f5es)|adım\b)/i;
+  const WORKED_RE = /^(?:Worked for\b|用时(?:\s|$)|用時(?:\s|$)|Durée\s*:|作業時間(?:\s|$)|작업 시간(?:\s|$)|Bearbeitungszeit(?:\s|$)|Tiempo de trabajo(?:\s|$)|Время работы(?:\s|$)|Đã xử lý(?:\s|$)|Trabalhou por(?:\s|$)|Çalışma\s*:|ทำงานไป(?:\s|$))/;
+  const UPDATES_RE = /(?:[\u00b7\u2022\-]\s*)?(\d+)\s+(?:updates?\b|条进度|條進度|étapes?\b|件の更新|개 업데이트|Aktualisierung(?:en)?\b|actualizaci[oó]n(?:es)?\b|обновлени\S*|cập nhật\b|atualiza\u00e7(?:\u00e3o|\u00f5es)|adım\b|อัปเดต)/i;
   for (const lang of packLanguages) {
     const pack = getLocalePack(lang);
     for (const key of nativeKeys) if (key && !/[\u3400-\u9fff]/u.test(key)) assert.ok(Object.hasOwn(pack.entries, key) && pack.entries[key]?.trim(), `${lang} entries parity: ${key}`);
@@ -680,6 +681,22 @@ test('every pack covers the native catalog, static UI calls, and sidebar menus',
       assert.match(t('You have used some of your weekly limit, it will fully refresh in 3 days, 11 hours.', 'tr'), /3 gün 11 saat/);
       const frPack = getLocalePack('fr');
       assert.equal(pack.months.length, frPack.months.length);
+    }
+    if (lang === 'th') {
+      assert.equal(pack.uiEntries['Worked for'], 'ทำงานไป');
+      assert.equal(t('Worked for', 'th'), 'ทำงานไป');
+      assert.equal(t('Worked for 8m 28s \u00b7 4 updates', 'th'), 'ทำงานไป 8 น. 28 วิ - 4 อัปเดต');
+      assert.equal(t('Resets in 3h 33m', 'th'), 'รีเซ็ตใน 3 ชม. 33 น.');
+      assert.match(t('You have used some of your weekly limit, it will fully refresh in 3 days, 11 hours.', 'th'), /3 วัน 11 ชั่วโมง/);
+      const frPack = getLocalePack('fr');
+      assert.equal(pack.months.length, frPack.months.length);
+    }
+    // Dynamic pricing header works for all 16 currencies across every pack without forbidden dots
+    for (const cur of ['USD', 'CNY', 'HKD', 'TWD', 'EUR', 'GBP', 'JPY', 'KRW', 'THB', 'SGD', 'CAD', 'AUD', 'BRL', 'TRY', 'VND', 'RUB']) {
+      const renderedPrice = ctx.__agyI18n.uiText(`每百万 Token 单价 (${cur})`, `Price per 1M tokens (${cur})`, lang);
+      assert.ok(renderedPrice.includes(`(${cur})`), `${lang} dynamic price header missing (${cur}): ${renderedPrice}`);
+      assert.notEqual(renderedPrice, `Price per 1M tokens (${cur})`, `${lang} dynamic price header untranslated for ${cur}`);
+      assert.doesNotMatch(renderedPrice, /[\u00b7\u2022\u2027\u30fb]/u, `${lang} forbidden dot in price header for ${cur}`);
     }
   }
 });
@@ -749,7 +766,7 @@ test('sidebar menu-only labels translate only inside menu contexts across all 12
     return lang === 'zh-TW' ? toZhTw(expectedZhCn[label]) : expectedZhCn[label];
   };
 
-  assert.deepEqual(SUPPORTED_LANGUAGES, ['zh-CN', 'zh-TW', 'en', 'fr', 'ja', 'ko', 'de', 'es', 'ru', 'vi', 'pt-BR', 'tr']);
+  assert.deepEqual(SUPPORTED_LANGUAGES, ['zh-CN', 'zh-TW', 'en', 'fr', 'ja', 'ko', 'de', 'es', 'ru', 'vi', 'pt-BR', 'tr', 'th']);
 
   const menuNodes = menuLabels.map(label => makeNode(label, '[role="menu"]'));
   const altMenuNodes = ['[role="menuitem"]', '[role="menuitemradio"]', '[role="listbox"]', 'label'].map(area => makeNode('Sort Projects', area));

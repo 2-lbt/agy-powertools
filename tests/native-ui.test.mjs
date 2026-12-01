@@ -5569,6 +5569,27 @@ test('duration carries >= 1h, tokens carry >= 1e9 to B and format zh 万/亿/萬
   assert.match(ringText, /1\.18B/);
   assert.match(ringText, /\$10\.50/);
   assert.match(compText, /Worked for 21h 53m 18s/);
+
+  // 5. Zero-decimal JPY & live multi-currency FX broadcast (JPY + THB) and Thai duration formatting
+  await capturedEnv.change({ language: 'th', tokenUnit: 'compact', currency: 'JPY' });
+  ringText = collectText(renderedByKind.get('ring'));
+  metaText = collectText(renderedByKind.get('turn-meta'));
+  assert.match(ringText, /21 ชม\. 53 น\. 18 วิ/);
+  assert.match(ringText, /¥1,575/);
+  assert.match(metaText, /¥0\.12/);
+  p.context.__agyPowertoolsSetFxRate(7.4, { CNY: 7.4, JPY: 160, THB: 35, EUR: 0.90 });
+  assert.equal(capturedEnv.fxRates().JPY, 160);
+  assert.equal(capturedEnv.fxRates().THB, 35);
+  ringText = collectText(renderedByKind.get('ring'));
+  metaText = collectText(renderedByKind.get('turn-meta'));
+  assert.match(ringText, /¥1,680/);
+  assert.match(metaText, /¥0\.13/);
+  await capturedEnv.change({ currency: 'THB' });
+  ringText = collectText(renderedByKind.get('ring'));
+  assert.match(ringText, /฿367\.50/);
+  await capturedEnv.change({ currency: 'EUR' });
+  ringText = collectText(renderedByKind.get('ring'));
+  assert.match(ringText, /€9\.45/);
   p.context.__agyPowertools.dispose();
 });
 

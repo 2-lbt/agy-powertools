@@ -1083,13 +1083,14 @@ test('createAiProvidersStore.resolveModelAsync resolves API-key providers, rejec
 // 3. lib/translator.mjs tests
 // ============================================================================
 
-test('mapTargetLang maps all 12 Powertools languages accurately for Google and Edge', () => {
+test('mapTargetLang maps all 13 Powertools languages accurately for Google and Edge', () => {
   assert.deepEqual(TRANSLATE_ENGINES, ['free', 'ai']);
   assert.deepEqual(mapTargetLang('zh-CN'), { lang: 'zh-CN', google: 'zh-CN', edge: 'zh-Hans', label: 'Simplified Chinese' });
   assert.deepEqual(mapTargetLang('zh-TW'), { lang: 'zh-TW', google: 'zh-TW', edge: 'zh-Hant', label: 'Traditional Chinese' });
   assert.deepEqual(mapTargetLang('pt-BR'), { lang: 'pt-BR', google: 'pt', edge: 'pt', label: 'Brazilian Portuguese' });
   assert.deepEqual(mapTargetLang('tr'), { lang: 'tr', google: 'tr', edge: 'tr', label: 'Turkish' });
-  for (const code of ['en', 'fr', 'ja', 'ko', 'de', 'es', 'ru', 'vi', 'tr']) {
+  assert.deepEqual(mapTargetLang('th'), { lang: 'th', google: 'th', edge: 'th', label: 'Thai' });
+  for (const code of ['en', 'fr', 'ja', 'ko', 'de', 'es', 'ru', 'vi', 'tr', 'th']) {
     const mapped = mapTargetLang(code);
     assert.equal(mapped.lang, code);
     assert.equal(mapped.google, code);
@@ -1102,6 +1103,8 @@ test('mapTargetLang maps all 12 Powertools languages accurately for Google and E
   assert.equal(mapTargetLang('pt_BR.UTF-8').edge, 'pt');
   assert.equal(mapTargetLang('tr-TR').google, 'tr');
   assert.equal(mapTargetLang('tr_TR.UTF-8').edge, 'tr');
+  assert.equal(mapTargetLang('th-TH').google, 'th');
+  assert.equal(mapTargetLang('th_TH.UTF-8').edge, 'th');
 });
 
 test('maskTechnicalMarkdown and unmaskTechnicalMarkdown are collision-free, preserve $& safely, and audit dropped tokens', () => {
@@ -1174,6 +1177,11 @@ test('shouldSkipTranslation skips empty, code-only, symbol-only, and same-langua
   assert.equal(shouldSkipTranslation('Yapılandırma kontrolü başarıyla tamamlandı.', 'en'), false);
   assert.equal(shouldSkipTranslation('Bu dosya ve komut kontrol edildi.', 'en'), false);
   assert.equal(shouldSkipTranslation("I've checked the proxy config carefully.", 'en'), true);
+
+  // Thai detection: skips Thai prose (even with technical acronyms), translates English/Chinese into Thai
+  assert.equal(shouldSkipTranslation('กำลังตรวจสอบการตั้งค่า API และ JSON สำหรับพร็อกซี', 'th'), true);
+  assert.equal(shouldSkipTranslation('Let us inspect the proxy settings carefully.', 'th'), false);
+  assert.equal(shouldSkipTranslation('กำลังตรวจสอบการตั้งค่าพร็อกซี', 'en'), false);
 });
 
 test('translateGoogleHtml, translateGoogleGtx, and translateMicrosoftEdge format requests properly and unescape HTML once', async () => {

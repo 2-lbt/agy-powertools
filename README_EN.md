@@ -2,7 +2,7 @@
   <img src="assets/logo.svg" width="72" height="72" alt="Agy Powertools Logo" />
   <h1>Agy Powertools</h1>
   <p><strong>Native enhancement plugin for Antigravity 2.0</strong></p>
-  <p>12 UI languages, context &amp; usage stats, compact layout, session branching &amp; editing, multi-account switching, no-TUN proxy, multi-device sync, SSH &amp; WSL2 support</p>
+  <p>13 UI languages, context &amp; usage stats, compact layout, session branching &amp; editing, multi-account switching, no-TUN proxy, multi-device sync, SSH &amp; WSL2 support</p>
   <!-- plugin-badges:start -->
   <p>
     <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
@@ -77,13 +77,13 @@
     </td>
   </tr>
   <tr>
-    <th>Categorized Settings &amp; 12 Languages</th>
+    <th>Categorized Settings &amp; 13 Languages</th>
     <th>No-TUN Proxy &amp; Auto-Detect (Off by default)</th>
   </tr>
   <tr>
     <td>
-      <img src="docs/images/card-settings.png" alt="Categorized settings and 12 UI languages" width="100%" />
-      <p>Six categorized tabs with cross-category live search, 12 interface languages, local font and weight controls, compact layout, and user bubble tinting.</p>
+      <img src="docs/images/card-settings.png" alt="Categorized settings and 13 UI languages" width="100%" />
+      <p>Six categorized tabs with cross-category live search, 13 interface languages, local font and weight controls, compact layout, and user bubble tinting.</p>
     </td>
     <td>
       <img src="docs/images/card-proxy.png" alt="No-TUN application proxy with auto-detection" width="100%" />
@@ -105,9 +105,9 @@
 
 ## Features
 
-- **12 UI languages**: Supports Simplified/Traditional Chinese, English, French, Japanese, Korean, German, Spanish, Russian, Vietnamese, Brazilian Portuguese, and Turkish across menus, dialogs, settings, and Swarm panels while leaving chat text and code blocks untouched; supports hot-reloading `custom-i18n.json`.
+- **13 UI languages**: Supports Simplified/Traditional Chinese, English, French, Japanese, Korean, German, Spanish, Russian, Vietnamese, Brazilian Portuguese, Turkish, and Thai across menus, dialogs, settings, and Swarm panels while leaving chat text and code blocks untouched; supports hot-reloading `custom-i18n.json`.
 - **Context, speed, and dual-ring quota**: Adds a context usage ring (category breakdown, step cache reuse, compaction count, and Orchestrator per-model bars), a speed dial (14-request throughput sparkline, TTFT, and estimated session cost), and an optional concentric `5h + Weekly` quota indicator next to the composer, with muted-gray and icon-only styles.
-- **Local usage dashboard and multi-device sync**: Adds a `Powertools` sidebar page (and optional titlebar quick popover) combining Desktop and `agy` CLI usage, with a 53-week heatmap, compaction accounting, short-interval cache drop flags, one-click error copy, USD/CNY live exchange rates, and optional shared-folder or SSH multi-device aggregation (never syncing chat bodies).
+- **Local usage dashboard and multi-device sync**: Adds a `Powertools` sidebar page (and optional titlebar quick popover) combining Desktop and `agy` CLI usage, with a 53-week heatmap, compaction accounting, short-interval cache drop flags, one-click error copy, 16 global display currencies with live exchange rates, and optional shared-folder or SSH multi-device aggregation (never syncing chat bodies).
 - **Compact layout, stage updates, and full-text search**: Tightens line height and spacing while keeping your client font size; reports short progress updates during multi-step tool runs and folds them into the top duration header when finished; extends the native search picker to match message bodies, code blocks, and commands.
 - **Session branching, inline editing, and input helpers**: Fork a new chat from any reply or menu with full history preserved (including subagent sessions); edit sent messages in place via the native composer; supports auto-attaching long pasted text as `.txt` (off by default), converting >20 MB drops to native file mentions, folder-drop project creation, and a dynamic file context menu with **Open with >** (`#L:C` jump).
 - **Overview progress and taskbar unread badges**: Parses native step checklists in Overview with a 3D particle orb, 20-dot progress bar, collapsible quotas, narrow-window pinning, and single-line subagent stats; shows `(N)` unread counts in the window title when background chats finish.
@@ -188,7 +188,7 @@ Every option applies live across the 6 categorized tabs in **Powertools -> Setti
 | Setting | Default | Description |
 | --- | --- | --- |
 | Enable Powertools | On | Master switch; pauses all UI enhancements while keeping saved settings |
-| Language | System locale | Choose from 12 interface languages |
+| Language | System locale | Choose from 13 interface languages |
 | Local font and weight | Client defaults | Search local fonts and set independent font weight (built-in terminal keeps client font) |
 | Compact layout | On | Tightens line height (`1.4`), block spacing, and tool rows while keeping client font size |
 | Tint user message bubbles | Off | Adds tint and border to user bubbles (Accent, 5 presets, custom color, `10%-100%` blend slider) |
@@ -212,7 +212,7 @@ Every option applies live across the 6 categorized tabs in **Powertools -> Setti
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| Cost basis / Token unit / Currency | Standard / `K/M/B` / `USD` | Switch standard/promo rates, international/Chinese units, and USD/CNY with live exchange rates |
+| Cost basis / Token unit / Currency | Standard / `K/M/B` / `USD` | Switch standard/promo rates, international/Chinese units, and 16 global display currencies (USD, CNY, HKD, TWD, EUR, GBP, JPY, KRW, THB, and more) with live exchange rates |
 | Context ring / Speed & statistics | On | Context breakdown ring and speed dial (with throughput sparkline), supporting muted and icon-only modes |
 | Composer quota indicator | Off | Displays active model quota beside the context ring (`Auto`, `5h`, `Weekly`, or concentric `5h + Weekly`) |
 | Task progress / Show quota in Overview | On / Off | 3D particle orb (individually toggleable), 20-dot bar, live step checklist, and collapsible quota section in Overview |
