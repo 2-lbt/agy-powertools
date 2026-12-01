@@ -12598,6 +12598,9 @@ test('Issue #237: native-host quota.observe wires settings.syncSharedQuotaPool f
       async send(method, params) {
         if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame' } } };
         if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script' };
+        if (method === 'Runtime.evaluate' && params?.expression?.includes('navigator.userAgent')) {
+          return { result: { value: { ua: 'Antigravity/2.36.0', isHub: true, sshKind: '', sshHost: '', title: 'Antigravity' } } };
+        }
         if (params?.expression?.startsWith('globalThis.__agyPowertoolsReceive?.(')) {
           vm.runInNewContext(params.expression, { __agyPowertoolsReceive: (_id, data) => { lastReply = JSON.parse(JSON.stringify(data)); } });
         }
