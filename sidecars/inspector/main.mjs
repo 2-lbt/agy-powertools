@@ -171,6 +171,7 @@ if (isDirectRun) {
       const prev = settings.get();
       const nextPatch = patch && typeof patch === 'object' && !Array.isArray(patch) ? { ...patch } : patch;
       if (
+        Object.hasOwn(DEFAULT_SETTINGS, 'betaSidebarTitleTranslateSince') &&
         nextPatch &&
         nextPatch.betaSidebarTitleTranslate === true &&
         !prev.betaSidebarTitleTranslate &&

@@ -275,3 +275,23 @@ test('the first canceled request still supplies a client context estimate', t =>
   assert.equal(context.maxTokens, 512000);
   assert.deepEqual(context.models.map(m => [m.fullName, m.isCurrent, m.usedTokens]), [[neon, true, 12000]]);
 });
+
+test('parseSessionData exposes database workspace metadata when trajectory_metadata_blob is present', t => {
+  const root = mkdtempSync(join(process.cwd(), '.agy-test-workspace-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const logs = join(root, 'brain', 'ws-conv', '.system_generated', 'logs');
+  mkdirSync(logs, { recursive: true });
+  mkdirSync(join(root, 'conversations'));
+  writeFileSync(join(logs, 'transcript.jsonl'), JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: 'hi' }) + '\n');
+  const db = new DatabaseSync(join(root, 'conversations', 'ws-conv.db'));
+  try {
+    db.exec('CREATE TABLE gen_metadata(idx INTEGER PRIMARY KEY, data BLOB); CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB); CREATE TABLE trajectory_metadata_blob(id TEXT PRIMARY KEY, data BLOB);');
+    const wsUri = 'file:///D:/projects/demo-repo';
+    const wsBlob = field(1, field(1, wsUri));
+    db.prepare("INSERT INTO trajectory_metadata_blob(id, data) VALUES ('main', ?)").run(wsBlob);
+  } finally {
+    db.close();
+  }
+  const parsed = parseSessionData('ws-conv', { appDataDir: root, includeSessions: false });
+  assert.deepEqual(parsed.workspace, { name: 'demo-repo', path: 'D:/projects/demo-repo' });
+});

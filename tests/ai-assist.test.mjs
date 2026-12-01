@@ -1141,6 +1141,16 @@ test('maskTechnicalMarkdown and unmaskTechnicalMarkdown are collision-free, pres
   assert.equal(audited.ok, false);
   assert.equal(audited.missing.length, 1);
   assert.equal(audited.missing[0].placeholder, tokens[0].placeholder);
+
+  // CRLF line endings must close fenced code blocks and match horizontal rules properly
+  const crlfSample = 'Before block.\r\n```js\r\nconst x = 1;\r\n```\r\n---\r\nAfter block prose.';
+  const crlfRes = maskTechnicalMarkdown(crlfSample);
+  assert.ok(crlfRes.masked.includes('Before block.'), 'prose before CRLF fence stays translatable');
+  assert.ok(crlfRes.masked.includes('After block prose.'), 'prose after CRLF closing fence must not be swallowed');
+  assert.equal(crlfRes.masked.includes('const x = 1'), false);
+  assert.equal(crlfRes.tokens.filter(t => t.kind === 'fenced-code').length, 1);
+  assert.equal(crlfRes.tokens.filter(t => t.kind === 'hr').length, 1);
+  assert.equal(unmaskTechnicalMarkdown(crlfRes.masked, crlfRes.tokens).text, crlfSample);
 });
 
 test('shouldSkipTranslation skips empty, code-only, symbol-only, and same-language text while translating foreign text', () => {

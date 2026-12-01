@@ -5976,3 +5976,25 @@ test('Issue #225: unified Settings typography keeps sub-settings and slider labe
   tree = ui.renderSettings();
   assert.ok(ui.findAll(tree, n => n.props?.className === 'pt-proxy-field-label').length >= 2);
 });
+
+test('createAccountsStore preserves availableModels across reload for auto-switch capability filtering', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-accounts-models-'));
+  try {
+    const vault = createFakeVault({ 'gemini:antigravity': 'token-A' });
+    const store1 = createAccountsStore(dir, { vault });
+    store1.syncActive({
+      email: 'alpha@example.com',
+      name: 'Alpha',
+      tier: { id: 'g1-pro-tier', name: 'Google AI Pro' },
+      availableModels: ['Gemini 4 Carbon (High)', 'Claude Opus 5.5', 'Gemini 4 Carbon (High)']
+    });
+
+    // Reload from disk via a fresh store instance
+    const store2 = createAccountsStore(dir, { vault });
+    const listed = store2.list();
+    assert.equal(listed.accounts.length, 1);
+    assert.deepEqual(listed.accounts[0].availableModels, ['Gemini 4 Carbon (High)', 'Claude Opus 5.5']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -1344,3 +1344,64 @@ test('runCodexExec inactivity watchdog keeps active streaming runs alive past id
     tmp.clean();
   }
 });
+
+test('listCodexModels escalates app-server SIGTERM to SIGKILL after timeout when child ignores SIGTERM', async () => {
+  clearCodexCaches();
+  const tmp = makeTempDir('agy-codex-sigkill-');
+  let keepAlive = null;
+  try {
+    const signals = [];
+    const fakeBin = join(tmp.dir, 'codex-stub');
+    const res = await listCodexModels({
+      force: true,
+      home: tmp.dir,
+      timeoutMs: 30,
+      spawnFn: (_bin, args) => {
+        const child = new EventEmitter();
+        child.stdout = new PassThrough();
+        child.stderr = new PassThrough();
+        child.stdin = new PassThrough();
+        child.exitCode = null;
+        child.signalCode = null;
+        child.killed = false;
+        if (args[0] === 'app-server') {
+          // Keep a ref'd handle simulating a live hung OS process so Node 22 does not exit before unref'd timeoutTimer fires.
+          keepAlive = setTimeout(() => {}, 10_000);
+          child.kill = sig => {
+            signals.push(sig);
+            child.killed = true;
+            if (sig === 'SIGKILL') {
+              clearTimeout(keepAlive);
+              keepAlive = null;
+              child.signalCode = sig;
+              child.emit('exit', null, sig);
+              child.emit('close', null, sig);
+            }
+          };
+        } else {
+          // debug models probe fails immediately
+          setImmediate(() => {
+            child.exitCode = 1;
+            child.emit('close', 1);
+          });
+        }
+        return child;
+      },
+      detectFn: async () => ({
+        available: true,
+        path: fakeBin,
+        version: '0.171.0',
+        source: 'codex-cli',
+        fromPath: true,
+        hasCodexHome: false
+      })
+    });
+    assert.equal(res.available, true);
+    assert.deepEqual(signals, ['SIGTERM']);
+    await new Promise(r => setTimeout(r, 320));
+    assert.deepEqual(signals, ['SIGTERM', 'SIGKILL']);
+  } finally {
+    if (keepAlive) clearTimeout(keepAlive);
+    tmp.clean();
+  }
+});
