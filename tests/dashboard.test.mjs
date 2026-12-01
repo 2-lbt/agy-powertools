@@ -292,6 +292,35 @@ test('weeklyQuota resolves exact native reset windows, per-pool cycle boundaries
   assert.equal(placeholderUnstarted.resetTimeMs, null);
 });
 
+test('weekly quota can apply the active account window to requests from every account', () => {
+  const day = 86_400_000;
+  const now = 10 * day;
+  const alice = 'alice@example.com';
+  const bob = 'bob@example.com';
+  const groups = resetTimeMs => [{ buckets: [{ bucketId: 'gemini-weekly', remainingFraction: 0.5, resetTimeMs }] }];
+  const options = {
+    account: { groups: groups(15 * day) },
+    activeEmail: alice,
+    email: alice,
+    accounts: { accounts: [{ email: bob, groups: groups(12 * day) }] }
+  };
+  const requests = [
+    { id: 'alice-current', model: 'Gemini Carbon', accountEmail: alice, timestampMs: 8 * day },
+    { id: 'bob-current', model: 'Gemini Carbon', accountEmail: bob, timestampMs: 9 * day },
+    { id: 'bob-earlier', model: 'Gemini Carbon', accountEmail: bob, timestampMs: 7 * day }
+  ];
+  const all = dateRange('weeklyQuota', now, { ...options, filterByEmail: false });
+  assert.equal(all.start, 8 * day);
+  assert.equal(all.resetTimeMs, 15 * day);
+  assert.deepEqual(summarizeRequests(requests, all).requests.map(r => r.id), ['alice-current', 'bob-current']);
+
+  const onlyAlice = resolveWeeklyQuotaWindow({ ...options, now });
+  assert.deepEqual(summarizeRequests(requests, onlyAlice).requests.map(r => r.id), ['alice-current']);
+  const onlyBob = resolveWeeklyQuotaWindow({ ...options, now, email: bob });
+  assert.equal(onlyBob.start, 5 * day);
+  assert.deepEqual(summarizeRequests(requests, onlyBob).requests.map(r => r.id), ['bob-current', 'bob-earlier']);
+});
+
 test('weekly quota totals use separate Gemini, third-party and Argon billing boundaries', () => {
   const day = 86400000, now = 10 * day;
   const quotaSamples = ['gemini-weekly', '3p-weekly', 'argon-weekly'].map((bucketId, i) => ({ bucketId, resetTimeMs: now + (3 + i) * day }));

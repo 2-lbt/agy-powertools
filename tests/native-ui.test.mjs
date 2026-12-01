@@ -7496,7 +7496,7 @@ test('Settings Advanced 6th category tab renders inline Beta tags, dropdowns, cu
   panels.dispose();
 });
 
-test('MultiDeviceSyncSection skips loadSyncStatus while disabled, loads on demand when enabled, runs sync, and Overview/EventTable filter by device', async () => {
+test('MultiDeviceSyncSection skips loadSyncStatus while disabled, loads on demand when enabled, runs sync, and Overview/EventTable filter by device', async t => {
   const i18nSrc = readFileSync('lib/native-i18n.js', 'utf8');
   const dashboardSrc = readFileSync('lib/dashboard.mjs', 'utf8').replaceAll('export function', 'function');
   const panelsSrc = readFileSync('lib/native-panels.js', 'utf8');
@@ -7838,6 +7838,33 @@ test('MultiDeviceSyncSection skips loadSyncStatus while disabled, loads on deman
   assert.equal(collectAllByTestId(reqTree, 'agy-request-device').length, 0);
   assert.match(collectText(findByTestId(reqTree, 'agy-requests-table')), /Gemini 4 Neon/);
   assert.doesNotMatch(collectText(findByTestId(reqTree, 'agy-requests-table')), /Gemini 4 Carbon/);
+
+  await t.test('Overview weekly quota counts all accounts within the active account window', () => {
+    const day = 86_400_000;
+    dashboardData.quotaSamples = [{ bucketId: 'gemini-weekly', resetTimeMs: now + 6 * day }];
+    dashboardData.requests[1].accountEmail = 'peer@example.com';
+    dashboardData.requests.push(
+      { ...dashboardData.requests[1], id: 'peer-before-window', model: 'Gemini 4 Hydrogen', timestampMs: now - 2 * day },
+      { ...dashboardData.requests[0], id: 'unattributed', model: 'Gemini 4 Argon', accountEmail: '' }
+    );
+    ovTree = renderOverview();
+    findByTestId(ovTree, 'agy-range-weeklyQuota').props.onClick();
+    ovTree = renderOverview();
+    findByTestId(ovTree, 'agy-overview-account-filter-all').props.onClick();
+    const modelRows = () => {
+      const table = findByTestId(renderOverview(), 'agy-model-statistics');
+      const body = collectByType(table, 'tbody')[0];
+      return collectByType(body, 'tr').map(row => {
+        const [model, count] = collectByType(row, 'td');
+        return [collectText(model).trim(), collectText(count).trim()];
+      }).sort();
+    };
+    assert.deepEqual(modelRows(), [['gemini-4-argon', '1'], ['gemini-4-carbon', '1'], ['gemini-4-neon', '1']]);
+
+    ovTree = renderOverview();
+    findByTestId(ovTree, 'agy-overview-account-filter-user@example.com').props.onClick();
+    assert.deepEqual(modelRows(), [['gemini-4-carbon', '1']]);
+  });
 
   panels.dispose();
 });
