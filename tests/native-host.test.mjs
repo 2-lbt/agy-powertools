@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -10,7 +10,7 @@ import { startNativeIntegration } from '../lib/native-host.mjs';
 const origin = 'https://127.0.0.1:54999';
 const fileMethods = ['open', 'openWithList', 'openWith', 'reveal', 'copy', 'path', 'attach'];
 
-async function startHost(t, { evaluateProbe, platform = process.platform, env = {} }) {
+async function startHost(t, { evaluateProbe, platform = process.platform, env = {}, options = {} }) {
   const dataDir = mkdtempSync(join(tmpdir(), 'agy-host-security-'));
   const portFile = join(dataDir, 'DevToolsActivePort');
   const localFile = join(dataDir, 'Downloads sample.png');
@@ -27,10 +27,10 @@ async function startHost(t, { evaluateProbe, platform = process.platform, env = 
   const createContext = () => receive({ method: 'Runtime.executionContextCreated', params: { context: {
     id: contextId, origin, auxData: { isDefault: true, frameId: 'frame' }
   } } });
-  const rpc = async (method, uri = pathToFileURL(localFile).href) => {
+  const rpc = async (method, uri = pathToFileURL(localFile).href, params = {}) => {
     const id = ++requestId;
     await receive({ method: 'Runtime.bindingCalled', params: {
-      name: '__agyPowertoolsHost', executionContextId: contextId, payload: JSON.stringify({ id, method, uri })
+      name: '__agyPowertoolsHost', executionContextId: contextId, payload: JSON.stringify({ id, method, uri, ...params })
     } });
     return replies.get(id);
   };
@@ -38,6 +38,7 @@ async function startHost(t, { evaluateProbe, platform = process.platform, env = 
     dataDir, portFile, platform, env, wsl: false,
     settings: { get: () => ({ enabled: true, fileContextMenu: true }) },
     parseSessionData: () => ({}),
+    ...options,
     onStatus() {},
     discover: async () => [],
     connect: async () => ({
@@ -66,7 +67,7 @@ async function startHost(t, { evaluateProbe, platform = process.platform, env = 
   });
   await host.ready;
   return {
-    host, calls, localFile, rpc, isClosed: () => closed,
+    host, calls, dataDir, localFile, rpc, isClosed: () => closed,
     async navigate() {
       await receive({ method: 'Runtime.executionContextsCleared' });
       contextId += 1;
@@ -74,6 +75,64 @@ async function startHost(t, { evaluateProbe, platform = process.platform, env = 
     }
   };
 }
+
+test('local state revises cached pricing at UTC midnight and sends settings changes without reparsing', async t => {
+  const appDataDir = mkdtempSync(join(tmpdir(), 'agy-host-state-'));
+  const previous = process.env.ANTIGRAVITY_APP_DATA_DIR;
+  process.env.ANTIGRAVITY_APP_DATA_DIR = appDataDir;
+  t.after(() => {
+    if (previous === undefined) delete process.env.ANTIGRAVITY_APP_DATA_DIR;
+    else process.env.ANTIGRAVITY_APP_DATA_DIR = previous;
+    rmSync(appDataDir, { recursive: true, force: true });
+  });
+  const conversationId = 'conv-state';
+  const logs = join(appDataDir, 'brain', conversationId, '.system_generated', 'logs');
+  mkdirSync(logs, { recursive: true });
+  writeFileSync(join(logs, 'transcript.jsonl'), '{}\n');
+
+  const promoTime = Date.parse('2026-11-30T23:59:59Z');
+  t.mock.timers.enable({ apis: ['Date'], now: promoTime });
+  let settings = { enabled: true, pricingMode: 'promo', language: 'en' };
+  const request = { model: 'Gemini 4 Argon (High)', inputTokens: 1_000_000 };
+  let parses = 0;
+  const { rpc, dataDir } = await startHost(t, {
+    evaluateProbe: () => ({ result: { value: { isHub: true } } }),
+    options: {
+      settings: { get: () => ({ ...settings }) },
+      parseSessionData(id) {
+        parses++;
+        return { conversationId: id, requests: [request, { ...request, timestampMs: promoTime }] };
+      }
+    }
+  });
+  const state = knownRev => rpc('state', undefined, { conversationId, knownRev });
+  const first = await state();
+  assert.equal(first.costUsd, 4);
+  assert.equal(parses, 1);
+  assert.equal((await state(first.stateRev)).unchanged, true);
+
+  settings = { ...settings, language: 'zh-CN' };
+  const updated = await state(first.stateRev);
+  assert.equal(updated.settings.language, 'zh-CN');
+  assert.equal(updated.costUsd, 4);
+  assert.notEqual(updated.stateRev, first.stateRev);
+  assert.equal(parses, 1);
+  assert.equal((await state(updated.stateRev)).unchanged, true);
+
+  t.mock.timers.tick(1000);
+  const nextDay = await state(updated.stateRev);
+  assert.equal(nextDay.costUsd, 6);
+  assert.notEqual(nextDay.stateRev, updated.stateRev);
+  assert.equal(parses, 2);
+
+  writeFileSync(join(dataDir, 'pricing.json'), JSON.stringify({
+    rates: [{ model: 'gemini-4-argon', input: 7, cache: 0, output: 0 }]
+  }));
+  const newPricing = await state(nextDay.stateRev);
+  assert.equal(newPricing.costUsd, 14);
+  assert.notEqual(newPricing.stateRev, nextDay.stateRev);
+  assert.equal((await state(newPricing.stateRev)).unchanged, true);
+});
 
 test('CDP retries the hub probe before installing its binding and preserves local attachment after navigation', async t => {
   let probes = 0;

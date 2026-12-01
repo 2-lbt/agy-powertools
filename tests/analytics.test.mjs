@@ -490,7 +490,7 @@ test('usageDashboard persists db-events-cache incrementally, purges deleted DBs,
     const dbCachePath = join(profile, 'plugin_data', 'agy-powertools', 'db-events-cache.json');
     assert.equal(existsSync(dbCachePath), true);
     const savedInitial = JSON.parse(readFileSync(dbCachePath, 'utf8'));
-    assert.equal(savedInitial.version, 3);
+    assert.equal(savedInitial.version, 4);
     assert.deepEqual(Object.keys(savedInitial.files).sort(), ['conv-a.db', 'conv-b.db']);
 
     // Same size & same pinned mtime: maxAgeMs:0 skips 30s summary cache but reuses unchanged DB cache
@@ -537,7 +537,7 @@ test('usageDashboard hydrates from valid db-events-cache across cold key switche
     const dbCachePath = join(pluginDataDir, 'db-events-cache.json');
 
     writeFileSync(dbCachePath, JSON.stringify({
-      version: 3,
+      version: 4,
       files: {
         'conv-cold.db': {
           stamp,
@@ -599,7 +599,7 @@ test('usageDashboard hardens db-events-cache against unsafe keys, malformed even
 
     // 1. Unsafe path-traversal key (../evil.db), malformed event missing retryErrors, and stale buffered-tail speed
     writeFileSync(dbCachePath, JSON.stringify({
-      version: 3,
+      version: 4,
       files: {
         '../evil.db': {
           stamp: '1:1|',
@@ -1007,7 +1007,7 @@ test('CHECKPOINT (step_type=23) compaction classification, enum resolution, fork
   }
 });
 
-test('workspace metadata extraction handles file/vscode-remote URIs, Windows paths, malformed protobuf, checkpoints, and v2-to-v3 cache rescan', async () => {
+test('workspace metadata extraction handles file/vscode-remote URIs, Windows paths, malformed protobuf, checkpoints, and legacy cache rescan', async () => {
   const { parseWorkspaceUri, decodeWorkspaceMetadata } = await import('../lib/database.mjs');
   const { distributionProjects, projectIdentity, summarizeProjects } = await import('../lib/analytics.mjs');
 
@@ -1139,12 +1139,12 @@ test('workspace metadata extraction handles file/vscode-remote URIs, Windows pat
     mkdirSync(pluginDataDir, { recursive: true });
     const dbCachePath = join(pluginDataDir, 'db-events-cache.json');
     writeFileSync(dbCachePath, JSON.stringify({
-      version: 2,
+      version: 3,
       files: {
         'conv-proj.db': {
           stamp: stampOf(dbWithMeta),
           events: [{
-            id: 'stale-v2-cached-event',
+            id: 'stale-v3-cached-event',
             conversationId: 'conv-proj',
             timestampMs: sec * 1000,
             model: 'Gemini 4 Carbon (High)',
@@ -1159,10 +1159,10 @@ test('workspace metadata extraction handles file/vscode-remote URIs, Windows pat
       }
     }));
 
-    // Force cold load from disk cache; v2 must be rejected so SQLite rescans and populates project metadata
+    // Cold load must reject the previous event cache and rescan SQLite.
     usageDashboard(otherProfile, { includeCli: false });
     const dash = usageDashboard(profile, { includeCli: false, maxAgeMs: 0 });
-    assert.equal(dash.requests.some(r => r.id === 'stale-v2-cached-event'), false, 'v2 cache must invalidate automatically on upgrade to v3');
+    assert.equal(dash.requests.some(r => r.id === 'stale-v3-cached-event'), false);
 
     const genEvt = dash.requests.find(r => r.id === 'req-proj-1');
     const cpEvt = dash.requests.find(r => r.id === 'req-proj-cp');
@@ -1186,9 +1186,9 @@ test('workspace metadata extraction handles file/vscode-remote URIs, Windows pat
     assert.equal(distributionProjects(projStats, 5).length, 2);
     assert.equal(projectIdentity(genEvt).id, '/work/projects/demo-repo');
 
-    // Verify persisted disk cache upgraded to version 3 with project fields intact
+    // Verify that the rebuilt cache retains project fields.
     const persisted = JSON.parse(readFileSync(dbCachePath, 'utf8'));
-    assert.equal(persisted.version, 3);
+    assert.equal(persisted.version, 4);
     assert.equal(persisted.files['conv-proj.db'].events[0].projectName, 'demo-repo');
     assert.equal(persisted.files['conv-proj.db'].events[0].projectPath, '/work/projects/demo-repo');
     assert.equal(readDatabase(profile, 'conv-legacy', { force: true }).workspace, null);

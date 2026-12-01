@@ -73,8 +73,8 @@ function fixture(t, steps, seed, { withPayload = false } = {}) {
   mkdirSync(join(root, 'conversations'));
   const transcript = join(logs, 'transcript.jsonl');
   const parse = (count = steps.length, execution) => {
-    writeFileSync(transcript, steps.slice(0, count).map(([step_index, type, content, model]) => JSON.stringify({
-      step_index, type, content, model, created_at: new Date((epoch + step_index) * 1000).toISOString()
+    writeFileSync(transcript, steps.slice(0, count).map(([step_index, type, content, model, usage]) => JSON.stringify({
+      step_index, type, content, model, created_at: new Date((epoch + step_index) * 1000).toISOString(), ...usage
     })).join('\n'));
     return parseSessionData('compact', { appDataDir: root, includeSessions: false, execution });
   };
@@ -87,10 +87,13 @@ function fixture(t, steps, seed, { withPayload = false } = {}) {
       }
       const step = db.prepare('INSERT INTO steps (idx, step_type, status, metadata) VALUES (?, ?, 3, ?)');
       const gen = db.prepare('INSERT INTO gen_metadata VALUES (?, ?)');
-      const contextGen = (idx, { used, refs = [], usage = [], error = '' }) => {
+      const contextGen = (idx, { used = 0, refs = [], usage = [], error = '', model = neon, ttft, stream, executionId = '' }) => {
         const context = pack(uint(1, used), uint(4, 512000));
-        const chat = pack(field(21, neon), field(9, field(10, context)), ...(usage.length ? [field(4, pack(...usage))] : []));
-        gen.run(idx, pack(field(1, chat), ...refs.map(ref => uint(2, ref)), ...(error ? [field(5, error)] : [])));
+        const chat = pack(field(21, model), field(9, field(10, context)),
+          ...(usage.length ? [field(4, pack(...usage))] : []),
+          ...(ttft == null ? [] : [field(11, uint(1, ttft))]),
+          ...(stream == null ? [] : [field(12, uint(1, stream))]));
+        gen.run(idx, pack(field(1, chat), ...refs.map(ref => uint(2, ref)), field(4, executionId), ...(error ? [field(5, error)] : [])));
       };
       const chat = (idx, model = neon, refs = [idx], modelEnum = 1532) => {
         step.run(idx, 15, pack(time(idx), end(idx + 5)));
@@ -113,6 +116,80 @@ function fixture(t, steps, seed, { withPayload = false } = {}) {
   write(seed, true);
   return Object.assign(parse, { write });
 }
+
+test('session token totals use SQLite requests, including unnamed input-only and cache-only generations', t => {
+  const steps = [
+    [0, 'USER_INPUT', 'prompt'],
+    [1, 'PLANNER_RESPONSE', 'reply', neon, { input_tokens: 2, cache_read_tokens: 1, output_tokens: 3 }]
+  ];
+  const parsed = fixture(t, steps, ({ chat, contextGen, checkpoint }) => {
+    chat(1);
+    contextGen(2, { model: '', usage: [uint(2, 50)] });
+    contextGen(3, { model: '', usage: [uint(5, 100)] });
+    checkpoint(4, { input: 50, cache: 200, output: 100 });
+  })();
+  const { totalTokens, inputTokens, cacheReadTokens, outputTokens, cacheHitPercent } = parsed.telemetry;
+  assert.equal(parsed.turns[0].inputTokens, 100);
+  assert.equal(parsed.requests.length, 4);
+  assert.equal(parsed.requests.filter(r => r.status === 'recorded' && !r.model).length, 2);
+  assert.deepEqual({ totalTokens, inputTokens, cacheReadTokens, outputTokens, cacheHitPercent }, {
+    totalTokens: 1800, inputTokens: 200, cacheReadTokens: 1200, outputTokens: 400, cacheHitPercent: 85.7
+  });
+
+  const fallback = fixture(t, steps, ({ contextGen }) => contextGen(1, { refs: [1] }))();
+  assert.equal(fallback.requests.length, 1);
+  assert.equal(fallback.telemetry.totalTokens, 6);
+  assert.equal(fallback.telemetry.inputTokens, 2);
+  assert.equal(fallback.telemetry.cacheReadTokens, 1);
+  assert.equal(fallback.telemetry.outputTokens, 3);
+  assert.equal(fallback.telemetry.cacheHitPercent, 33.3);
+});
+
+test('session error count matches all linked steps and uses conservative text matching for step-less failures', t => {
+  const parsed = fixture(t, [
+    [0, 'USER_INPUT', 'first prompt'],
+    [1, 'PLANNER_RESPONSE', 'reply'],
+    [2, 'ERROR_MESSAGE', 'first wrapped message'],
+    [3, 'ERROR_MESSAGE', 'second wrapped message'],
+    [4, 'ERROR_MESSAGE', 'Error:   QUOTA exceeded'],
+    [5, 'ERROR_MESSAGE', 'quota exceeded'],
+    [6, 'ERROR_MESSAGE', 'connection reset'],
+    [7, 'ERROR_MESSAGE', 'ambiguous'],
+    [8, 'ERROR_MESSAGE', 'transcript only'],
+    [10, 'USER_INPUT', 'second prompt'],
+    [11, 'ERROR_MESSAGE', 'connection reset'],
+    [12, 'ERROR_MESSAGE', 'ambiguous']
+  ], ({ contextGen }) => {
+    contextGen(1, { refs: [1, 2, 3], error: 'provider error', executionId: 'first' });
+    contextGen(2, { error: 'quota exceeded' });
+    contextGen(3, { error: 'connection reset', executionId: 'first' });
+    contextGen(4, { error: 'ambiguous' });
+    contextGen(5, { error: 'database only' });
+  })();
+  assert.equal(parsed.requests.find(r => r.error === 'provider error').stepIndex, 1);
+  assert.equal(parsed.requests.filter(r => r.error).length, 5);
+  assert.equal(parsed.errors.length, 9);
+  assert.equal(parsed.telemetry.errorCount, 10);
+});
+
+test('session model time includes non-streamed generations and checkpoints, with separate stream performance', t => {
+  const parsed = fixture(t, [
+    [0, 'USER_INPUT', 'prompt'],
+    [1, 'PLANNER_RESPONSE', 'reply']
+  ], ({ contextGen, checkpoint }) => {
+    contextGen(1, { refs: [1], usage: [uint(3, 200)], ttft: 2, stream: 4 });
+    contextGen(2, { usage: [uint(3, 500)], ttft: 9, stream: 0 });
+    contextGen(3, { usage: [uint(3, 100)], stream: 2 });
+    contextGen(4, { error: 'failed after timing was recorded', ttft: 3, stream: 1 });
+    checkpoint(5, { elapsed: 7 });
+    checkpoint(6, { elapsed: -1 });
+    checkpoint(7, { elapsed: 0 });
+  })();
+  const { modelTimeMs, generationTimeMs, timedOutputTokens, tps, avgTtftMs } = parsed.telemetry;
+  assert.deepEqual({ modelTimeMs, generationTimeMs, timedOutputTokens, tps, avgTtftMs }, {
+    modelTimeMs: 28000, generationTimeMs: 6000, timedOutputTokens: 300, tps: 50, avgTtftMs: 2000
+  });
+});
 
 test('pure /compact owns multiple checkpoint requests at inclusive bounds and keeps its fee after the next turn', t => {
   const parse = fixture(t, [

@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  createExchangeRateStore, CURRENCIES, CURRENCY_META, DEFAULT_CNY_RATE, DEFAULT_FX_RATES,
+  createExchangeRateStore, createPricingStore, CURRENCIES, CURRENCY_META, DEFAULT_CNY_RATE, DEFAULT_FX_RATES,
   estimateCost, formatCurrency, FX_CURRENCIES, isValidFxRate, parseExchangeRate,
   parseExchangeRates, parseOfficialPricing
 } from '../lib/pricing.mjs';
@@ -92,6 +93,85 @@ test('parseExchangeRate and parseExchangeRates validate primary and secondary FX
   ]) {
     assert.equal(parseExchangeRate(invalid), null);
     assert.equal(parseExchangeRates(invalid), null);
+  }
+});
+
+test('pricing and FX reuse file reads and invalidate on stamp changes, deletion, and refresh', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-price-read-cache-'));
+  const pricingPath = join(dir, 'pricing.json');
+  const fxPath = join(dir, 'fx-rate.json');
+  const readCounts = new Map([[pricingPath, 0], [fxPath, 0]]);
+  const fixedStamps = new Map();
+  const read = fs.readFileSync;
+  const stat = fs.statSync;
+  const readMock = t.mock.method(fs, 'readFileSync', (path, ...options) => {
+    if (readCounts.has(path)) readCounts.set(path, readCounts.get(path) + 1);
+    return read(path, ...options);
+  });
+  const statMock = t.mock.method(fs, 'statSync', (path, ...options) => fixedStamps.get(path) ?? stat(path, ...options));
+  syncBuiltinESMExports();
+  try {
+    const markdown = [
+      '## Gemini 4 Neon {% id="gemini-4-neon" %}', '{% tab title="Standard" %}',
+      '* Input price', '$9', '---', '* Output price', '$20', '---',
+      '* Context caching price', '$0.5', '{% /tab %}'
+    ].join('\n');
+    const pricing = createPricingStore(dir, { fetcher: async () => ({ ok: true, text: async () => markdown }) });
+    const fx = createExchangeRateStore(dir, {
+      fetcher: async () => ({ ok: true, json: async () => ({ result: 'success', rates: { CNY: 7.3 } }) })
+    });
+    assert.equal(pricing.get().status, 'snapshot');
+    assert.equal(fx.get().rate, DEFAULT_CNY_RATE);
+
+    const noon = new Date('2026-01-01T12:00:00Z');
+    const later = new Date('2026-01-01T12:01:00Z');
+    const writePrice = (input, mtime) => {
+      writeFileSync(pricingPath, JSON.stringify({ rates: [{ model: 'gemini-4-neon', input }] }));
+      utimesSync(pricingPath, mtime, mtime);
+    };
+    const writeFx = (json, mtime) => {
+      writeFileSync(fxPath, json);
+      utimesSync(fxPath, mtime, mtime);
+    };
+    const neonInput = () => pricing.get().rates.find(r => r.model === 'gemini-4-neon').input;
+    writePrice(5, noon);
+    writeFx('{"rate":7.1}', noon);
+    for (let i = 0; i < 3; i++) {
+      assert.equal(neonInput(), 5);
+      assert.equal(fx.get().rate, 7.1);
+      assert.equal(fx.getRates().CNY, 7.1);
+    }
+    assert.deepEqual([...readCounts.values()], [1, 1]);
+
+    writePrice(6, later);
+    writeFx('{"rate":7.21}', noon);
+    assert.equal(neonInput(), 6);
+    assert.equal(fx.get().rate, 7.21);
+    assert.deepEqual([...readCounts.values()], [2, 2]);
+
+    rmSync(pricingPath);
+    rmSync(fxPath);
+    assert.equal(pricing.get().status, 'snapshot');
+    assert.equal(fx.get().rate, DEFAULT_CNY_RATE);
+    writePrice(7, later);
+    writeFx('{"rate":7.22}', noon);
+    assert.equal(neonInput(), 7);
+    assert.equal(fx.get().rate, 7.22);
+    assert.deepEqual([...readCounts.values()], [3, 3]);
+
+    // Internal writes must invalidate even when the filesystem reports the same stamp.
+    fixedStamps.set(pricingPath, stat(pricingPath));
+    fixedStamps.set(fxPath, stat(fxPath));
+    await pricing.refresh();
+    assert.equal((await fx.refresh({ force: true })).rate, 7.3);
+    assert.equal(neonInput(), 9);
+    assert.equal(fx.getRates().CNY, 7.3);
+    assert.deepEqual([...readCounts.values()], [4, 4]);
+  } finally {
+    readMock.mock.restore();
+    statMock.mock.restore();
+    syncBuiltinESMExports();
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
