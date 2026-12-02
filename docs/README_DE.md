@@ -224,6 +224,13 @@ Alle Einstellungen greifen sofort unter **Powertools -> Einstellungen** und werd
 
 ## Changelog
 
+### v2.19.12
+
+**Fehlerbehebungen und Nur-Lese-Beobachtbarkeit**
+- `accounts` Uebernimmt PR #296: richtet aktives Konto an `capabilities().email` aus, zeigt `credentialMismatch`-Warnungen dauerhaft inline an und behebt die POSIX-Kontowiederherstellung nach externen Schluesselaenderungen
+- `progress` Fuegt eine reine Nur-Lese-Erkennung fuer Stream-Abbrueche (`stream idle timeout` / `unexpected EOF`) sowie einen dezenten 90s-Stille-Hinweis ohne Eingriff in Antigravity hinzu (#297)
+- `ui` Uebernimmt und haertet PR #236: begrenzt ueberlaufende Linux-X11-Viewport-Masse (mit Zoom-Out-Schutz), damit untere Leisten und Popover sichtbar bleiben; ohne Auswirkung auf Windows/macOS
+
 ### v2.19.11
 
 **UX-Feinschliff & Fehlerbehebungen**

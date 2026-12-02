@@ -274,6 +274,13 @@ The extensions listed below are maintained and distributed independently by comm
 
 ## Changelog
 
+### v2.19.12
+
+**Bug Fixes & Read-Only Observability**
+- `accounts` Absorb PR #296: align `Quotas`, `AccountSwitcher`, `QuickPopover`, and refresh actions with live `capabilities().email`, preserve and surface inline `credentialMismatch` warning banners across edits/refreshes, and fix POSIX switch recovery when an external CLI overwrites credentials
+- `progress` Add strictly read-only stream-stall attribution and silence hint with zero interference to Antigravity execution (#297): classify `stream idle timeout` and `stream reading error: unexpected EOF` as `Stream stall` in the Errors table and retry tooltip, and surface a subtle amber hint in Overview Progress after 90s of continuous zero-output silence
+- `ui` Absorb and harden PR #236: clamp overflowing Linux X11 frameless window and Base UI viewport bounds (with zoom-out guard) so the bottom Settings button, composer footer, and portaled submenus stay visible; zero effect on Windows and macOS
+
 ### v2.19.11
 
 **UX Polish & Bug Fixes**

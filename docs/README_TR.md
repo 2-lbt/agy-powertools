@@ -215,6 +215,13 @@ Her ayar **Powertools -> Ayarlar** altında canlı olarak uygulanır ve otomatik
 <a id="surum-notlari"></a>
 ## Sürüm Notları
 
+### v2.19.12
+
+**Hata Duzeltmeleri ve Salt Okunur Gozlemlenebilirlik**
+- `accounts` PR #296 eklendi: aktif hesap canli `capabilities().email` ile hizalandi, `credentialMismatch` uyarilari korunup satir ici gosterildi ve POSIX dis anahtar degisikligi kurtarmasi duzeltildi
+- `progress` Yerel calismaya hic mudahale etmeyen salt okunur akis kesintisi (`stream idle timeout` / `unexpected EOF`) siniflandirmasi ve 90sn sessizlik ipucu eklendi (#297)
+- `ui` PR #236 eklendi ve guclendirildi: Linux X11 cercevesiz pencere viewport tasmasi (zoom-out korumasi ile) duzeltildi; Windows ve macOS etkilenmez
+
 ### v2.19.11
 
 **Arayuz Cilasi ve Hata Duzeltmeleri**

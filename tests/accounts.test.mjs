@@ -6839,3 +6839,162 @@ test('Overview and EventTable validate stale accountFilter, preserve alias/devic
     assert.doesNotThrow(() => ui.renderOverview({ requests: huge }));
   }
 });
+
+test('Quotas, AccountSwitcher, QuickPopover, and POSIX switchAccount stay aligned with live capabilities and recover from external credential drift', async () => {
+  const now = Date.now();
+  const driftedAccounts = {
+    activeId: 'acct-a',
+    vaultSupported: true,
+    credentialMismatch: { uiEmail: 'bob@example.com', credentialEmail: 'alice@example.com' },
+    accounts: [
+      {
+        id: 'acct-a',
+        email: 'alice@example.com',
+        name: 'Alice',
+        hasCredential: true,
+        tier: { id: 'free-tier', name: 'Free' },
+        syncedAtMs: now - 60_000,
+        lastUsedAtMs: now - 60_000,
+        groups: [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'g-5h', window: '5h', remainingFraction: 0.9, resetTimeMs: now + 3600_000 }] }]
+      },
+      {
+        id: 'acct-b',
+        email: 'bob@example.com',
+        name: 'Bob',
+        hasCredential: true,
+        tier: { id: 'g1-ultra-tier', name: 'Google AI Ultra' },
+        syncedAtMs: now - 120_000,
+        lastUsedAtMs: now - 120_000,
+        groups: [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'g-5h', window: '5h', remainingFraction: 0.05, resetTimeMs: now + 3600_000 }] }]
+      }
+    ]
+  };
+  const ui = createPanelHarness(
+    driftedAccounts,
+    { enabled: true, multiAccount: true, accountViewMode: 'list', titlebarQuickPanel: true, language: 'zh-CN' },
+    {
+      capabilities: { email: 'bob@example.com', name: 'Bob', planId: 'g1-ultra-tier', plan: 'Google AI Ultra' }
+    }
+  );
+  const quotasTree = ui.renderQuotas();
+  const mismatchBanner = ui.find(quotasTree, 'agy-credential-mismatch');
+  assert.ok(mismatchBanner, 'Quotas must surface credentialMismatch banner');
+  const mismatchText = ui.collectText(mismatchBanner);
+  assert.ok(mismatchText.includes('alice@example.com') && mismatchText.includes('bob@example.com'));
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/u.test(mismatchText), false);
+
+  const rowA = ui.find(quotasTree, 'agy-account-row-acct-a');
+  const rowB = ui.find(quotasTree, 'agy-account-row-acct-b');
+  assert.equal(rowB.props['data-active'], 'true', 'Row matching live capabilities.email must be marked active even when store.activeId lags');
+  assert.equal(rowA.props['data-active'], undefined, 'Stale store.activeId row must not falsely show active');
+  assert.ok(ui.find(quotasTree, 'agy-switch-account-acct-a'), 'Switch button must remain available for drifted stored activeId');
+  assert.equal(ui.find(quotasTree, 'agy-switch-account-acct-b'), null);
+  assert.ok(ui.find(quotasTree, 'agy-refresh-quota-acct-b'));
+
+  let swTree = ui.renderSwitcher();
+  ui.find(swTree, 'agy-account-switcher-trigger').props.onClick();
+  swTree = ui.renderSwitcher();
+  const popMismatch = ui.find(swTree, 'agy-popover-credential-mismatch');
+  assert.ok(popMismatch, 'AccountSwitcher must surface credentialMismatch banner');
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/u.test(ui.collectText(popMismatch)), false);
+
+  const qpTree = ui.renderQuickPopover();
+  const qpTip = ui.find(qpTree, 'agy-quick-trigger-tooltip');
+  assert.ok(qpTip && ui.collectText(qpTip).includes('5%'), 'QuickPopover must evaluate quota alert from capabilities-matched acct-b instead of stale acct-a');
+
+  // POSIX switchAccount must NOT short-circuit unchanged:true when the active keyring was externally overwritten
+  const dir = mkdtempSync(join(tmpdir(), 'agy-posix-drift-'));
+  try {
+    let clock = 1_700_000_000_000;
+    const vault = createFakeVault({ 'gemini:antigravity': 'token-A' });
+    let relaunches = 0;
+    const store = createAccountsStore(dir, {
+      platform: 'darwin',
+      now: () => clock,
+      vault,
+      relaunch: () => {
+        relaunches++;
+        return { scheduled: true };
+      }
+    });
+    const s1 = store.syncActive({ email: 'alpha@example.com', name: 'Alpha' });
+    const alphaId = s1.activeId;
+    vault.slots.set('gemini:antigravity', 'token-B');
+    store.syncActive({ email: 'beta@example.com', name: 'Beta' });
+    store.switchAccount(alphaId);
+    store.syncActive({ email: 'alpha@example.com', name: 'Alpha' });
+    relaunches = 0;
+
+    // External CLI overwrites gemini:antigravity with beta's token while accounts.json activeId stays alphaId
+    vault.slots.set('gemini:antigravity', 'token-B');
+    const recover = store.switchAccount(alphaId);
+    assert.equal(recover.ok, true);
+    assert.equal(recover.unchanged, undefined, 'POSIX switchAccount must bypass unchanged short-circuit when active keyring email drifted');
+    assert.equal(recover.relaunching, true);
+    assert.equal(relaunches, 1);
+    assert.equal(vault.slots.get('gemini:antigravity'), 'token-A');
+    assert.equal(vault.slots.get(`agy-powertools:account:${alphaId}`), 'token-A');
+
+    // Once active keyring and UI confirm alpha@example.com, switching to alphaId is a no-op again
+    store.syncActive({ email: 'alpha@example.com', name: 'Alpha' });
+    const steady = store.switchAccount(alphaId);
+    assert.equal(steady.ok, true);
+    assert.equal(steady.unchanged, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Issue #297: Overview Progress shows read-only silence warning after 90s and EventTable badges stream stall errors without middle dots', () => {
+  const now = Date.now();
+  const baseState = {
+    conversationId: 'conv-297',
+    turns: [{ turnNumber: 1, status: 'running' }],
+    progress: {
+      status: 'running',
+      phase: 'streaming',
+      phaseDetail: '',
+      startedAtMs: now - 140_000,
+      elapsedMs: 140_000,
+      phaseStartedAtMs: now - 120_000,
+      phaseElapsedMs: 120_000,
+      silentSinceMs: now - 105_000,
+      silentMs: 105_000,
+      tasks: [],
+      completed: 0,
+      total: 0,
+      toolCount: 0,
+      recentActivity: []
+    }
+  };
+  const ui = createPanelHarness(null, { enabled: true, progress: true, language: 'zh-CN' }, { state: baseState });
+  const progTree = ui.renderProgress();
+  const stallHint = ui.find(progTree, 'agy-progress-stall-hint');
+  assert.ok(stallHint, 'Progress must surface read-only silence hint when silent >= 90s');
+  assert.ok(ui.collectText(stallHint).includes('疑似静默断流'));
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/u.test(ui.collectText(progTree)), false);
+
+  // Under 90s must NOT trigger false stall hint
+  const uiFresh = createPanelHarness(null, { enabled: true, progress: true, language: 'zh-CN' }, {
+    state: {
+      ...baseState,
+      progress: { ...baseState.progress, silentSinceMs: now - 45_000, silentMs: 45_000 }
+    }
+  });
+  assert.equal(uiFresh.find(uiFresh.renderProgress(), 'agy-progress-stall-hint'), null);
+
+  // EventTable errors view tags stream idle timeout & unexpected EOF errors cleanly
+  const errDashboard = {
+    requests: [],
+    errors: [
+      { id: 'e1', conversationId: 'conv-297', timestampMs: now - 5000, model: 'Gemini 4 Neon', error: 'stream reading error: stream idle timeout (10m0s): context deadline exceeded' },
+      { id: 'e2', conversationId: 'conv-297', timestampMs: now - 4000, model: 'Gemini 4 Neon', error: 'rate limit 429' }
+    ]
+  };
+  const uiErr = createPanelHarness(null, { enabled: true, language: 'zh-CN' }, { dashboard: errDashboard });
+  const errTree = uiErr.renderEventTable(errDashboard, true);
+  const badges = uiErr.findAll(errTree, n => n.props?.['data-testid'] === 'agy-error-stream-stall-badge');
+  assert.equal(badges.length, 1);
+  assert.equal(uiErr.collectText(badges[0]), '断流超时');
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/u.test(uiErr.collectText(errTree)), false);
+});

@@ -14347,3 +14347,263 @@ test('Issue #289: ComposerHalo working beam lights up for main turns and real su
 
   p.context.__agyPowertools.dispose();
 });
+
+test('refreshAccountQuotas targets capabilities.email when activeId lags and preserves credentialMismatch across local refreshes and edits', async () => {
+  const p = page(true);
+  let capturedEnv = null;
+  let currentEmail = 'beta@example.com';
+  let reportMismatch = true;
+  const calls = [];
+  const baseAccounts = {
+    activeId: 'acct-a',
+    vaultSupported: true,
+    accounts: [
+      { id: 'acct-a', email: 'alpha@example.com', name: 'Alpha', hasCredential: true },
+      { id: 'acct-b', email: 'beta@example.com', name: 'Beta', hasCredential: true }
+    ]
+  };
+  p.context.ReactDOM = { createRoot() { return { render() {}, unmount() {} }; } };
+  p.context.__agyNativeAdapter.installPage = () => true;
+  p.context.__agyNativeAdapter.capabilities = () => ({
+    email: currentEmail,
+    name: currentEmail.split('@')[0],
+    plan: 'Google AI Ultra',
+    planId: 'g1-ultra-tier'
+  });
+  p.context.__agyNativeAdapter.service = () => ({
+    retrieveUserQuotaSummary: async () => ({
+      response: {
+        groups: [{
+          displayName: 'Gemini Models',
+          buckets: [{ bucketId: 'gemini-5h', window: '5h', remaining: { case: 'remainingFraction', value: 0.72 }, resetTime: null }]
+        }]
+      }
+    })
+  });
+  p.context.__agyPanels = env => {
+    capturedEnv = env;
+    return { Page: () => null, Sidebar: () => null, AccountSwitcher: () => null, dispose() {} };
+  };
+  p.context.__agyPowertoolsHost = raw => {
+    const req = JSON.parse(raw);
+    calls.push(req);
+    queueMicrotask(() => {
+      if (req.method === 'settings.get') {
+        p.context.__agyPowertoolsReceive(req.id, { enabled: true, multiAccount: true, composerQuota: true, language: 'zh-CN' });
+      } else if (req.method === 'accounts.list' || req.method === 'accounts.refreshLocalQuotas' || req.method === 'accounts.rename' || req.method === 'accounts.setDisabled' || req.method === 'accounts.reorder' || req.method === 'accounts.remove') {
+        p.context.__agyPowertoolsReceive(req.id, { ok: true, ...baseAccounts });
+      } else if (req.method === 'accounts.syncActive') {
+        p.context.__agyPowertoolsReceive(req.id, reportMismatch
+          ? { ...baseAccounts, credentialMismatch: { uiEmail: 'beta@example.com', credentialEmail: 'alpha@example.com' } }
+          : { ...baseAccounts, activeId: 'acct-b' });
+      } else {
+        p.context.__agyPowertoolsReceive(req.id, { ok: true, estimates: [] });
+      }
+    });
+  };
+  p.context.__agyInitialSettings = { enabled: true, multiAccount: true, composerQuota: true, language: 'zh-CN' };
+  vm.runInContext(source, p.context);
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(capturedEnv);
+  assert.deepEqual(p.context.__agyPowertools.accounts.credentialMismatch, { uiEmail: 'beta@example.com', credentialEmail: 'alpha@example.com' });
+
+  // Refreshing 'acct-b' when capabilities().email matches beta must execute active sync and global local quota refresh
+  const syncBefore = calls.filter(c => c.method === 'accounts.syncActive').length;
+  const mismatchRefresh = await capturedEnv.refreshAccountQuotas('acct-b');
+  assert.equal(mismatchRefresh.ok, false);
+  assert.equal(calls.filter(c => c.method === 'accounts.syncActive').length, syncBefore + 1);
+  assert.equal(calls.filter(c => c.method === 'accounts.refreshLocalQuotas').at(-1).accountId, '');
+  assert.deepEqual(p.context.__agyPowertools.accounts.credentialMismatch, { uiEmail: 'beta@example.com', credentialEmail: 'alpha@example.com' });
+
+  // Metadata edits and inactive local refreshes must NOT clear credentialMismatch
+  await capturedEnv.renameAccount('acct-a', 'Work');
+  assert.deepEqual(p.context.__agyPowertools.accounts.credentialMismatch, { uiEmail: 'beta@example.com', credentialEmail: 'alpha@example.com' });
+  await capturedEnv.setAccountDisabled('acct-a', true);
+  assert.deepEqual(p.context.__agyPowertools.accounts.credentialMismatch, { uiEmail: 'beta@example.com', credentialEmail: 'alpha@example.com' });
+  await capturedEnv.reorderAccounts(['acct-b', 'acct-a']);
+  assert.deepEqual(p.context.__agyPowertools.accounts.credentialMismatch, { uiEmail: 'beta@example.com', credentialEmail: 'alpha@example.com' });
+  await capturedEnv.refreshAccountQuotas('acct-a');
+  assert.equal(calls.filter(c => c.method === 'accounts.refreshLocalQuotas').at(-1).accountId, 'acct-a');
+  assert.deepEqual(p.context.__agyPowertools.accounts.credentialMismatch, { uiEmail: 'beta@example.com', credentialEmail: 'alpha@example.com' });
+  await capturedEnv.removeAccount('acct-a');
+  assert.deepEqual(p.context.__agyPowertools.accounts.credentialMismatch, { uiEmail: 'beta@example.com', credentialEmail: 'alpha@example.com' });
+
+  // Clean active sync clears credentialMismatch
+  reportMismatch = false;
+  await capturedEnv.refreshAccountQuotas('acct-b');
+  assert.equal(p.context.__agyPowertools.accounts.credentialMismatch, undefined);
+
+  p.context.__agyPowertools.dispose();
+});
+
+test('PR #236: Linux viewport guard clamps overflowing X11 bounds and Base UI viewport metrics while ignoring zoom-out and non-Linux', () => {
+  const createViewportPage = (platform, initialMetrics) => {
+    const p = page(true);
+    const attrs = new Map();
+    const styles = new Map();
+    const winListeners = new Map();
+    const state = { ...initialMetrics };
+
+    p.document.documentElement = {
+      toggleAttribute(name, force) {
+        const next = force === undefined ? !attrs.has(name) : Boolean(force);
+        if (next) attrs.set(name, ''); else attrs.delete(name);
+      },
+      setAttribute(name, val = '') { attrs.set(name, String(val)); },
+      removeAttribute(name) { attrs.delete(name); },
+      hasAttribute(name) { return attrs.has(name); },
+      style: {
+        setProperty: (k, v) => styles.set(k, String(v)),
+        removeProperty: k => styles.delete(k),
+        getPropertyValue: k => styles.get(k) || ''
+      }
+    };
+    p.document.body = {
+      ...p.node(),
+      append(child) { child.isConnected = true; }
+    };
+
+    p.context.__agyPlatform = platform;
+    p.context.__vpState = state;
+    p.context.__winListeners = winListeners;
+
+    vm.runInContext(`
+      globalThis.window = globalThis;
+      globalThis.Element = class Element {};
+      globalThis.VisualViewport = class VisualViewport {
+        get scale() { return globalThis.__vpState.scale || 1; }
+      };
+      globalThis.visualViewport = new VisualViewport();
+      Object.defineProperty(window, 'innerWidth', {
+        configurable: true, enumerable: true,
+        get() { return globalThis.__vpState.innerW; }
+      });
+      Object.defineProperty(window, 'innerHeight', {
+        configurable: true, enumerable: true,
+        get() { return globalThis.__vpState.innerH; }
+      });
+      Object.defineProperty(window, 'outerWidth', {
+        configurable: true, enumerable: true,
+        get() { return globalThis.__vpState.outerW; }
+      });
+      Object.defineProperty(window, 'outerHeight', {
+        configurable: true, enumerable: true,
+        get() { return globalThis.__vpState.outerH; }
+      });
+      Object.defineProperty(Element.prototype, 'clientWidth', {
+        configurable: true, enumerable: true,
+        get() { return this.__rawW ?? globalThis.__vpState.innerW; }
+      });
+      Object.defineProperty(Element.prototype, 'clientHeight', {
+        configurable: true, enumerable: true,
+        get() { return this.__rawH ?? globalThis.__vpState.innerH; }
+      });
+      Object.defineProperty(VisualViewport.prototype, 'width', {
+        configurable: true, enumerable: true,
+        get() { return globalThis.__vpState.innerW / (this.scale || 1); }
+      });
+      Object.defineProperty(VisualViewport.prototype, 'height', {
+        configurable: true, enumerable: true,
+        get() { return globalThis.__vpState.innerH / (this.scale || 1); }
+      });
+      window.addEventListener = (type, fn) => {
+        if (!globalThis.__winListeners.has(type)) globalThis.__winListeners.set(type, new Set());
+        globalThis.__winListeners.get(type).add(fn);
+      };
+      window.removeEventListener = (type, fn) => {
+        globalThis.__winListeners.get(type)?.delete(fn);
+      };
+    `, p.context);
+
+    Object.setPrototypeOf(p.document.documentElement, p.context.Element.prototype);
+    Object.setPrototypeOf(p.document.body, p.context.Element.prototype);
+    const otherEl = Object.create(p.context.Element.prototype);
+    otherEl.__rawW = 320;
+    otherEl.__rawH = 240;
+
+    return { p, attrs, styles, state, winListeners, otherEl };
+  };
+
+  // 1. Linux overflowing Electron window (1902x1210 inner vs 1870x1168 outer)
+  const linux = createViewportPage('linux', { innerW: 1902, innerH: 1210, outerW: 1870, outerH: 1168, scale: 1 });
+  linux.p.context.__agyBundleHash = 'linuxvphash11111';
+  vm.runInContext(source, linux.p.context);
+
+  assert.equal(linux.attrs.has('data-agy-linux-viewport'), true);
+  assert.equal(linux.styles.get('--agy-viewport-width'), '1870px');
+  assert.equal(linux.styles.get('--agy-viewport-height'), '1168px');
+  assert.equal(linux.styles.get('--agy-viewport-excess-w'), '32px');
+  assert.equal(linux.styles.get('--agy-viewport-excess-h'), '42px');
+
+  assert.equal(linux.p.context.innerWidth, 1870);
+  assert.equal(linux.p.context.innerHeight, 1168);
+  assert.equal(linux.p.document.documentElement.clientWidth, 1870);
+  assert.equal(linux.p.document.documentElement.clientHeight, 1168);
+  assert.equal(linux.p.document.body.clientWidth, 1870);
+  assert.equal(linux.p.document.body.clientHeight, 1168);
+  assert.equal(linux.p.context.visualViewport.width, 1870);
+  assert.equal(linux.p.context.visualViewport.height, 1168);
+  linux.state.scale = 2;
+  assert.equal(linux.p.context.visualViewport.width, 1870 / 2);
+  assert.equal(linux.p.context.visualViewport.height, 1168 / 2);
+  linux.state.scale = 1;
+  assert.equal(linux.otherEl.clientWidth, 320);
+  assert.equal(linux.otherEl.clientHeight, 240);
+
+  const densityStyle = linux.p.nodes.find(n => typeof n.textContent === 'string' && n.textContent.includes('data-agy-linux-viewport'));
+  assert.ok(densityStyle, 'Injected style must contain Linux viewport clamp rules');
+  assert.ok(densityStyle.textContent.includes('#root > :first-child'));
+  assert.ok(densityStyle.textContent.includes('.toast-viewport'));
+  assert.ok(densityStyle.textContent.includes('[data-agy-ov-floating]'));
+  assert.ok(densityStyle.textContent.includes('.pt-tip-pop'));
+
+  // Re-injection with new bundleHash must preserve genuine native getters without double-wrapping
+  linux.p.context.__agyBundleHash = 'linuxvphash22222';
+  vm.runInContext(source, linux.p.context);
+  assert.equal(linux.p.context.innerHeight, 1168);
+
+  // Proportional browser zoom-out (e.g. 80% zoom: inner = outer / 0.8) must NOT be clamped
+  linux.state.innerW = Math.round(1870 / 0.8);
+  linux.state.innerH = Math.round(1168 / 0.8);
+  for (const fn of linux.winListeners.get('resize') || []) fn();
+  assert.equal(linux.attrs.has('data-agy-linux-viewport'), false);
+  assert.equal(linux.styles.size, 0);
+  assert.equal(linux.p.context.innerWidth, Math.round(1870 / 0.8));
+
+  // Resizing back to matching bounds keeps clamp disabled
+  linux.state.innerW = 1870;
+  linux.state.innerH = 1168;
+  for (const fn of linux.winListeners.get('resize') || []) fn();
+  assert.equal(linux.attrs.has('data-agy-linux-viewport'), false);
+  assert.equal(linux.styles.size, 0);
+  assert.equal(linux.p.context.innerHeight, 1168);
+
+  // Re-trigger overflow and verify dispose() restores original getters and clears markers
+  linux.state.innerW = 1902;
+  linux.state.innerH = 1210;
+  for (const fn of linux.winListeners.get('resize') || []) fn();
+  assert.equal(linux.attrs.has('data-agy-linux-viewport'), true);
+  assert.equal(linux.p.context.innerHeight, 1168);
+
+  linux.p.context.__agyPowertools.dispose();
+  assert.equal(linux.p.context.__agyLinuxViewportState, undefined);
+  assert.equal(linux.attrs.has('data-agy-linux-viewport'), false);
+  assert.equal(linux.styles.size, 0);
+  assert.equal(linux.p.context.innerWidth, 1902);
+  assert.equal(linux.p.context.innerHeight, 1210);
+  assert.equal(linux.p.document.documentElement.clientHeight, 1210);
+  assert.equal(linux.p.context.visualViewport.height, 1210);
+
+  // 2. Windows / macOS remain completely untouched even if inner > outer (e.g. zoom-out)
+  for (const plat of ['win32', 'darwin']) {
+    const nonLinux = createViewportPage(plat, { innerW: 1600, innerH: 1000, outerW: 1400, outerH: 900, scale: 1 });
+    vm.runInContext(source, nonLinux.p.context);
+    assert.equal(nonLinux.attrs.has('data-agy-linux-viewport'), false);
+    assert.equal(nonLinux.styles.size, 0);
+    assert.equal(nonLinux.p.context.innerWidth, 1600);
+    assert.equal(nonLinux.p.context.innerHeight, 1000);
+    assert.equal(nonLinux.p.document.documentElement.clientHeight, 1000);
+    assert.equal(nonLinux.p.context.visualViewport.height, 1000);
+    nonLinux.p.context.__agyPowertools.dispose();
+  }
+});

@@ -224,6 +224,13 @@ Cada ajuste se aplica al instante en **Powertools -> Configuración** y se guard
 
 ## Registro de cambios
 
+### v2.19.12
+
+**Correcciones y observabilidad de solo lectura**
+- `accounts` Absorbe PR #296: alinea la cuenta activa con `capabilities().email`, mantiene visibles las alertas `credentialMismatch` y corrige la recuperacion de cambio en POSIX tras cambios externos de credenciales
+- `progress` Anade clasificacion estrictamente de solo lectura para cortes de flujo (`stream idle timeout` / `unexpected EOF`) y aviso tras 90s sin salida, sin interferir en la ejecucion nativa (#297)
+- `ui` Absorbe y refuerza PR #236: corrige el desbordamiento de viewport en ventanas sin borde Linux X11 (con proteccion ante zoom-out), sin efecto alguno en Windows ni macOS
+
 ### v2.19.11
 
 **Pulido de interfaz y correcciones**

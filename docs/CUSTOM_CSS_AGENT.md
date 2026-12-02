@@ -16,8 +16,9 @@ Agy Powertools supports persistent, hot-reloaded user CSS stored outside the plu
 1. Always read the existing `custom.css` first and preserve existing user rules unless asked to remove or replace them.
 2. Prefer stable `data-testid`, `aria-label`, or semantic `.agy-*` / `.pt-*` selectors over fragile hashed utility classes.
 3. Add a short comment above each rule block explaining what it customizes so the user can edit or remove rules later.
-4. Use `!important` sparingly and only when overriding inline styles or high-specificity utility classes.
+4. Use `!important` sparingly and only when overriding inline styles, theme variables on `body[data-agy-theme]`, or high-specificity utility classes.
 5. Never hide `[data-agy-management-page]` or Settings controls globally so the user can always toggle or reset Custom CSS.
+6. **Theme Variable Scope**: Antigravity applies `.dark` on `<html>` (`:root.dark`) while defining live theme variables (`--background`, `--sidebar`, `--card`, `--card-border`, `--card-edge`, `--sidebar-secondary`, `--onyx-frame`, `--onyx-well`, `--onyx-raised`, `--onyx-selected`, `--onyx-key`, etc.) on `body[data-agy-theme]`. Always target `:root, body, body[data-agy-theme]` (light) and `:root.dark, :root.dark body, :root.dark body[data-agy-theme], body.dark, body[data-agy-theme].dark` (dark) with `!important` on custom-property declarations so dark mode does not fall back to light variables on `<body>`.
 
 ## Verified Stable Selectors
 

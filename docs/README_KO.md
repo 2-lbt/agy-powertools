@@ -224,6 +224,13 @@ sh ./install.sh
 
 ## 변경 이력
 
+### v2.19.12
+
+**버그 수정 및 읽기 전용 관측성**
+- `accounts` PR #296 반영: 실시간 `capabilities().email` 기준으로 활성 계정 정렬, `credentialMismatch` 인라인 경고 유지 및 표시, POSIX 외부 키 변경 후 계정 전환 복구
+- `progress` 네이티브 실행에 개입하지 않는 순수 읽기 전용 스트림 끊김 분류(`Stream stall`) 및 90초 연속 무출력 힌트 추가(#297)
+- `ui` PR #236 반영 및 보강: Linux X11 프레임리스 창 뷰포트 넘침으로 인한 하단 바 및 포털 메뉴 잘림 수정(줌아웃 예외 포함, Windows/macOS 무영향)
+
 ### v2.19.11
 
 **UX 다듬기 및 버그 수정**

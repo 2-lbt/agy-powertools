@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync,mkdtempSync,rmSync,utimesSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {classifyRetryReason,parseUpdateSteps,readProgress,resolveTurnExecution} from '../lib/progress.mjs';
+import {classifyRetryReason,isStreamStallError,parseUpdateSteps,readProgress,resolveTurnExecution} from '../lib/progress.mjs';
 
 test('native execution outranks request errors and intermediate text, with conversation and turn guards',()=>{
   const turn={stepIndexStart:10,status:'error',completedAtMs:2000},execution={conversationId:'current',turnStartStepIndex:10,status:2,terminationReason:1};
@@ -318,4 +318,47 @@ test('Issue #139: parseUpdateSteps parses JSON-string and Array payloads, maps a
     assert.equal(pCurrentDone.source,'update_steps');
     assert.equal(pCurrentDone.stale,false);
   }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test('Issue #297: isStreamStallError, classifyRetryReason, and readProgress track stream stall errors and silent duration strictly read-only', () => {
+  assert.equal(isStreamStallError('stream reading error: stream idle timeout (10m0s): context deadline exceeded'), true);
+  assert.equal(isStreamStallError('stream reading error: unexpected EOF'), true);
+  assert.equal(isStreamStallError('API error (attempt 3): stream idle timeout (10m0s)'), true);
+  assert.equal(isStreamStallError('request timed out after 30s'), false);
+  assert.equal(isStreamStallError('connection reset by peer'), false);
+
+  assert.equal(classifyRetryReason('stream reading error: stream idle timeout (10m0s): context deadline exceeded').code, 'stream-stall');
+  assert.equal(classifyRetryReason('stream reading error: unexpected EOF').code, 'stream-stall');
+  assert.equal(classifyRetryReason('context deadline exceeded').code, 'timeout');
+  assert.equal(classifyRetryReason('connection reset by peer').code, 'eof');
+
+  const dir = mkdtempSync(join(tmpdir(), 'agy-progress-297-'));
+  try {
+    const turn = { stepIndexStart: 1, status: 'running', startedAtMs: 100_000, toolCalls: [] };
+    const steps = [{ step_index: 1, type: 'USER_INPUT', created_at: new Date(100_000).toISOString() }];
+    // Active streaming with observed live.lastActivityAtMs -> computes silentSinceMs / silentMs
+    const pStreaming = readProgress(dir, 'conv-297', [turn], steps, 220_000, null, {
+      conversationId: 'conv-297',
+      status: 2,
+      turnStartStepIndex: 1,
+      live: { lastCase: 'plannerResponse', lastStatus: 2, hasResponse: true, hasThinking: false, toolCallCount: 0, lastActivityAtMs: 120_000 }
+    });
+    assert.equal(pStreaming.phase, 'streaming');
+    assert.equal(pStreaming.silentSinceMs, 120_000);
+    assert.equal(pStreaming.silentMs, 100_000);
+
+    // Active tool execution must NOT expose stream silence
+    const pTool = readProgress(dir, 'conv-297', [turn], steps, 220_000, null, {
+      conversationId: 'conv-297',
+      status: 2,
+      turnStartStepIndex: 1,
+      live: { lastCase: 'runCommand', lastStatus: 2, toolName: 'run_command', toolCallCount: 1, lastActivityAtMs: 120_000 }
+    });
+    assert.equal(pTool.phase, 'tool');
+    assert.equal(pTool.silentSinceMs, null);
+    assert.equal(pTool.silentMs, null);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

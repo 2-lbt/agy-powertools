@@ -229,6 +229,13 @@ Mọi thiết lập áp dụng trực tiếp trong **Powertools -> Cài đặt**
 <a id="lich-su-phien-ban"></a>
 ## Lịch sử phiên bản
 
+### v2.19.12
+
+**Sua loi va quan sat chi doc**
+- `accounts` Tich hop PR #296: dong bo tai khoan dang hoat dong theo `capabilities().email`, giu va hien thi canh bao `credentialMismatch`, sua khoi phuc chuyen tai khoan tren POSIX
+- `progress` Bo sung phan loai dut luong (`stream idle timeout` / `unexpected EOF`) va canh bao im lang > 90 giay thuan chi doc, khong can thiep thuc thi goc (#297)
+- `ui` Tich hop va cung co PR #236: khac phuc tran viewport cua so khong vien Linux X11 (co bao ve thu nho zoom-out), khong anh huong Windows va macOS
+
 ### v2.19.11
 
 **Tinh chinh giao dien va sua loi**
