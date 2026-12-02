@@ -35,6 +35,7 @@ import {
   resolveEffectivePermission,
   resolveParentConversationId,
   resolveSafeWorkspacePath,
+  runCodexWorker,
   writeActiveConversationContext
 } from '../lib/external-agent.mjs';
 import { runCodexExec } from '../lib/codex-bridge.mjs';
@@ -384,7 +385,8 @@ test('Direct-API worker gates disabled setting, executes parallel read-only tool
       externalSubagents: false,
       externalWorkerTarget: '',
       externalPermission: 'read-only',
-      externalCodexEffort: ''
+      externalCodexEffort: '',
+      externalCodexServiceTier: ''
     });
 
     let clock = 2_000_000;
@@ -3542,4 +3544,163 @@ test('Direct worker actually retries a terminated response with UND_ERR_SOCKET',
   assert.equal(calls, 2);
   assert.equal(result.ok, true, result.error);
   assert.equal(result.text, 'Recovered after socket interruption');
+});
+
+test('Codex serviceTier inherits externalCodexServiceTier, supports per-call overrides across ask/runWorker/continueWorker, persists in session, and rejects invalid values', async t => {
+  const tmp = makeTempDir('agy-ext-service-tier-');
+  t.after(tmp.clean);
+  const dataDir = join(tmp.dir, 'data');
+  const wsDir = join(tmp.dir, 'workspace');
+  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(wsDir, { recursive: true });
+  const settingsPath = join(dataDir, 'settings.json');
+  const settings = {
+    enabled: true,
+    externalSubagents: true,
+    externalWorkerTarget: 'codex::gpt-6.2-sol',
+    externalPermission: 'workspace-write',
+    externalCodexEffort: 'high',
+    externalCodexServiceTier: 'priority'
+  };
+  writeFileSync(settingsPath, JSON.stringify(settings), 'utf8');
+
+  const recordedExecCalls = [];
+  const serviceOptions = {
+    dataDir,
+    listCodexModelsFn: async () => ({
+      available: true,
+      path: '/usr/local/bin/codex',
+      version: '0.173.0',
+      source: 'codex-cli',
+      fromPath: true,
+      hasCodexHome: true,
+      defaultModel: 'gpt-6.2-sol',
+      defaultEffort: 'xhigh',
+      defaultServiceTier: 'priority',
+      defaultContextWindow: 250000,
+      models: [{
+        model: 'gpt-6.2-sol',
+        displayName: 'GPT-6.2-Sol',
+        description: '',
+        isDefault: true,
+        defaultReasoningEffort: 'low',
+        supportedReasoningEfforts: [{ reasoningEffort: 'high', description: '' }],
+        defaultServiceTier: '',
+        supportedServiceTiers: [{ serviceTier: 'priority', name: 'Fast', description: '2x speed' }],
+        contextWindow: 250000
+      }]
+    }),
+    runCodexExecFn: async opts => {
+      recordedExecCalls.push({
+        model: opts.model,
+        reasoningEffort: opts.reasoningEffort,
+        serviceTier: opts.serviceTier,
+        sessionId: opts.sessionId || ''
+      });
+      return {
+        threadId: opts.sessionId || 'thread_service_tier_1',
+        resumeCommand: 'codex resume thread_service_tier_1',
+        text: `tier=${opts.serviceTier || 'none'}`,
+        steps: [],
+        touchedFiles: [],
+        usage: { inputTokens: 100, cachedInputTokens: 50, outputTokens: 20, totalTokens: 120 },
+        speedTps: 60
+      };
+    }
+  };
+  const service = createExternalAgentService(serviceOptions);
+
+  const listed = await service.listWorkers();
+  assert.equal(listed.configured.serviceTier, 'priority');
+
+  // 1. ask inherits settings.externalCodexServiceTier
+  const askDefault = await service.ask({ prompt: 'Quick check' });
+  assert.equal(askDefault.ok, true);
+  assert.equal(askDefault.serviceTier, 'priority');
+  assert.equal(recordedExecCalls.at(-1).serviceTier, 'priority');
+
+  // 2. ask supports per-call override
+  const askOverride = await service.ask({ prompt: 'Fast check', serviceTier: ' ultrafast ' });
+  assert.equal(askOverride.ok, true);
+  assert.equal(askOverride.serviceTier, 'ultrafast');
+  assert.equal(recordedExecCalls.at(-1).serviceTier, 'ultrafast');
+
+  // 3. runWorker inherits setting and persists serviceTier on session
+  const run1 = await service.runWorker({ prompt: 'Do work', cwd: wsDir, role: 'Codex Tier Worker' });
+  assert.equal(run1.ok, true);
+  assert.equal(run1.serviceTier, 'priority');
+  assert.equal(recordedExecCalls.at(-1).serviceTier, 'priority');
+  const detail1 = service.getSessionDetail({ sessionId: run1.sessionId });
+  assert.equal(detail1.session.serviceTier, 'priority');
+
+  // 4. continueWorker reuses session serviceTier and supports override
+  const run2 = await service.continueWorker({ sessionId: run1.sessionId, prompt: 'Continue', cwd: wsDir });
+  assert.equal(run2.ok, true);
+  assert.equal(run2.serviceTier, 'priority');
+  assert.equal(recordedExecCalls.at(-1).serviceTier, 'priority');
+
+  const run3 = await service.continueWorker({ sessionId: run1.sessionId, prompt: 'Override', cwd: wsDir, serviceTier: 'default' });
+  assert.equal(run3.ok, true);
+  assert.equal(run3.serviceTier, 'default');
+  assert.equal(recordedExecCalls.at(-1).serviceTier, 'default');
+
+  const mcp = createExternalAgentMcpServer({ service, dataDir });
+  for (const [name, args] of [
+    ['external_ask', { prompt: 'MCP override', serviceTier: 'flex' }],
+    ['external_worker_run', { prompt: 'MCP resume override', serviceTier: 'flex', cwd: wsDir, sessionId: run1.sessionId }]
+  ]) {
+    const result = await mcp.handleToolCall({ name, arguments: args });
+    assert.equal(result.isError, false);
+    assert.equal(JSON.parse(result.content[0].text).serviceTier, 'flex');
+    assert.equal(recordedExecCalls.at(-1).serviceTier, 'flex');
+  }
+  const beforeInvalidCalls = recordedExecCalls.length;
+  for (const serviceTier of ['fast;rm', 'fast tier', 'fast\n', '\t', 42, {}]) {
+    const args = { prompt: 'Bad', cwd: wsDir, serviceTier };
+    for (const result of [
+      await service.ask(args),
+      await service.runWorker(args),
+      await service.continueWorker({ ...args, sessionId: run1.sessionId })
+    ]) {
+      assert.equal(result.ok, false);
+      assert.equal(result.code, 'invalid-service-tier');
+    }
+    await assert.rejects(runCodexWorker({
+      ...serviceOptions,
+      ...args,
+      target: settings.externalWorkerTarget
+    }), { code: 'invalid-service-tier' });
+    for (const [name, toolArgs] of [
+      ['external_ask', args],
+      ['external_worker_run', { ...args, async: true }],
+      ['external_worker_run', { ...args, async: true, sessionId: run1.sessionId }]
+    ]) {
+      const result = await mcp.handleToolCall({ name, arguments: toolArgs });
+      assert.equal(result.isError, true);
+      assert.equal(JSON.parse(result.content[0].text).code, 'invalid-service-tier');
+    }
+  }
+  assert.equal(recordedExecCalls.length, beforeInvalidCalls);
+
+  const sessionPath = join(dataDir, 'external-workers', 'sessions', run1.sessionId + '.json');
+  const savedSession = JSON.parse(readFileSync(sessionPath, 'utf8'));
+  for (const corruptedTier of ['fast\n', 42, {}]) {
+    writeFileSync(sessionPath, JSON.stringify({ ...savedSession, serviceTier: corruptedTier }), 'utf8');
+    assert.equal(service.getSessionDetail({ sessionId: run1.sessionId }).session.serviceTier, undefined);
+
+    const fallback = await service.continueWorker({ sessionId: run1.sessionId, prompt: 'Resume from disk', cwd: wsDir });
+    assert.equal(fallback.ok, true);
+    assert.equal(fallback.serviceTier, 'priority');
+    assert.equal(recordedExecCalls.at(-1).serviceTier, 'priority');
+    assert.equal(recordedExecCalls.at(-1).sessionId, savedSession.codexThreadId);
+
+    writeFileSync(settingsPath, JSON.stringify({ ...settings, externalCodexServiceTier: corruptedTier }), 'utf8');
+    writeFileSync(sessionPath, JSON.stringify({ ...savedSession, serviceTier: corruptedTier }), 'utf8');
+    assert.equal(readExternalSubagentSettings(dataDir).externalCodexServiceTier, '');
+    const followConfig = await service.continueWorker({ sessionId: run1.sessionId, prompt: 'Follow config', cwd: wsDir });
+    assert.equal(followConfig.ok, true);
+    assert.equal(recordedExecCalls.at(-1).serviceTier, '');
+    assert.equal(JSON.parse(readFileSync(sessionPath, 'utf8')).serviceTier, '');
+    writeFileSync(settingsPath, JSON.stringify(settings), 'utf8');
+  }
 });
