@@ -1434,3 +1434,122 @@ test('runtime option setters survive early boot before conversation service moun
 
   adapter.dispose();
 });
+
+test('Issue #289: executionState tags /btw side questions separately from real subagents while preserving runningConversationIds and runningConversations (#252/#272)', () => {
+  const source = readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8');
+  const summaries = {
+    main: { status: 1, summary: 'Main chat', notFullyIdle: true, lastModifiedTime: { seconds: 100 } }
+  };
+  const reduxStore = { getState: () => ({ trajectorySummaries: { summaries } }), dispatch() {} };
+  const storeFiber = { tag: 10, type: {}, memoizedProps: { value: { store: reduxStore } }, return: null };
+  let mainSnap = {
+    conversationId: 'main',
+    status: 1,
+    turns: [{ startStepIndex: 0 }],
+    executorMetadata: { terminationReason: 4 }
+  };
+  const mainInput = {
+    '__reactFiber$main': {
+      tag: 10,
+      type: {},
+      memoizedProps: { value: { cascadeContext: { state: { agentStateProvider: { getState: () => mainSnap } } } } },
+      return: storeFiber
+    }
+  };
+  let sqSnap = { conversationId: 'sq-dom', status: 2, turns: [{ startStepIndex: 0 }] };
+  const sqProvider = { getState: () => sqSnap };
+  const sqDomInput = {
+    closest: sel => sel === '[data-testid="side-question-tab-conversation"]' ? {} : null,
+    '__reactFiber$sq': {
+      tag: 0,
+      memoizedProps: { conversationId: 'sq-dom', parentConversationId: 'main' },
+      return: {
+        tag: 10,
+        type: {},
+        memoizedProps: { value: { agentStateProvider: sqProvider } },
+        return: storeFiber
+      }
+    }
+  };
+  const anonSqInput = {
+    closest: sel => sel === '[data-testid="side-question-tab-conversation"]' ? {} : null,
+    '__reactFiber$anonSq': {
+      tag: 0,
+      memoizedProps: { parentCascadeId: 'main', isRunning: true },
+      return: storeFiber
+    }
+  };
+  let mountedInputs = [mainInput, sqDomInput];
+  const context = vm.createContext({
+    location: { pathname: '/c/main' },
+    document: {
+      querySelector: () => mainInput,
+      querySelectorAll: sel => (sel.includes('Message input') || sel.includes('agent-input-box')) ? mountedInputs : []
+    }
+  });
+  vm.runInContext(source, context);
+  const adapter = context.__agyNativeAdapter;
+
+  // 1. Mounted DOM /btw side question only (even with main summary notFullyIdle: true)
+  let exec = JSON.parse(JSON.stringify(adapter.executionState('main')));
+  assert.equal(exec.status, 1);
+  assert.equal(exec.notFullyIdle, true);
+  assert.equal(exec.hasOnlySideQuestions, true);
+  assert.deepEqual(exec.activeSubagents, [{ title: 'Side question', status: 'running', isSideQuestion: true }]);
+  assert.deepEqual([...adapter.runningConversationIds()].sort(), ['main', 'sq-dom']);
+  let running = JSON.parse(JSON.stringify(adapter.runningConversations()));
+  assert.deepEqual(running.map(item => [item.id, item.status, item.activeSubagents]), [['main', 'running', 1]]);
+
+  // 2. Detached background /btw side question (DOM input unmounted) still stays tagged & tracked (#252/#272)
+  mountedInputs = [mainInput];
+  exec = JSON.parse(JSON.stringify(adapter.executionState('main')));
+  assert.equal(exec.hasOnlySideQuestions, true);
+  assert.deepEqual(exec.activeSubagents, [{ title: 'Side question', status: 'running', isSideQuestion: true }]);
+  assert.deepEqual([...adapter.runningConversationIds()].sort(), ['main', 'sq-dom']);
+
+  // 3. Real subagent running alongside /btw clears hasOnlySideQuestions and leaves real subagent untagged
+  summaries['sub-real'] = {
+    parentConversationId: 'main',
+    nestingDepth: 1,
+    status: 2,
+    trajectoryMetadata: { subagentSpec: { role: 'Codebase Researcher' } }
+  };
+  exec = JSON.parse(JSON.stringify(adapter.executionState('main')));
+  assert.equal(exec.hasOnlySideQuestions, undefined);
+  assert.deepEqual(exec.activeSubagents, [
+    { title: 'Side question', status: 'running', isSideQuestion: true },
+    { title: 'Codebase Researcher', status: 'running' }
+  ]);
+  assert.deepEqual([...adapter.runningConversationIds()].sort(), ['main', 'sq-dom', 'sub-real']);
+
+  // 4. Side question finishes, real subagent remains active -> clean activeSubagents without side-question flags
+  sqSnap = { conversationId: 'sq-dom', status: 1, turns: [{ startStepIndex: 0 }] };
+  exec = JSON.parse(JSON.stringify(adapter.executionState('main')));
+  assert.equal(exec.hasOnlySideQuestions, undefined);
+  assert.deepEqual(exec.activeSubagents, [{ title: 'Codebase Researcher', status: 'running' }]);
+  assert.deepEqual([...adapter.runningConversationIds()].sort(), ['main', 'sub-real']);
+
+  // 5. Redux-only /btw side question (trajectoryType=22 + baseTrajectoryIdentifier, no DOM composer)
+  delete summaries['sub-real'];
+  summaries['sq-redux'] = {
+    trajectoryType: 22,
+    baseTrajectoryIdentifier: { identifier: { case: 'cascadeId', value: 'main' } },
+    status: 2,
+    summary: 'Quick question'
+  };
+  exec = JSON.parse(JSON.stringify(adapter.executionState('main')));
+  assert.equal(exec.hasOnlySideQuestions, true);
+  assert.deepEqual(exec.activeSubagents, [{ title: 'Quick question', status: 'running', isSideQuestion: true }]);
+  assert.equal(adapter.subagents('main').find(s => s.id === 'sq-redux')?.isSideQuestion, true);
+  assert.deepEqual([...adapter.runningConversationIds()].sort(), ['main', 'sq-redux']);
+
+  // 6. Anonymous DOM /btw side question (no cascadeId yet) still sets hasOnlySideQuestions while tracking main
+  delete summaries['sq-redux'];
+  mountedInputs = [mainInput, anonSqInput];
+  exec = JSON.parse(JSON.stringify(adapter.executionState('main')));
+  assert.equal(exec.hasOnlySideQuestions, true);
+  assert.equal(exec.activeSubagents, undefined);
+  assert.deepEqual([...adapter.runningConversationIds()].sort(), ['main']);
+
+  adapter.dispose();
+});

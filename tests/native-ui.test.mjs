@@ -13946,3 +13946,394 @@ test('Issue #264 composer popovers: context children accordion, TTFT quantiles, 
 
   p.context.__agyPowertools.dispose();
 });
+
+test('Issue #280: keepTurnOutline takes over when native conversation-navigator is removed or visually hidden without overview panel and reverts cleanly when visible again', async () => {
+  const p = page(true);
+  p.context.location.pathname = '/c/conv-outline-280';
+
+  const timeouts = [];
+  p.context.setTimeout = (fn, ms) => { const entry = { fn, ms, cleared: false }; timeouts.push(entry); return timeouts.length; };
+  p.context.clearTimeout = id => { if (timeouts[id - 1]) timeouts[id - 1].cleared = true; };
+  const flushMountTimers = () => {
+    for (let i = 0; i < timeouts.length; i++) {
+      const t = timeouts[i];
+      if (!t.cleared && (t.ms === 40 || t.ms === 80 || t.ms === 0)) {
+        t.cleared = true;
+        t.fn();
+      }
+    }
+  };
+
+  const attrObservers = [];
+  p.context.MutationObserver = class MockMutationObserver {
+    constructor(cb) { this.cb = cb; this.targets = []; this.disconnected = false; }
+    observe(target, opts) {
+      this.targets.push({ target, opts });
+      if (opts?.attributes) attrObservers.push(this);
+    }
+    disconnect() { this.disconnected = true; }
+    trigger() { if (!this.disconnected) this.cb([]); }
+  };
+  const resizeObservers = [];
+  p.context.ResizeObserver = class MockResizeObserver {
+    constructor(cb) { this.cb = cb; this.targets = []; this.disconnected = false; resizeObservers.push(this); }
+    observe(target) { this.targets.push(target); }
+    disconnect() { this.disconnected = true; }
+    trigger() { if (!this.disconnected) this.cb([]); }
+  };
+  const winResizeListeners = new Set();
+  p.context.window = {
+    addEventListener(type, fn) { if (type === 'resize') winResizeListeners.add(fn); },
+    removeEventListener(type, fn) { if (type === 'resize') winResizeListeners.delete(fn); }
+  };
+
+  let outlineMounted = false;
+  let outlineMounts = 0;
+  let outlineUnmounts = 0;
+  const navClasses = new Set();
+  let navComputed = { visibility: 'visible', display: 'flex', opacity: '1' };
+  let navRect = { width: 28, height: 180 };
+  const nativeNav = {
+    isConnected: true,
+    hidden: false,
+    style: {},
+    get className() { return [...navClasses].join(' '); },
+    classList: { contains: cls => navClasses.has(cls) },
+    hasAttribute: () => false,
+    getBoundingClientRect: () => navRect
+  };
+  let hasNativeNav = true;
+  const viewEl = {
+    isConnected: true,
+    children: [],
+    insertBefore(n) { n.isConnected = true; this.children.push(n); },
+    querySelector: sel => (sel === '[data-testid="conversation-navigator"]' && hasNativeNav ? nativeNav : null)
+  };
+  // Deliberately return null for [data-testid="overview-panel"] to simulate narrow window / expanded right pane
+  p.document.querySelector = sel => (sel === '[data-testid="conversation-view"]' ? viewEl : null);
+  p.context.getComputedStyle = el => (el === nativeNav ? navComputed : { display: 'block', visibility: 'visible', opacity: '1' });
+  p.context.ReactDOM = {
+    createRoot(mount) {
+      return {
+        render() {
+          if (mount.dataset?.agyPowertoolsRoot === 'outline') {
+            outlineMounted = true;
+            outlineMounts++;
+          }
+        },
+        unmount() {
+          if (mount.dataset?.agyPowertoolsRoot === 'outline') {
+            outlineMounted = false;
+            outlineUnmounts++;
+          }
+        }
+      };
+    }
+  };
+  p.context.__agyPanels = () => ({ Page: () => null, Sidebar: () => null, Outline: () => null, Progress: () => null, dispose() {} });
+  p.context.__agyNativeAdapter.installPage = () => true;
+
+  const settings = { enabled: true, keepTurnOutline: true, language: 'en' };
+  p.context.__agyInitialSettings = { ...settings };
+  p.context.__agyPowertoolsHost = raw => {
+    const req = JSON.parse(raw);
+    queueMicrotask(() => {
+      if (req.method === 'settings.get') p.context.__agyPowertoolsReceive(req.id, settings);
+      else if (req.method === 'state') {
+        p.context.__agyPowertoolsReceive(req.id, {
+          conversationId: req.conversationId,
+          stateRev: 1,
+          settings,
+          turns: [{ turnNumber: 1, status: 'complete' }, { turnNumber: 2, status: 'complete' }],
+          contextWindow: {},
+          telemetry: {},
+          requests: []
+        });
+      } else p.context.__agyPowertoolsReceive(req.id, {});
+    });
+  };
+
+  vm.runInContext(source, p.context);
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+
+  // 1. Visible native outline: plugin stays out of the way
+  assert.equal(outlineMounted, false);
+  assert.equal(outlineMounts, 0);
+  assert.ok(attrObservers.length >= 1, 'targeted attribute observer should attach to native conversation-navigator');
+  assert.ok(resizeObservers.length >= 1, 'ResizeObserver should attach while native conversation-navigator is mounted');
+
+  // 2. Antigravity 2.37.0 narrow/right-pane behavior: Tailwind invisible class added while staying in DOM (and overview absent)
+  navClasses.add('invisible');
+  navComputed = { visibility: 'hidden', display: 'flex', opacity: '1' };
+  attrObservers.at(-1).trigger();
+  flushMountTimers();
+  assert.equal(outlineMounted, true, 'plugin outline must take over when native outline has Tailwind invisible');
+  assert.equal(outlineMounts, 1);
+
+  // 3. Reverts cleanly when native outline becomes visible again
+  navClasses.delete('invisible');
+  navComputed = { visibility: 'visible', display: 'flex', opacity: '1' };
+  attrObservers.at(-1).trigger();
+  flushMountTimers();
+  assert.equal(outlineMounted, false, 'plugin outline must unmount when native outline becomes visible again');
+  assert.equal(outlineUnmounts, 1);
+
+  // 4. CSS visibility: hidden without class toggle (e.g. viewport media query) triggers takeover on resize
+  navComputed = { visibility: 'hidden', display: 'flex', opacity: '1' };
+  for (const fn of winResizeListeners) fn();
+  flushMountTimers();
+  assert.equal(outlineMounted, true, 'plugin outline must take over when computed visibility is hidden');
+
+  // 5. display: none, opacity: 0, and zero-box bounding rect all trigger takeover; display: contents stays visible
+  navComputed = { visibility: 'visible', display: 'none', opacity: '1' };
+  resizeObservers.at(-1).trigger();
+  flushMountTimers();
+  assert.equal(outlineMounted, true, 'plugin outline must stay mounted for display: none');
+
+  navComputed = { visibility: 'visible', display: 'flex', opacity: '0' };
+  resizeObservers.at(-1).trigger();
+  flushMountTimers();
+  assert.equal(outlineMounted, true, 'plugin outline must stay mounted for opacity: 0');
+
+  navComputed = { visibility: 'visible', display: 'flex', opacity: '1' };
+  navRect = { width: 0, height: 0 };
+  resizeObservers.at(-1).trigger();
+  flushMountTimers();
+  assert.equal(outlineMounted, true, 'plugin outline must stay mounted for zero-size native outline');
+
+  navComputed = { visibility: 'visible', display: 'contents', opacity: '1' };
+  resizeObservers.at(-1).trigger();
+  flushMountTimers();
+  assert.equal(outlineMounted, false, 'display: contents wrapper with 0x0 own rect must not be misclassified as hidden');
+
+  // 6. Removed native outline (pre-2.37.0 behavior) takes over even without overview panel
+  navComputed = { visibility: 'visible', display: 'flex', opacity: '1' };
+  navRect = { width: 28, height: 180 };
+  hasNativeNav = false;
+  for (const fn of winResizeListeners) fn();
+  flushMountTimers();
+  assert.equal(outlineMounted, true, 'plugin outline must take over when native outline is removed from DOM');
+
+  p.context.__agyPowertools.dispose();
+  assert.equal(attrObservers.every(o => o.disconnected), true);
+  assert.equal(resizeObservers.every(o => o.disconnected), true);
+});
+
+test('Issue #289: ComposerHalo working beam lights up for main turns and real subagents, stays off when only /btw side question runs, and keeps sidebar tracking intact (#252/#272)', async () => {
+  const clientSource = readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8');
+  const p = page(true);
+  p.context.location.pathname = '/c/conv-289';
+  const intervals = [];
+  p.context.setInterval = (fn, ms) => { const entry = { fn, ms, cleared: false }; intervals.push(entry); return intervals.length; };
+  p.context.clearInterval = id => { if (intervals[id - 1]) intervals[id - 1].cleared = true; };
+
+  const summaries = {
+    'conv-289': { status: 1, summary: 'Main chat', notFullyIdle: false, lastModifiedTime: { seconds: 100 } }
+  };
+  const reduxStore = { getState: () => ({ trajectorySummaries: { summaries } }), dispatch() {} };
+  const storeFiber = { tag: 10, type: {}, memoizedProps: { value: { store: reduxStore } }, return: null };
+
+  let mainSnap = {
+    conversationId: 'conv-289',
+    status: 2,
+    turns: [{ startStepIndex: 0 }],
+    executorMetadata: { terminationReason: 0 }
+  };
+  let sqSnap = { conversationId: 'sq-289', status: 1, turns: [{ startStepIndex: 0 }] };
+  const sqProvider = { getState: () => sqSnap };
+
+  const mainCard = {
+    children: [],
+    isConnected: true,
+    firstChild: null,
+    getBoundingClientRect() { return { width: 640, height: 104 }; },
+    insertBefore(node, before) {
+      const idx = this.children.indexOf(node);
+      if (idx >= 0) this.children.splice(idx, 1);
+      node.isConnected = true;
+      if (before && this.children.includes(before)) this.children.splice(this.children.indexOf(before), 0, node);
+      else this.children.push(node);
+      this.firstChild = this.children[0] || null;
+      for (let i = 0; i < this.children.length; i++) this.children[i].nextSibling = this.children[i + 1] || null;
+    },
+    '__reactFiber$card': {
+      tag: 0,
+      memoizedProps: { conversationId: 'conv-289' },
+      return: {
+        tag: 10,
+        type: {},
+        memoizedProps: { value: { cascadeContext: { state: { agentStateProvider: { getState: () => mainSnap } } } } },
+        return: storeFiber
+      }
+    }
+  };
+  const mainModel = {
+    isConnected: true,
+    textContent: 'Gemini 4 Neon',
+    parentElement: { children: [], insertBefore() {} },
+    nextSibling: null,
+    closest: sel => (sel === '.surface-composer-card' ? mainCard : null),
+    '__reactFiber$model': mainCard['__reactFiber$card']
+  };
+  const mainInput = {
+    '__reactFiber$input': mainCard['__reactFiber$card']
+  };
+  const sqInput = {
+    closest: sel => (sel === '[data-testid="side-question-tab-conversation"]' ? {} : null),
+    '__reactFiber$sq': {
+      tag: 0,
+      memoizedProps: { conversationId: 'sq-289', parentConversationId: 'conv-289' },
+      return: {
+        tag: 10,
+        type: {},
+        memoizedProps: { value: { agentStateProvider: sqProvider } },
+        return: storeFiber
+      }
+    }
+  };
+  let showSqDom = false;
+  p.document.querySelector = sel => (sel.includes('Message input') ? mainInput : null);
+  p.document.querySelectorAll = sel => {
+    if (sel === '[data-testid="model-selector-trigger"]') return [mainModel];
+    if (sel.includes('Message input') || sel.includes('agent-input-box')) return showSqDom ? [mainInput, sqInput] : [mainInput];
+    return [];
+  };
+  p.context.getComputedStyle = el => (el === mainCard ? { borderRadius: '20px', display: 'flex' } : { display: 'flex', color: 'rgb(66, 133, 244)' });
+  p.context.React.createElement = (type, props, ...children) => ({ type, props: props || {}, children });
+  p.context.React.Fragment = 'fragment';
+  p.context.React.useRef = init => ({ current: init });
+  p.context.React.useId = () => ':r289:';
+  p.context.React.useState = init => [typeof init === 'function' ? init() : init, () => {}];
+  p.context.React.useEffect = fn => { fn(); };
+
+  const renderedHalos = [];
+  p.context.ReactDOM = {
+    createRoot(mount) {
+      return {
+        render(tree) { if (mount.dataset?.agyPowertoolsRoot === 'quota-halo') renderedHalos.push(tree); },
+        unmount() {}
+      };
+    }
+  };
+
+  vm.runInContext(clientSource, p.context);
+  const adapter = p.context.__agyNativeAdapter;
+  adapter.wrap = el => el;
+  adapter.installPage = () => true;
+  adapter.service = () => ({
+    retrieveUserQuotaSummary: async () => ({
+      response: { groups: [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'g-5h', window: '5h', remainingFraction: 0.72 }] }] }
+    })
+  });
+
+  const currentSettings = { enabled: true, composerQuotaHalo: true, composerWorkingBeam: true, composerWorkingBeamPalette: 'gemini' };
+  p.context.__agyPanels = () => ({ Page: () => null, Sidebar: () => null, dispose() {} });
+  p.context.__agyInitialSettings = { ...currentSettings };
+  p.context.__agyPowertoolsHost = raw => {
+    const req = JSON.parse(raw);
+    queueMicrotask(() => {
+      if (req.method === 'settings.get') p.context.__agyPowertoolsReceive(req.id, currentSettings);
+      else if (req.method === 'state') {
+        p.context.__agyPowertoolsReceive(req.id, {
+          conversationId: req.conversationId,
+          stateRev: 1,
+          settings: currentSettings,
+          turns: [{ turnNumber: 1, status: 'complete' }],
+          contextWindow: {},
+          telemetry: {},
+          requests: []
+        });
+      } else p.context.__agyPowertoolsReceive(req.id, {});
+    });
+  };
+
+  vm.runInContext(source, p.context);
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+
+  const renderNode = node => {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(renderNode);
+    if (typeof node.type === 'function') {
+      const states = [];
+      let idx = 0;
+      const prevState = p.context.React.useState;
+      const prevEffect = p.context.React.useEffect;
+      p.context.React.useState = init => {
+        const i = idx++;
+        if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
+        return [states[i], v => { states[i] = typeof v === 'function' ? v(states[i]) : v; }];
+      };
+      p.context.React.useEffect = fn => { fn(); };
+      try {
+        let out = node.type({ ...node.props, children: node.children });
+        idx = 0;
+        p.context.React.useEffect = () => {};
+        out = node.type({ ...node.props, children: node.children });
+        return renderNode(out);
+      } finally {
+        p.context.React.useState = prevState;
+        p.context.React.useEffect = prevEffect;
+      }
+    }
+    return { ...node, children: (Array.isArray(node.children) ? node.children : [node.children]).map(renderNode) };
+  };
+  const findById = (node, id) => {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) { for (const x of node) { const r = findById(x, id); if (r) return r; } return null; }
+    if (node.props?.['data-testid'] === id) return node;
+    return findById(node.children, id);
+  };
+  const currentBeamActive = () => findById(renderNode(renderedHalos.at(-1)), 'agy-composer-working-beam')?.props['data-active'];
+
+  // 1. Main running (status: 2) -> beamActive === true
+  assert.ok(renderedHalos.length >= 1);
+  assert.equal(currentBeamActive(), 'true');
+
+  // 2. Main idle (status: 1) + real subagent running -> beamActive === true
+  mainSnap = { conversationId: 'conv-289', status: 1, turns: [{ startStepIndex: 0 }], executorMetadata: { terminationReason: 4 } };
+  summaries['conv-289'].notFullyIdle = true;
+  summaries['sub-real'] = {
+    parentConversationId: 'conv-289',
+    nestingDepth: 1,
+    status: 2,
+    trajectoryMetadata: { subagentSpec: { role: 'Codebase Researcher' } }
+  };
+  assert.equal(currentBeamActive(), 'true');
+  assert.deepEqual([...adapter.runningConversationIds()].sort(), ['conv-289', 'sub-real']);
+
+  // 3. Main idle (status: 1) + ONLY /btw side question running (both notFullyIdle=false and notFullyIdle=true)
+  //    -> main composer beamActive === false, WHILE runningConversationIds / runningConversations STILL track it!
+  delete summaries['sub-real'];
+  showSqDom = true;
+  sqSnap = { conversationId: 'sq-289', status: 2, turns: [{ startStepIndex: 0 }] };
+  summaries['conv-289'].notFullyIdle = false;
+  assert.equal(currentBeamActive(), 'false', 'main composer beam must NOT light up when only /btw is running (notFullyIdle: false)');
+  assert.deepEqual([...adapter.runningConversationIds()].sort(), ['conv-289', 'sq-289']);
+  assert.deepEqual(Array.from(adapter.runningConversations(), item => [item.id, item.activeSubagents]), [['conv-289', 1]]);
+
+  summaries['conv-289'].notFullyIdle = true;
+  assert.equal(currentBeamActive(), 'false', 'main composer beam must NOT light up when only /btw is running even if notFullyIdle is true');
+  assert.deepEqual([...adapter.runningConversationIds()].sort(), ['conv-289', 'sq-289']);
+
+  // 4. Main idle + BOTH real subagent AND /btw running -> beamActive === true; once real subagent finishes -> beamActive === false
+  summaries['sub-real'] = {
+    parentConversationId: 'conv-289',
+    nestingDepth: 1,
+    status: 2,
+    trajectoryMetadata: { subagentSpec: { role: 'UI Verification' } }
+  };
+  assert.equal(currentBeamActive(), 'true', 'beam must stay lit when a real subagent runs alongside /btw');
+  delete summaries['sub-real'];
+  assert.equal(currentBeamActive(), 'false', 'beam must turn off once only /btw remains active');
+  assert.deepEqual([...adapter.runningConversationIds()].sort(), ['conv-289', 'sq-289']);
+
+  // 5. Main idle + non-side-question background task (notFullyIdle: true, no /btw) -> beamActive === true
+  sqSnap = { conversationId: 'sq-289', status: 1, turns: [{ startStepIndex: 0 }] };
+  showSqDom = false;
+  summaries['conv-289'].notFullyIdle = true;
+  assert.equal(currentBeamActive(), 'true', 'real background task with notFullyIdle and no /btw must still light beam');
+
+  p.context.__agyPowertools.dispose();
+});
