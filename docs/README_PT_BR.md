@@ -224,6 +224,17 @@ Cada opção entra em vigor imediatamente em **Powertools -> Configurações** e
 
 ## Registro de alterações
 
+### v2.19.10
+
+**Novidades**
+- `subagent` Adiciona e reforça a configuração `service_tier` (nível de velocidade) do Codex e a substituição via MCP, com localização nos 13 idiomas da interface (PR #295)
+
+**Correções e confiabilidade**
+- `proxy` Oferece suporte a roteamento de proxy `http://` remoto, adiciona fallback em cache para o proxy do sistema operacional em `createProxyFetcher` e injeta variáveis de ambiente de proxy nos processos filhos do Codex (#291)
+- `updates` Aplica um TTL curto de nova tentativa de 15 minutos para resultados de atualização `!canInstall` e recorre a uma sonda `GET` com `Range: bytes=0-0` quando sondas `HEAD` de ativos são rejeitadas (#283)
+- `outline` Assume o controle de sumários de conversa nativos ocultos (`invisible`) em layouts estreitos e de painel direito com rastreamento via `MutationObserver` e `ResizeObserver` (#280)
+- `composer` Exclui atividades exclusivas de perguntas secundárias `/btw` do feixe de trabalho do compositor principal, mantendo intactos o brilho dos subagentes reais e o rastreamento na barra lateral (#289)
+
 ### v2.19.9
 
 **Novidades**

@@ -274,6 +274,17 @@ The extensions listed below are maintained and distributed independently by comm
 
 ## Changelog
 
+### v2.19.10
+
+**Features**
+- `subagent` Add and harden the Codex `service_tier` (speed tier) setting and MCP override with full 13-language localization (PR #295)
+
+**Bug Fixes & Reliability**
+- `proxy` Support remote `http://` proxy routing, add cached OS system-proxy fallback in `createProxyFetcher`, and inject proxy environment variables into Codex child processes (#291)
+- `updates` Use a 15-minute short retry TTL for `!canInstall` update results and fall back to a `Range: bytes=0-0` `GET` probe when `HEAD` asset probes are rejected (#283)
+- `outline` Take over hidden (`invisible`) native conversation outlines on narrow and right-pane layouts with `MutationObserver` / `ResizeObserver` tracking (#280)
+- `composer` Exclude `/btw` side-question-only activity from the main composer working beam while keeping real subagent glow and sidebar tracking intact (#289)
+
 ### v2.19.9
 
 **Features**

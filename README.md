@@ -274,6 +274,17 @@ sh ./install.sh
 
 ## 更新日志
 
+### v2.19.10
+
+**新功能**
+- `subagent` 新增并加固 Codex `service_tier`（速度档位）设置与 MCP 覆盖参数，完整适配全部 13 种界面语言（PR #295）
+
+**问题修复与可靠性**
+- `proxy` 支持远程 `http://` 代理路由，在 `createProxyFetcher` 中补充带缓存的操作系统代理回退，并为 Codex 子进程注入代理环境变量（#291）
+- `updates` 为 `!canInstall` 更新检查结果启用 15 分钟短重试 TTL，并在 `HEAD` 资源探测被拒时自动回退至 `Range: bytes=0-0` 的 `GET` 探测（#283）
+- `outline` 接管窄屏与右侧栏布局下被隐藏（`invisible`）的原生会话大纲，并通过 `MutationObserver` / `ResizeObserver` 持续追踪布局与可见性变化（#280）
+- `composer` 将仅含 `/btw` 侧边对话的活动排除出主输入框流光动画，同时保留真实子智能体的流光提示与侧边栏追踪（#289）
+
 ### v2.19.9
 
 **新功能**

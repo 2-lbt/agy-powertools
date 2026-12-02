@@ -224,6 +224,17 @@ Chaque réglage s'applique en temps réel dans **Powertools -> Paramètres** et 
 
 ## Historique des versions
 
+### v2.19.10
+
+**Nouveautés**
+- `subagent` Ajoute et renforce le paramètre Codex `service_tier` (niveau de vitesse) ainsi que la surcharge MCP avec une localisation complète dans les 13 langues d'interface (PR #295)
+
+**Corrections et fiabilité**
+- `proxy` Prend en charge le routage via proxy `http://` distant, ajoute un repli mis en cache vers le proxy système dans `createProxyFetcher` et injecte les variables d'environnement proxy dans les processus enfants Codex (#291)
+- `updates` Applique un TTL de nouvelle tentative court de 15 minutes aux résultats de mise à jour `!canInstall` et bascule sur une sonde `GET` avec `Range: bytes=0-0` lorsque les sondes `HEAD` sont rejetées (#283)
+- `outline` Prend le relais des plans de conversation natifs masqués (`invisible`) dans les mises en page étroites ou avec panneau droit grâce au suivi par `MutationObserver` et `ResizeObserver` (#280)
+- `composer` Exclut l'activité limitée aux questions secondaires `/btw` du faisceau d'activité du compositeur principal tout en préservant l'éclairage des vrais sous-agents et le suivi dans la barre latérale (#289)
+
 ### v2.19.9
 
 **Nouveautés**

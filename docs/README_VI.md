@@ -229,6 +229,17 @@ Mọi thiết lập áp dụng trực tiếp trong **Powertools -> Cài đặt**
 <a id="lich-su-phien-ban"></a>
 ## Lịch sử phiên bản
 
+### v2.19.10
+
+**Tính năng mới**
+- `subagent` Bổ sung và gia cố tùy chọn `service_tier` (mức tốc độ) của Codex cùng tham số ghi đè qua MCP, bản địa hóa đầy đủ cho cả 13 ngôn ngữ giao diện (PR #295)
+
+**Sửa lỗi và độ tin cậy**
+- `proxy` Hỗ trợ định tuyến proxy `http://` từ xa, bổ sung cơ chế dự phòng proxy hệ thống có bộ nhớ đệm trong `createProxyFetcher` và truyền biến môi trường proxy vào tiến trình con Codex (#291)
+- `updates` Áp dụng TTL thử lại ngắn 15 phút cho kết quả cập nhật `!canInstall` và tự động chuyển sang thăm dò `GET` với `Range: bytes=0-0` khi yêu cầu `HEAD` kiểm tra tệp bị từ chối (#283)
+- `outline` Tiếp quản dàn ý hội thoại gốc bị ẩn (`invisible`) trên bố cục hẹp hoặc khung bên phải kèm theo dõi bằng `MutationObserver` và `ResizeObserver` (#280)
+- `composer` Loại trừ hoạt động chỉ có câu hỏi phụ `/btw` khỏi tia hoạt động của ô nhập chính, đồng thời giữ nguyên hiệu ứng sáng cho tác nhân phụ thực và theo dõi trên thanh bên (#289)
+
 ### v2.19.9
 
 **Tính năng mới**

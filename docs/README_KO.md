@@ -224,6 +224,17 @@ sh ./install.sh
 
 ## 변경 이력
 
+### v2.19.10
+
+**새 기능**
+- `subagent` Codex `service_tier`(속도 등급) 설정과 MCP 재정의 옵션을 추가 및 강화하고 13개 전체 UI 언어로 현지화 (PR #295)
+
+**버그 수정 및 안정성**
+- `proxy` 원격 `http://` 프록시 라우팅을 지원하고 `createProxyFetcher`에 캐시된 OS 시스템 프록시 폴백을 추가하며 Codex 자식 프로세스에 프록시 환경 변수를 주입 (#291)
+- `updates` `!canInstall` 업데이트 확인 결과에 15분 단기 재시도 TTL을 적용하고 `HEAD` 에셋 프로브가 거부되면 `Range: bytes=0-0` `GET` 프로브로 폴백 (#283)
+- `outline` 좁은 창이나 오른쪽 패널 레이아웃에서 숨겨진(`invisible`) 기본 대화 개요를 인계받고 `MutationObserver` / `ResizeObserver`로 레이아웃 및 가시성 변화를 추적 (#280)
+- `composer` `/btw` 사이드 질문만 실행 중일 때는 메인 입력창 작업 빔이 켜지지 않도록 제외하면서 실제 서브에이전트 발광과 사이드바 추적은 그대로 유지 (#289)
+
 ### v2.19.9
 
 **새 기능**

@@ -224,6 +224,17 @@ Alle Einstellungen greifen sofort unter **Powertools -> Einstellungen** und werd
 
 ## Changelog
 
+### v2.19.10
+
+**Neue Funktionen**
+- `subagent` Ergänzt und härtet die Codex-Einstellung `service_tier` (Geschwindigkeitsstufe) sowie die MCP-Überschreibung mit vollständiger Lokalisierung in allen 13 Sprachen (PR #295)
+
+**Fehlerbehebungen und Zuverlässigkeit**
+- `proxy` Unterstützt Remote-`http://`-Proxy-Routing, ergänzt einen zwischengespeicherten OS-Systemproxy-Fallback in `createProxyFetcher` und injiziert Proxy-Umgebungsvariablen in Codex-Kindprozesse (#291)
+- `updates` Verwendet eine kurze 15-Minuten-Wiederholungs-TTL für `!canInstall`-Update-Ergebnisse und fällt bei abgelehnten `HEAD`-Asset-Prüfungen auf ein `GET` mit `Range: bytes=0-0` zurück (#283)
+- `outline` Übernimmt ausgeblendete (`invisible`) native Gesprächsgliederungen in schmalen und rechten Seitenleisten-Layouts mit `MutationObserver`- und `ResizeObserver`-Verfolgung (#280)
+- `composer` Schließt reine `/btw`-Nebenfragen-Aktivität vom Arbeitsstrahl des Haupteingabefelds aus, während das Leuchten echter Subagenten und die Seitenleisten-Verfolgung erhalten bleiben (#289)
+
 ### v2.19.9
 
 **Neue Funktionen**

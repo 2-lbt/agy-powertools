@@ -215,6 +215,17 @@ Her ayar **Powertools -> Ayarlar** altında canlı olarak uygulanır ve otomatik
 <a id="surum-notlari"></a>
 ## Sürüm Notları
 
+### v2.19.10
+
+**Yeni Özellikler**
+- `subagent` Codex `service_tier` (hız kademesi) ayarı ve MCP geçersiz kılma desteği 13 arayüz dilinin tamamında yerelleştirme ile eklendi ve güçlendirildi (PR #295)
+
+**Hata Düzeltmeleri ve Güvenilirlik**
+- `proxy` Uzak `http://` proxy yönlendirmesi desteklendi, `createProxyFetcher` içine önbellekli işletim sistemi sistem proxy geri dönüşü eklendi ve Codex alt süreçlerine proxy ortam değişkenleri enjekte edildi (#291)
+- `updates` `!canInstall` güncelleme sonuçları için 15 dakikalık kısa yeniden deneme TTL süresi uygulandı ve reddedilen `HEAD` varlık yoklamaları için `Range: bytes=0-0` ile `GET` geri dönüşü eklendi (#283)
+- `outline` Dar ve sağ panelli düzenlerde gizli (`invisible`) yerel sohbet ana hattı devralındı ve `MutationObserver` / `ResizeObserver` ile izleme eklendi (#280)
+- `composer` Yalnızca `/btw` yan soru etkinliği ana giriş alanı çalışma ışınından hariç tutulurken gerçek alt ajanların ışığı ve kenar çubuğu takibi korundu (#289)
+
 ### v2.19.9
 
 **Yeni Özellikler**
