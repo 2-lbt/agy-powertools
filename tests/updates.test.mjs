@@ -96,6 +96,43 @@ test('createUpdateCheckStore throttles checks by TTL, triggers immediately on An
   }
 });
 
+test('autoCheck retries an unavailable installer after 15 minutes and caches recovery for 12 hours', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-update-asset-ttl-'));
+  try {
+    let clock = 1_795_000_000_000;
+    let checks = 0;
+    const options = {
+      now: () => clock,
+      check: async () => ({ status: 'available', version: '2.17.1', canInstall: ++checks > 1 })
+    };
+    const input = { currentVersion: '2.16.3', autoEnabled: true };
+    const store = createUpdateCheckStore(dir, options);
+    assert.equal((await store.autoCheck(input)).canInstall, false);
+
+    const restored = createUpdateCheckStore(dir, options);
+    clock += 15 * 60_000 - 1;
+    const cachedMiss = await restored.autoCheck(input);
+    assert.equal(cachedMiss.cached, true);
+    assert.equal(cachedMiss.canInstall, false);
+    assert.equal(checks, 1);
+
+    clock++;
+    const recovered = await restored.autoCheck(input);
+    assert.equal(recovered.cached, false);
+    assert.equal(recovered.canInstall, true);
+    assert.equal(checks, 2);
+
+    clock += 12 * 60 * 60_000 - 1;
+    assert.equal((await restored.autoCheck(input)).cached, true);
+    assert.equal(checks, 2);
+    clock++;
+    assert.equal((await restored.autoCheck(input)).cached, false);
+    assert.equal(checks, 3);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('checkForUpdates falls back to GitHub web redirect and .sha256 verification on 403/429 without auth', async () => {
   const options = { currentVersion: '2.16.3', project: { githubUrl: 'https://github.com/owner/repo' } };
   const digest = 'b'.repeat(64);
@@ -155,6 +192,64 @@ test('checkForUpdates falls back to GitHub web redirect and .sha256 verification
       : new Response(null, { status: 302, headers: { location: 'https://github.com/owner/repo/releases' } })
   });
   assert.equal(noRel.status, 'no-release');
+});
+
+test('asset probes retry rejected HEAD requests with a ranged GET and validate every download URL', async t => {
+  const pkg = 'agy-powertools-v2.17.1.bundle.gz';
+  const asset = `https://github.com/owner/repo/releases/download/v2.17.1/${pkg}`;
+  const storage = 'https://release-assets.githubusercontent.com/bundle';
+  for (const scenario of [
+    { head: 405, status: 206, canInstall: true },
+    { head: 501, status: 200, canInstall: true },
+    { head: 'ECONNRESET', status: 206, canInstall: true },
+    { head: 'TimeoutError', status: 206, canInstall: true },
+    { head: 405, location: storage, status: 206, canInstall: true },
+    { head: 405, location: 'https://untrusted.example/bundle', canInstall: false },
+    { head: 501, responseUrl: 'https://untrusted.example/bundle', status: 206, canInstall: false },
+    { head: 404, canInstall: false }
+  ]) {
+    await t.test(JSON.stringify(scenario), async () => {
+      const attempts = [];
+      let cancelled = 0;
+      const result = await checkForUpdates({
+        currentVersion: '2.16.3',
+        project: { githubUrl: 'https://github.com/owner/repo' },
+        fetcher: async (url, init) => {
+          if (url.startsWith('https://api.github.com/')) return new Response(null, { status: 403 });
+          if (url.endsWith('/releases/latest')) {
+            return new Response(null, { status: 302, headers: { Location: '/owner/repo/releases/tag/v2.17.1' } });
+          }
+          if (url === asset + '.sha256') return new Response(`${'a'.repeat(64)}  ${pkg}\n`);
+          assert.ok(url === asset || url === storage, `Unexpected request to ${url}`);
+          assert.equal(init.redirect, 'manual');
+          assert.ok(init.signal);
+          attempts.push([url, init.method, init.headers.Range]);
+          if (init.method === 'HEAD') {
+            if (scenario.head === 'ECONNRESET') {
+              throw new TypeError('fetch failed', { cause: Object.assign(new Error('socket hang up'), { code: scenario.head }) });
+            }
+            if (scenario.head === 'TimeoutError') throw new DOMException('HEAD timed out', scenario.head);
+            return new Response(null, { status: scenario.head });
+          }
+          if (url === asset && scenario.location) {
+            return new Response(null, { status: 302, headers: { Location: scenario.location } });
+          }
+          return {
+            status: scenario.status,
+            url: scenario.responseUrl || url,
+            body: new ReadableStream({ cancel: () => { cancelled++; } })
+          };
+        }
+      });
+      assert.equal(result.status, 'available');
+      assert.equal(result.canInstall, scenario.canInstall);
+      const expected = [[asset, 'HEAD', undefined]];
+      if (scenario.head !== 404) expected.push([asset, 'GET', 'bytes=0-0']);
+      if (scenario.location === storage) expected.push([storage, 'GET', 'bytes=0-0']);
+      assert.deepEqual(attempts, expected);
+      assert.equal(cancelled, scenario.status ? 1 : 0);
+    });
+  }
 });
 
 test('web fallback enforces origin, tag, checksum, and transient-error guards', async () => {
