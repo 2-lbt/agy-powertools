@@ -4,7 +4,15 @@ import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { parseSessionData } from '../lib/session-parser.mjs';
+import {
+  buildExportFilename,
+  exportConversationMarkdown,
+  exportTranscript,
+  formatConversationMarkdown,
+  listRecentConversations,
+  parseSessionData,
+  wrapCodeFence
+} from '../lib/session-parser.mjs';
 import { readDatabase } from '../lib/database.mjs';
 import { pricedSession } from '../lib/native-host.mjs';
 
@@ -455,4 +463,155 @@ test('parseSessionData latestTps ignores trailing zero-output aborted requests',
   const parsed = parseSessionData('zero-tps-conv', { appDataDir: root, includeSessions: false });
   assert.equal(parsed.telemetry.latestTps, 100);
   assert.equal(parsed.telemetry.tps, 100);
+});
+
+test('Issue #282: buildExportFilename sanitizes illegal characters, reserved names, and length cleanly', () => {
+  const fixedNow = new Date(2026, 4, 3, 9, 7);
+  assert.equal(
+    buildExportFilename('Fix: Bug <1> / "OAuth"?*\\|', 'conv-1', fixedNow),
+    'Fix-Bug-1-OAuth-20260503-0907.md'
+  );
+  assert.equal(
+    buildExportFilename('  \x00\x07<>:"/\\|?*..\nsecond line  ', 'conv_42', fixedNow),
+    'conv_42-20260503-0907.md'
+  );
+  assert.equal(
+    buildExportFilename('', '', fixedNow),
+    'conversation-20260503-0907.md'
+  );
+  assert.equal(
+    buildExportFilename('CON', 'conv-con', fixedNow),
+    'chat-CON-20260503-0907.md'
+  );
+  const longName = buildExportFilename('🚀'.repeat(80), 'conv-emoji', fixedNow);
+  assert.ok(longName.endsWith('-20260503-0907.md'));
+  assert.equal(Array.from(longName.slice(0, -'-20260503-0907.md'.length)).length, 64);
+  assert.equal(/[\uD800-\uDFFF]/.test(longName.replace(/\p{Emoji}/gu, '')), false);
+  const traversal = buildExportFilename('foo/../../etc/passwd', 'conv-tr', fixedNow);
+  assert.equal(traversal.includes('..'), false);
+  assert.equal(/[<>:"/\\|?*\x00-\x1f\x7f]/.test(traversal), false);
+});
+
+test('Issue #282: formatConversationMarkdown and exportConversationMarkdown handle default, tools, thinking, nested fences, and full transcript hydration', t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-export-md-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const logs = join(root, 'brain', 'conv-282', '.system_generated', 'logs');
+  mkdirSync(logs, { recursive: true });
+  mkdirSync(join(root, 'conversations'), { recursive: true });
+
+  const compactSteps = [
+    {
+      step_index: 0,
+      type: 'USER_INPUT',
+      created_at: '2026-05-03T01:00:00Z',
+      content: '<USER_REQUEST>Explain fences\n```js\nconst broken = true;</USER_REQUEST>',
+      truncated_fields: ['content']
+    },
+    {
+      step_index: 1,
+      type: 'PLANNER_RESPONSE',
+      created_at: '2026-05-03T01:00:01Z',
+      model: neon,
+      input_tokens: 400,
+      cache_read_tokens: 1200,
+      output_tokens: 250,
+      thinking: 'truncated thought...',
+      content: 'Let me inspect the script.',
+      truncated_fields: ['thinking'],
+      tool_calls: [
+        { name: 'read_file', args: { Path: 'lib/session-parser.mjs' } },
+        { name: 'run_command', args: { CommandLine: 'printf "```md\\nhi\\n```"\necho done' } }
+      ]
+    },
+    {
+      step_index: 2,
+      type: 'GENERIC',
+      created_at: '2026-05-03T01:00:02Z',
+      status: 'DONE',
+      content: 'Created At: 2026-05-03T01:00:01.000Z\nCompleted At: 2026-05-03T01:00:01.500Z\nfile contents'
+    },
+    {
+      step_index: 3,
+      type: 'GENERIC',
+      created_at: '2026-05-03T01:00:04Z',
+      status: 'DONE',
+      content: 'Created At: 2026-05-03T01:00:02.000Z\nCompleted At: 2026-05-03T01:00:04.000Z\nCommand exited with code 0'
+    },
+    {
+      step_index: 4,
+      type: 'PLANNER_RESPONSE',
+      created_at: '2026-05-03T01:00:05Z',
+      model: neon,
+      input_tokens: 100,
+      cache_read_tokens: 1500,
+      output_tokens: 300,
+      thinking: 'Verify closing </details> safety and unclosed fence:\n```ts\nconst x = 1;',
+      content: 'Here is the clean answer:\n\n- Step one\n- Step two\n\n```js\nconsole.log("ok");\n```'
+    }
+  ];
+  const fullSteps = compactSteps.map(s => {
+    if (s.step_index === 0) {
+      return { ...s, content: '<USER_REQUEST>Explain fences\n\n```js\nconst unclosed = true;</USER_REQUEST>' };
+    }
+    if (s.step_index === 1) {
+      return { ...s, thinking: 'Full untruncated reasoning from transcript_full.jsonl.' };
+    }
+    return s;
+  });
+  writeFileSync(join(logs, 'transcript.jsonl'), compactSteps.map(s => JSON.stringify(s)).join('\n') + '\n');
+  writeFileSync(join(logs, 'transcript_full.jsonl'), fullSteps.map(s => JSON.stringify(s)).join('\n') + '\n');
+
+  const fixedNow = new Date(2026, 4, 3, 9, 7);
+  const forbiddenDot = /[\u00b7\u2022\u2027\u30fb]/u;
+
+  // 1. Default export: clean body, no tools, no thinking, zero forbidden middle dots, unclosed fence closed safely
+  const baseRes = exportConversationMarkdown('conv-282', { appDataDir: root, now: fixedNow, title: 'Fence & Export Test' });
+  assert.equal(baseRes.ok, true);
+  assert.equal(baseRes.turnCount, 1);
+  assert.equal(baseRes.filename, 'Fence-&-Export-Test-20260503-0907.md');
+  assert.equal(forbiddenDot.test(baseRes.markdown), false);
+  assert.ok(baseRes.markdown.startsWith('# Fence & Export Test\n\nExported: 2026-05-03 09:07 | '));
+  assert.ok(baseRes.markdown.includes('Turns: 1'));
+  assert.ok(baseRes.markdown.includes('Tokens: 3,750'));
+  assert.ok(baseRes.markdown.includes('## User\n\nExplain fences\n\n```js\nconst unclosed = true;\n```'));
+  assert.ok(baseRes.markdown.includes('## Assistant'));
+  assert.ok(baseRes.markdown.includes('- Step one\n- Step two'));
+  assert.ok(baseRes.markdown.includes('```js\nconsole.log("ok");\n```'));
+  assert.equal(baseRes.markdown.includes('### Tools'), false);
+  assert.equal(baseRes.markdown.includes('<details><summary>Thinking</summary>'), false);
+  assert.equal(baseRes.markdown.includes('Turn 1 | Duration:'), false);
+
+  // 2. includeTools: true adds tool summaries (with 4-backtick outer fence for multiline command containing ```) and per-turn stats
+  const toolsRes = exportConversationMarkdown('conv-282', { appDataDir: root, now: fixedNow, includeTools: true });
+  assert.equal(forbiddenDot.test(toolsRes.markdown), false);
+  assert.ok(toolsRes.markdown.includes('### Tools'));
+  assert.ok(toolsRes.markdown.includes('`read_file` (ok, 500ms): `lib/session-parser.mjs`'));
+  assert.ok(toolsRes.markdown.includes('`run_command` (ok, 2.0s):\n\n````\nprintf "```md\\nhi\\n```"\necho done\n````'));
+  assert.ok(toolsRes.markdown.includes('> Turn 1 | Duration: 4.0s | Tokens: 3,750 (in: 500, cache: 2,700, out: 550)'));
+  assert.equal(toolsRes.markdown.includes('<details><summary>Thinking</summary>'), false);
+
+  // 3. includeThinking: true hydrates full thinking, escapes </details>, and closes unbalanced fences inside <details>
+  const thinkRes = exportConversationMarkdown('conv-282', { appDataDir: root, now: fixedNow, includeThinking: true });
+  assert.equal(forbiddenDot.test(thinkRes.markdown), false);
+  assert.ok(thinkRes.markdown.includes('<details><summary>Thinking</summary>\n\nFull untruncated reasoning from transcript_full.jsonl.'));
+  assert.ok(thinkRes.markdown.includes('Verify closing &lt;/details&gt; safety and unclosed fence:\n```ts\nconst x = 1;\n```\n\n</details>'));
+  assert.equal(thinkRes.markdown.includes('### Tools'), false);
+
+  // 4. wrapCodeFence chooses longer outer fence dynamically
+  assert.equal(wrapCodeFence('plain', 'txt'), '```txt\nplain\n```');
+  assert.equal(wrapCodeFence('inner ```js\nx\n```', 'md'), '````md\ninner ```js\nx\n```\n````');
+  assert.equal(wrapCodeFence('````deep````'), '`````\n````deep````\n`````');
+
+  // 5. Direct formatConversationMarkdown works with lightweight parseSessionData fallback too
+  const lightParsed = parseSessionData('conv-282', { appDataDir: root, includeSessions: false });
+  const lightMd = formatConversationMarkdown(lightParsed, { now: fixedNow });
+  assert.ok(lightMd.includes('## User') && lightMd.includes('## Assistant'));
+  assert.equal(forbiddenDot.test(lightMd), false);
+
+  // 6. Invalid IDs & missing conversations reject cleanly; legacy exportTranscript stays intact
+  assert.throws(() => exportConversationMarkdown('../escape', { appDataDir: root }), err => err.code === 'INVALID_CONVERSATION_ID');
+  assert.throws(() => exportConversationMarkdown('missing-conv', { appDataDir: root }), err => err.code === 'EMPTY_CONVERSATION');
+  const legacy = exportTranscript('conv-282', 1, { appDataDir: root });
+  assert.equal(legacy.turnNumber, 1);
+  assert.ok(legacy.markdownTranscript.includes('# 会话上下文'));
 });

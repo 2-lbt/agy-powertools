@@ -14903,3 +14903,294 @@ test('Overview renders the Codex row only with both options and keeps the collap
   quota = null;
   assert.equal(panels.OverviewQuota(), null);
 });
+
+test('Issue #282 Session Stats inline Markdown export: trigger, options, Download .md Blob, Copy Markdown, empty error state, and localization', async () => {
+  const p = page(true);
+  p.context.location.pathname = '/c/conv-282';
+  const flexParent = { children: [], style: {}, append() {}, insertBefore() {} };
+  const card = { dataset: {}, querySelector: () => null };
+  const model = {
+    isConnected: true,
+    parentElement: flexParent,
+    nextSibling: null,
+    closest: sel => (sel === '.surface-composer-card' ? card : null)
+  };
+  p.document.querySelectorAll = sel => (sel === '[data-testid="model-selector-trigger"]' ? [model] : []);
+  p.context.getComputedStyle = () => ({ display: 'flex' });
+
+  const downloadedLinks = [];
+  const createdBlobs = [];
+  const revokedUrls = [];
+  const clipboardWrites = [];
+  const scheduledTimers = [];
+  let objectUrlSeq = 0;
+
+  const baseCreateEl = p.document.createElement;
+  p.document.createElement = tag => {
+    const el = baseCreateEl(tag);
+    el.tagName = String(tag || '').toUpperCase();
+    el.style = {};
+    el.clicked = false;
+    el.removed = false;
+    el.click = () => { el.clicked = true; };
+    el.remove = () => { el.removed = true; el.isConnected = false; };
+    if (tag === 'a') downloadedLinks.push(el);
+    return el;
+  };
+  p.context.Blob = class MockBlob {
+    constructor(parts, opts) {
+      this.parts = parts;
+      this.type = opts?.type || '';
+      createdBlobs.push(this);
+    }
+  };
+  p.context.URL = {
+    createObjectURL: blob => `blob:mock-${++objectUrlSeq}-${blob.type}`,
+    revokeObjectURL: url => { revokedUrls.push(url); }
+  };
+  p.context.navigator = {
+    clipboard: {
+      async writeText(text) { clipboardWrites.push(text); }
+    }
+  };
+  p.context.setTimeout = (fn, ms) => {
+    const id = scheduledTimers.length + 1;
+    scheduledTimers.push({ id, fn, ms, cleared: false });
+    return id;
+  };
+  p.context.clearTimeout = id => {
+    const entry = scheduledTimers.find(item => item.id === id);
+    if (entry) entry.cleared = true;
+  };
+
+  const stateStores = new Map();
+  const refStores = new Map();
+  let activeSlot = 'root';
+  let hookIdx = 0;
+  let refIdx = 0;
+  let idSeq = 0;
+  let lastRingEl = null;
+  p.context.React = {
+    createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+    Fragment: 'fragment',
+    useEffect() {},
+    useId: () => `:r${++idSeq}:`,
+    useRef: init => {
+      if (!refStores.has(activeSlot)) refStores.set(activeSlot, []);
+      const arr = refStores.get(activeSlot);
+      const i = refIdx++;
+      if (!(i in arr)) arr[i] = { current: init };
+      return arr[i];
+    },
+    useState: init => {
+      if (!stateStores.has(activeSlot)) stateStores.set(activeSlot, []);
+      const arr = stateStores.get(activeSlot);
+      const i = hookIdx++;
+      if (!(i in arr)) arr[i] = typeof init === 'function' ? init() : init;
+      return [arr[i], v => { arr[i] = typeof v === 'function' ? v(arr[i]) : v; }];
+    },
+    useSyncExternalStore: (_, getSnap) => getSnap()
+  };
+  p.context.HC = ({ children }) => ({ type: 'HC', props: {}, children });
+  p.context.IC = ({ children }) => ({ type: 'IC', props: {}, children });
+  p.context.JC = props => ({ type: 'JC', props, children: props.children || [] });
+  p.context.Uy = props => ({ type: 'Uy', props, children: props.children || [] });
+  p.context.k0 = props => ({ type: 'k0', props, children: props.children || [] });
+  p.context.ReactDOM = {
+    createRoot(mount) {
+      return {
+        render(tree) { if (mount.dataset?.agyPowertoolsRoot === 'ring') lastRingEl = tree; },
+        unmount() {}
+      };
+    }
+  };
+  p.context.__agyNativeAdapter.wrap = el => el;
+  p.context.__agyNativeAdapter.installPage = () => true;
+  p.context.__agyNativeAdapter.composerCascadeId = () => 'conv-282';
+  p.context.__agyNativeAdapter.conversationSummary = id => (id === 'conv-282' ? { id, title: 'Markdown Export Demo' } : null);
+  p.context.__agyToZhTw = toZhTw;
+
+  const sampleState = {
+    conversationId: 'conv-282',
+    modelName: 'Gemini 4 Neon (High)',
+    contextWindow: { usedTokens: 12000, maxTokens: 256000, usedPercent: 4.7, categories: [] },
+    telemetry: {
+      turnCount: 2, stepCount: 6, totalTokens: 12000, requestCount: 2, errorCount: 0, toolCount: 1,
+      tps: 110, peakTps: 120, latestTps: 110, cacheHitPercent: 80,
+      inputTokens: 2000, cacheReadTokens: 9000, outputTokens: 1000, thinkingTokens: 200,
+      modelTimeMs: 4000, toolTimeMs: 500, avgTtftMs: 320
+    },
+    turns: [{ turnNumber: 1, promptTitle: 'Markdown Export Demo', status: 'complete' }],
+    requests: [],
+    errors: []
+  };
+
+  let currentSettings = { enabled: true, contextRing: true, speedStats: true, language: 'zh-CN' };
+  let envRef = null;
+  let exportReplyMode = 'ok';
+  const exportRequests = [];
+  p.context.__agyPanels = value => { envRef = value; return { Page: () => null, Sidebar: () => null, dispose() {} }; };
+  p.context.__agyPowertoolsHost = raw => {
+    const req = JSON.parse(raw);
+    queueMicrotask(() => {
+      if (req.method === 'settings.get') {
+        p.context.__agyPowertoolsReceive(req.id, { ...currentSettings });
+      } else if (req.method === 'settings.set') {
+        currentSettings = { ...currentSettings, ...req.settings };
+        p.context.__agyPowertoolsReceive(req.id, { ...currentSettings });
+      } else if (req.method === 'state') {
+        p.context.__agyPowertoolsReceive(req.id, JSON.parse(JSON.stringify(sampleState)));
+      } else if (req.method === 'session.exportMarkdown') {
+        exportRequests.push(req);
+        if (exportReplyMode === 'empty') {
+          p.context.__agyPowertoolsReceive(req.id, { error: '当前会话暂无可导出的内容', errorCode: 'EMPTY_CONVERSATION' });
+        } else {
+          const md = `# ${req.title || 'Conversation'}\n\nExported: 2026-05-03 09:07 | Turns: 2\n\n## User\n\nHi\n\n## Assistant\n\nHello\n`;
+          p.context.__agyPowertoolsReceive(req.id, {
+            ok: true,
+            filename: 'Markdown-Export-Demo-20260503-0907.md',
+            markdown: md,
+            turnCount: 2
+          });
+        }
+      } else {
+        p.context.__agyPowertoolsReceive(req.id, { ok: true });
+      }
+    });
+  };
+  p.context.__agyInitialSettings = { ...currentSettings };
+  vm.runInContext(source, p.context);
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+
+  const expand = node => {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(expand);
+    if (typeof node.type === 'function') return expand(node.type({ ...(node.props || {}), children: node.children }));
+    return { ...node, children: (Array.isArray(node.children) ? node.children : [node.children]).map(expand) };
+  };
+  const findAll = (node, pred, acc = []) => {
+    if (!node || typeof node !== 'object') return acc;
+    if (Array.isArray(node)) { for (const c of node) findAll(c, pred, acc); return acc; }
+    if (pred(node)) acc.push(node);
+    findAll(node.children, pred, acc);
+    return acc;
+  };
+  const collectText = node => {
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (!node || typeof node !== 'object') return '';
+    if (Array.isArray(node)) return node.map(collectText).join(' ');
+    return collectText(node.children);
+  };
+  const renderSlot = (slot, el) => { activeSlot = slot; hookIdx = 0; refIdx = 0; return expand(el); };
+  const forbiddenDot = /[\u00b7\u2022\u2027\u30fb]/u;
+
+  assert.ok(lastRingEl);
+  activeSlot = 'ring';
+  hookIdx = 0;
+  refIdx = 0;
+  const ringTree = lastRingEl.type(lastRingEl.props);
+  // Zero composer bottom-bar export bloat: trigger lives strictly inside Session Stats popover
+  assert.equal(findAll(ringTree, n => n.props?.['data-testid'] === 'agy-export-md-trigger').length, 0);
+  const statsDetailsEl = findAll(ringTree, n => n.props?.['data-testid'] === 'agy-stats-popup')[0].children[0];
+
+  // 1. Trigger present in Session Stats header; panel closed by default
+  let statsTree = renderSlot('stats-282', statsDetailsEl);
+  const trigger = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-trigger')[0];
+  assert.ok(trigger);
+  assert.equal(trigger.props['aria-expanded'], false);
+  assert.equal(trigger.props['data-pt-tip'], '导出为 Markdown');
+  assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-panel').length, 0);
+
+  // 2. Clicking trigger opens inline panel with both options unchecked by default
+  trigger.props.onClick();
+  statsTree = renderSlot('stats-282', statsDetailsEl);
+  const panel = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-panel')[0];
+  assert.ok(panel);
+  assert.equal(forbiddenDot.test(collectText(panel)), false);
+  assert.ok(collectText(panel).includes('附带工具调用摘要与轮次统计'));
+  assert.ok(collectText(panel).includes('包含思考过程 (Thinking)'));
+  const optTools = findAll(panel, n => n.props?.['data-testid'] === 'agy-export-opt-tools')[0];
+  const optThinking = findAll(panel, n => n.props?.['data-testid'] === 'agy-export-opt-thinking')[0];
+  assert.equal(optTools.props.checked, false);
+  assert.equal(optThinking.props.checked, false);
+
+  // 3. Toggle both options and click Download .md -> invokes RPC, downloads Blob, revokes URL, shows 已导出
+  optTools.props.onChange({ target: { checked: true } });
+  optThinking.props.onChange({ target: { checked: true } });
+  statsTree = renderSlot('stats-282', statsDetailsEl);
+  assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-opt-tools')[0].props.checked, true);
+  assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-opt-thinking')[0].props.checked, true);
+
+  const downloadBtn = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-download')[0];
+  assert.equal(collectText(downloadBtn), '下载 .md');
+  downloadBtn.props.onClick();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+
+  assert.equal(exportRequests.length, 1);
+  assert.equal(exportRequests[0].conversationId, 'conv-282');
+  assert.equal(exportRequests[0].includeTools, true);
+  assert.equal(exportRequests[0].includeThinking, true);
+  assert.equal(exportRequests[0].title, 'Markdown Export Demo');
+  assert.equal(createdBlobs.length, 1);
+  assert.equal(createdBlobs[0].type, 'text/markdown;charset=utf-8');
+  assert.equal(downloadedLinks.length, 1);
+  assert.equal(downloadedLinks[0].download, 'Markdown-Export-Demo-20260503-0907.md');
+  assert.equal(downloadedLinks[0].clicked, true);
+  assert.equal(downloadedLinks[0].removed, true);
+  // Trigger scheduled revokeObjectURL timer
+  const revokeTimer = scheduledTimers.find(item => item.ms === 1500 && !item.cleared);
+  assert.ok(revokeTimer);
+  revokeTimer.fn();
+  assert.equal(revokedUrls.length, 1);
+  assert.equal(revokedUrls[0], downloadedLinks[0].href);
+
+  statsTree = renderSlot('stats-282', statsDetailsEl);
+  assert.equal(collectText(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-download')[0]), '已导出');
+
+  // 4. Uncheck tools, click Copy Markdown -> writes clipboard and shows 已复制
+  findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-opt-tools')[0].props.onChange({ target: { checked: false } });
+  statsTree = renderSlot('stats-282', statsDetailsEl);
+  const copyBtn = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-copy')[0];
+  assert.equal(collectText(copyBtn), '复制 Markdown');
+  copyBtn.props.onClick();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+
+  assert.equal(exportRequests.length, 2);
+  assert.equal(exportRequests[1].includeTools, false);
+  assert.equal(exportRequests[1].includeThinking, true);
+  assert.equal(clipboardWrites.length, 1);
+  assert.ok(clipboardWrites[0].includes('# Markdown Export Demo'));
+  statsTree = renderSlot('stats-282', statsDetailsEl);
+  assert.equal(collectText(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-copy')[0]), '已复制');
+
+  // 5. Graceful error state when conversation has no exportable content
+  exportReplyMode = 'empty';
+  findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-download')[0].props.onClick();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  statsTree = renderSlot('stats-282', statsDetailsEl);
+  const errEl = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-error')[0];
+  assert.ok(errEl);
+  assert.equal(collectText(errEl), '当前会话暂无可导出的内容');
+
+  // 6. English localization & close button
+  await envRef.change({ language: 'en' });
+  await new Promise(r => setImmediate(r));
+  exportReplyMode = 'empty';
+  statsTree = renderSlot('stats-282', statsDetailsEl);
+  const enPanel = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-panel')[0];
+  const enPanelText = collectText(enPanel);
+  assert.ok(enPanelText.includes('Include tool summaries & turn stats'));
+  assert.ok(enPanelText.includes('Include thinking process'));
+  assert.ok(enPanelText.includes('Download .md'));
+  assert.ok(enPanelText.includes('Copy Markdown'));
+  assert.equal(forbiddenDot.test(enPanelText), false);
+  findAll(enPanel, n => n.props?.['data-testid'] === 'agy-export-md-close')[0].props.onClick();
+  statsTree = renderSlot('stats-282', statsDetailsEl);
+  assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-panel').length, 0);
+
+  p.context.__agyPowertools.dispose();
+});

@@ -2425,3 +2425,66 @@ test('Issue #326 edit feedback resolves in all 13 languages', () => {
     }
   }
 });
+
+test('Issue #282 conversation Markdown export strings localize cleanly across all 13 languages without forbidden dots', () => {
+  const source = readFileSync('lib/native-i18n.js', 'utf8');
+  const doc = { nodeType: 9, createTreeWalker: () => ({ nextNode: () => null }), querySelectorAll: () => [] };
+  const ctx = vm.createContext({
+    document: doc,
+    NodeFilter: { SHOW_TEXT: 4 },
+    MutationObserver: class { observe() {} disconnect() {} },
+    __agyToZhTw: toZhTw
+  });
+  vm.runInContext(source, ctx);
+  const { uiText } = ctx.__agyI18n;
+  const forbiddenDot = /[\u00b7\u2022\u2027\u30fb]/u;
+
+  const uiEntryPairs = [
+    ['导出为 Markdown', '導出為 Markdown', 'Export as Markdown'],
+    ['导出 Markdown', '導出 Markdown', 'Export Markdown'],
+    ['附带工具调用摘要与轮次统计', '附帶工具調用摘要與輪次統計', 'Include tool summaries & turn stats'],
+    ['包含思考过程 (Thinking)', '包含思考過程 (Thinking)', 'Include thinking process'],
+    ['下载 .md', '下載 .md', 'Download .md'],
+    ['复制 Markdown', '複製 Markdown', 'Copy Markdown'],
+    ['正在复制…', '正在複製…', 'Copying…'],
+    ['已导出', '已導出', 'Exported'],
+    ['当前会话暂无可导出的内容', '目前會話暫無可導出的內容', 'No exportable conversation content yet'],
+    ['当前会话暂不支持导出', '目前會話暫不支援導出', 'Current conversation cannot be exported'],
+    ['导出失败，请稍后重试', '導出失敗，請稍後重試', 'Export failed, please try again'],
+    ['无法访问剪贴板', '無法存取剪貼簿', 'Clipboard is unavailable'],
+    ['正在识别 SSH 远端主机，请稍候重试', '正在識別 SSH 遠端主機，請稍候重試', 'Detecting SSH remote host, please try again shortly']
+  ];
+  const sharedPairs = [
+    ['正在导出…', '正在導出…', 'Exporting…'],
+    ['已复制', '已複製', 'Copied']
+  ];
+
+  for (const [zh, tw, en] of [...uiEntryPairs, ...sharedPairs]) {
+    assert.equal(toZhTw(zh), tw, `zh-TW mismatch for ${zh}`);
+    assert.equal(uiText(zh, en, 'zh-CN'), zh);
+    assert.equal(uiText(zh, en, 'zh-TW'), tw);
+    assert.equal(uiText(zh, en, 'en'), en);
+    assert.doesNotMatch(zh, forbiddenDot);
+    assert.doesNotMatch(tw, forbiddenDot);
+    assert.doesNotMatch(en, forbiddenDot);
+  }
+
+  assert.equal(packLanguages.length, 10);
+  for (const lang of packLanguages) {
+    const pack = getLocalePack(lang);
+    ctx.__agyLocalePack = pack;
+    for (const [zh, , en] of uiEntryPairs) {
+      assert.ok(Object.hasOwn(pack.uiEntries, en) && pack.uiEntries[en]?.trim(), `${lang}: missing uiEntries[${en}]`);
+      const rendered = uiText(zh, en, lang);
+      assert.equal(rendered, pack.uiEntries[en], `${lang}: uiText mismatch for ${en}`);
+      assert.notEqual(rendered, en, `${lang}: untranslated ${en}`);
+      assert.doesNotMatch(rendered, forbiddenDot, `${lang}: forbidden dot in ${en}`);
+    }
+    for (const [zh, , en] of sharedPairs) {
+      const rendered = uiText(zh, en, lang);
+      assert.ok(rendered && rendered.trim(), `${lang}: missing shared translation for ${en}`);
+      assert.notEqual(rendered, en, `${lang}: untranslated shared ${en}`);
+      assert.doesNotMatch(rendered, forbiddenDot, `${lang}: forbidden dot in shared ${en}`);
+    }
+  }
+});

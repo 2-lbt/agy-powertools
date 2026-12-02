@@ -339,3 +339,106 @@ test('Issue #264: pricedSession computes cacheSavingsUsd and multi-model breakdo
   assert.deepEqual(singlePriced.modelBreakdown, []);
   assert.equal(singlePriced.cacheSavingsUsd, 0);
 });
+
+test('Issue #282: session.exportMarkdown RPC validates conversationId, exports local & SSH transcripts without writing to disk', async t => {
+  const appDataDir = mkdtempSync(join(tmpdir(), 'agy-host-export-md-'));
+  const previous = process.env.ANTIGRAVITY_APP_DATA_DIR;
+  process.env.ANTIGRAVITY_APP_DATA_DIR = appDataDir;
+  t.after(() => {
+    if (previous === undefined) delete process.env.ANTIGRAVITY_APP_DATA_DIR;
+    else process.env.ANTIGRAVITY_APP_DATA_DIR = previous;
+    rmSync(appDataDir, { recursive: true, force: true });
+  });
+
+  const cid = 'conv-export-282';
+  const brainDir = join(appDataDir, 'brain', cid);
+  const logs = join(brainDir, '.system_generated', 'logs');
+  mkdirSync(logs, { recursive: true });
+  writeFileSync(join(logs, 'transcript.jsonl'), [
+    JSON.stringify({ step_index: 0, type: 'USER_INPUT', created_at: '2026-05-03T01:00:00Z', content: 'Summarize build steps' }),
+    JSON.stringify({
+      step_index: 1,
+      type: 'PLANNER_RESPONSE',
+      created_at: '2026-05-03T01:00:01Z',
+      model: 'Gemini 4 Neon (High)',
+      input_tokens: 150,
+      output_tokens: 80,
+      thinking: 'Inspect package scripts first.',
+      content: 'Run `npm test` to verify everything.',
+      tool_calls: [{ name: 'read_file', args: { Path: 'package.json' } }]
+    }),
+    JSON.stringify({ step_index: 2, type: 'GENERIC', created_at: '2026-05-03T01:00:02Z', content: 'ok' })
+  ].join('\n') + '\n');
+
+  const { rpc } = await startHost(t, {
+    evaluateProbe: () => ({ result: { value: { isHub: true } } })
+  });
+
+  // 1. Valid local conversation export (default + with tools & thinking)
+  const cleanRes = await rpc('session.exportMarkdown', undefined, { conversationId: cid, title: 'Build Guide' });
+  assert.equal(cleanRes.ok, true);
+  assert.equal(cleanRes.turnCount, 1);
+  assert.match(cleanRes.filename, /^Build-Guide-\d{8}-\d{4}\.md$/);
+  assert.ok(cleanRes.markdown.includes('# Build Guide'));
+  assert.ok(cleanRes.markdown.includes('Run `npm test` to verify everything.'));
+  assert.equal(cleanRes.markdown.includes('### Tools'), false);
+  assert.equal(cleanRes.markdown.includes('<details><summary>Thinking</summary>'), false);
+
+  const fullRes = await rpc('session.exportMarkdown', undefined, {
+    conversationId: cid,
+    includeTools: true,
+    includeThinking: true,
+    title: 'Build Guide'
+  });
+  assert.equal(fullRes.ok, true);
+  assert.ok(fullRes.markdown.includes('### Tools'));
+  assert.ok(fullRes.markdown.includes('`read_file`'));
+  assert.ok(fullRes.markdown.includes('<details><summary>Thinking</summary>\n\nInspect package scripts first.\n\n</details>'));
+
+  // Never writes any exported file into brain/scratch on disk
+  assert.deepEqual(readdirSync(brainDir), ['.system_generated']);
+
+  // 2. Rejects missing or invalid conversationId strictly
+  for (const badId of [undefined, '', '  ', '../etc/passwd', 'conv/sub', 'conv\\sub', 'conv id', 12345]) {
+    const res = await rpc('session.exportMarkdown', undefined, { conversationId: badId });
+    assert.ok(res.error, `expected rejection for ${JSON.stringify(badId)}`);
+    assert.equal(res.errorCode, 'INVALID_CONVERSATION_ID');
+  }
+
+  // 3. Rejects missing conversation with EMPTY_CONVERSATION
+  const missing = await rpc('session.exportMarkdown', undefined, { conversationId: 'does-not-exist-282' });
+  assert.ok(missing.error);
+  assert.equal(missing.errorCode, 'EMPTY_CONVERSATION');
+
+  // 4. SSH remote window routes session.exportMarkdown through remoteTelemetry.exportMarkdown
+  const remoteCalls = [];
+  const sshHostState = await startHost(t, {
+    evaluateProbe: () => ({ result: { value: { isHub: true, sshKind: 'ssh', sshHost: 'prod-box' } } }),
+    options: {
+      remoteTelemetry: {
+        resolveConnection: host => ({ host, configFile: '' }),
+        async exportMarkdown(host, params) {
+          remoteCalls.push({ host, params });
+          return { ok: true, filename: 'remote-20260503-0907.md', markdown: '# Remote\n\n## User\n\nHi\n', turnCount: 1 };
+        },
+        async close() {}
+      }
+    }
+  });
+  const remoteRes = await sshHostState.rpc('session.exportMarkdown', undefined, {
+    conversationId: 'remote-conv-1',
+    includeTools: true,
+    includeThinking: false,
+    title: 'Remote Chat'
+  });
+  assert.equal(remoteRes.ok, true);
+  assert.equal(remoteRes.filename, 'remote-20260503-0907.md');
+  assert.equal(remoteCalls.length, 1);
+  assert.equal(remoteCalls[0].host.host, 'prod-box');
+  assert.deepEqual(remoteCalls[0].params, {
+    conversationId: 'remote-conv-1',
+    includeTools: true,
+    includeThinking: false,
+    title: 'Remote Chat'
+  });
+});
