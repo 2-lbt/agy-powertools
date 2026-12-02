@@ -140,7 +140,7 @@ function createOverviewHarness(accountsData = null, opts = {}, hooks = {}) {
   };
 
   const panels = context.__agyPanels({
-    version: '2.19.8',
+    version: '2.19.9',
     t: v => context.__agyI18n.t(v, currentOpts.language),
     defaults: currentOpts,
     options: () => currentOpts,
