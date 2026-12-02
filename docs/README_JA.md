@@ -224,6 +224,12 @@ sh ./install.sh
 
 ## 変更履歴
 
+### v2.19.11
+
+**UI 改善と不具合修正**
+- `outline` 狭幅や分割表示で `.invisible` になった Antigravity ネイティブ会話目次を CSS でそのまま維持し左余白を確保、さらにフォールバック目次も極細横線デザインと端フェードに刷新（#280）
+- `subagent` Codex `service_tier` の重複表示とハードコードプリセットを修正：Codex CLI の実 `serviceTiers`（`Fast` / `Ultrafast` 等）のみを動的取得し、非対応モデルでは非表示化とモデル切替時の自動クリアに対応（PR #295）
+
 ### v2.19.10
 
 **新機能**

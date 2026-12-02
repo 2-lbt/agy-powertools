@@ -215,6 +215,12 @@ Her ayar **Powertools -> Ayarlar** altında canlı olarak uygulanır ve otomatik
 <a id="surum-notlari"></a>
 ## Sürüm Notları
 
+### v2.19.11
+
+**Arayuz Cilasi ve Hata Duzeltmeleri**
+- `outline` Dar/bolunmus gorunumlerde `.invisible` ile gizlenen yerel Antigravity sohbet gezginini CSS ile korur (temiz sol boslukla) ve yedek anahatti ince yerel cizgilere donusturur (#280)
+- `subagent` Yinelenen ve sabit kodlu Codex `service_tier` secenekleri duzeltildi: yalnizca Codex CLI `serviceTiers` degerlerini (`Fast` / `Ultrafast`) okur, desteklemeyen modellerde satiri gizler ve model degisiminde gecersiz degeri temizler (PR #295)
+
 ### v2.19.10
 
 **Yeni Özellikler**

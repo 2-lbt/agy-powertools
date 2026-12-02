@@ -224,6 +224,12 @@ Alle Einstellungen greifen sofort unter **Powertools -> Einstellungen** und werd
 
 ## Changelog
 
+### v2.19.11
+
+**UX-Feinschliff & Fehlerbehebungen**
+- `outline` Nativen Antigravity-Navigator bei `.invisible` in schmalen/geteilten Ansichten per CSS sichtbar halten (mit sauberem linken Abstand) und die Fallback-Gliederung als feine native Querstriche neu gestalten (#280)
+- `subagent` Doppelte und hartcodierte Codex-`service_tier`-Optionen behoben: liest ausschliesslich echte `serviceTiers` aus der Codex CLI (`Fast` / `Ultrafast`), blendet Modelle ohne Geschwindigkeitsstufen aus und loescht veraltete Stufen beim Modellwechsel (PR #295)
+
 ### v2.19.10
 
 **Neue Funktionen**

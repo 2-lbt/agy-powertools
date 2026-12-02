@@ -224,6 +224,12 @@ sh ./install.sh
 
 ## 更新日誌
 
+### v2.19.11
+
+**體驗打磨與問題修復**
+- `outline` 窄螢幕 / 分割檢視下透過 CSS 直接保留 Antigravity 原生會話目錄（`conversation-navigator.invisible`）並預留左側微距，不再以圓點清單覆蓋正文；同時將備援目錄重繪為 Antigravity 同款細橫線刻度與漸隱遮罩（#280）
+- `subagent` 修復 Codex 速度檔位（`service_tier`）重複與硬編碼預設問題：嚴格依 Codex CLI `serviceTiers` 動態讀取真實檔位（如 `Fast` / `Ultrafast`，跳過已廢棄的 `additionalSpeedTiers` 重複項），無檔位模型自動隱藏設定列並於切換模型時清空失效檔位（PR #295）
+
 ### v2.19.10
 
 **新功能**

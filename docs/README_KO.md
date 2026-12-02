@@ -224,6 +224,12 @@ sh ./install.sh
 
 ## 변경 이력
 
+### v2.19.11
+
+**UX 다듬기 및 버그 수정**
+- `outline` 좁은/분할 화면에서 `.invisible`로 숨겨진 Antigravity 네이티브 대화 목차를 CSS로 그대로 유지하고 왼쪽 여백을 확보했으며, 폴백 목차도 네이티브 얇은 가로선 스타일과 페이드 마스크로 재설계(#280)
+- `subagent` Codex `service_tier` 중복 및 하드코딩 프리셋 제거: Codex CLI의 실제 `serviceTiers`(`Fast` / `Ultrafast` 등)만 동적으로 표시하고, 미지원 모델에서는 행을 숨기며 모델 전환 시 만료된 티어를 자동 초기화(PR #295)
+
 ### v2.19.10
 
 **새 기능**

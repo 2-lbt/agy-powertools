@@ -224,6 +224,12 @@ Chaque réglage s'applique en temps réel dans **Powertools -> Paramètres** et 
 
 ## Historique des versions
 
+### v2.19.11
+
+**Finition UX et correctifs**
+- `outline` Conserve le navigateur natif d'Antigravity via CSS lorsqu'il est masque par `.invisible` en vue etroite ou partagee (avec marge gauche adaptee) et redessine le plan de secours en traits fins natifs (#280)
+- `subagent` Corrige les doublons et presets codes en dur de `service_tier` Codex : lit strictement les vrais `serviceTiers` de Codex CLI (`Fast` / `Ultrafast`), masque la ligne pour les modeles sans palier et efface les valeurs obsoletes au changement de modele (PR #295)
+
 ### v2.19.10
 
 **Nouveautés**

@@ -274,6 +274,12 @@ The extensions listed below are maintained and distributed independently by comm
 
 ## Changelog
 
+### v2.19.11
+
+**UX Polish & Bug Fixes**
+- `outline` Preserve Antigravity's genuine native conversation navigator via CSS when hidden by `.invisible` in narrow/split views (with clean left gutter reserve) instead of overlaying dots over text, and redesign the fallback outline to native hairline ticks with edge fade (#280)
+- `subagent` Fix duplicate and hardcoded Codex `service_tier` options: strictly read real `serviceTiers` from Codex CLI (skipping deprecated `additionalSpeedTiers` aliases and hardcoded presets), display clean tier names (`Fast` / `Ultrafast`), hide the row for models without speed tiers, and auto-clear stale tiers on model switch (PR #295)
+
 ### v2.19.10
 
 **Features**

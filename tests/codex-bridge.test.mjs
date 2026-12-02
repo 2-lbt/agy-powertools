@@ -1809,8 +1809,19 @@ test('service_tier validation, model catalog discovery, and runCodexExec arg for
   });
   assert.equal(normalized.defaultServiceTier, 'priority');
   assert.deepEqual(normalized.supportedServiceTiers, [
-    { serviceTier: 'priority', name: 'Fast', description: '2x speed / increased usage' },
-    { serviceTier: 'fast', name: '', description: '' }
+    { serviceTier: 'priority', name: 'Fast', description: '2x speed / increased usage' }
+  ]);
+  assert.deepEqual(normalizeCodexModelEntry({
+    id: 'no-speed-model',
+    serviceTiers: [],
+    additionalSpeedTiers: ['fast']
+  }).supportedServiceTiers, []);
+  assert.deepEqual(normalizeCodexModelEntry({
+    id: 'legacy-codex-model',
+    additionalSpeedTiers: ['fast', 'ultrafast', 'bad\n', { id: 42 }]
+  }).supportedServiceTiers, [
+    { serviceTier: 'fast', name: '', description: '' },
+    { serviceTier: 'ultrafast', name: '', description: '' }
   ]);
   assert.equal(normalizeCodexModelEntry({ id: 'test-model', defaultServiceTier: 'fast\n' }).defaultServiceTier, '');
   assert.equal(readCodexConfigDefaults({

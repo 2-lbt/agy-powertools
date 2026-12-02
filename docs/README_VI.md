@@ -229,6 +229,12 @@ Mọi thiết lập áp dụng trực tiếp trong **Powertools -> Cài đặt**
 <a id="lich-su-phien-ban"></a>
 ## Lịch sử phiên bản
 
+### v2.19.11
+
+**Tinh chinh giao dien va sua loi**
+- `outline` Giu nguyen thanh muc luc goc cua Antigravity bang CSS khi bi an boi `.invisible` o man hinh hep/chia doi (kem le trai gon gang) va thiet ke lai muc luc du phong thanh cac vach ngang manh (#280)
+- `subagent` Sua loi trung lap va preset cung cua `service_tier` Codex: chi doc dung `serviceTiers` thuc tu Codex CLI (`Fast` / `Ultrafast`), an dong khi mo hinh khong ho tro va tu xoa gia tri cu khi doi mo hinh (PR #295)
+
 ### v2.19.10
 
 **Tính năng mới**

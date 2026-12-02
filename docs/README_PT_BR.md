@@ -224,6 +224,12 @@ Cada opção entra em vigor imediatamente em **Powertools -> Configurações** e
 
 ## Registro de alterações
 
+### v2.19.11
+
+**Polimento de UX e correcoes**
+- `outline` Mantem o navegador nativo do Antigravity via CSS quando oculto por `.invisible` em telas estreitas ou divididas (com espacamento esquerdo limpo) e redesenha o indice alternativo em tracos finos nativos (#280)
+- `subagent` Corrige opcoes duplicadas e fixas de `service_tier` do Codex: le estritamente os `serviceTiers` reais da Codex CLI (`Fast` / `Ultrafast`), oculta a linha para modelos sem niveis e limpa valores antigos ao trocar de modelo (PR #295)
+
 ### v2.19.10
 
 **Novidades**

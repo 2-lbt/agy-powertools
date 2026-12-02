@@ -4723,8 +4723,18 @@ test('ExternalSubagentsSection shows Codex service tier selector with discovered
         supportedReasoningEfforts: [{ reasoningEffort: 'high', description: '' }],
         defaultServiceTier: 'flex',
         supportedServiceTiers: [
-          { serviceTier: 'priority', name: 'Fast', description: '2x speed, increased usage' }
+          { serviceTier: 'priority', name: 'Fast', description: '2x speed, increased usage' },
+          { serviceTier: 'ultrafast', name: 'Ultrafast', description: 'Fastest responses' }
         ]
+      },
+      {
+        model: 'cpa/qwen-no-tiers',
+        displayName: 'Qwen No Tiers',
+        isDefault: false,
+        defaultReasoningEffort: 'low',
+        supportedReasoningEfforts: [{ reasoningEffort: 'high', description: '' }],
+        defaultServiceTier: '',
+        supportedServiceTiers: []
       }
     ]
   };
@@ -4759,27 +4769,41 @@ test('ExternalSubagentsSection shows Codex service tier selector with discovered
   assert.ok(drawer);
   assert.equal(ui.find(drawer, 'agy-setting-row-externalCodexServiceTier'), null, 'Service tier row hidden when target is Auto');
 
-  // Pick codex::gpt-6.2-sol -> reveals 速度档位 with config default label, discovered priority (Fast), and standard presets
+  // Pick codex::gpt-6.2-sol -> reveals 速度档位 with config default label and ONLY discovered tiers (no hardcoded presets)
   ui.find(drawer, 'agy-setting-externalWorkerTarget').props.onClick();
   settingsTree = ui.renderSettings();
   ui.find(settingsTree, 'agy-setting-externalWorkerTarget-option-codex::gpt-6.2-sol').props.onClick();
   settingsTree = ui.renderSettings();
   drawer = ui.find(settingsTree, 'agy-setting-row-externalSubagentsOptions');
   const tierRow = ui.find(drawer, 'agy-setting-row-externalCodexServiceTier');
-  assert.ok(tierRow, 'Service tier row appears for Codex targets');
+  assert.ok(tierRow, 'Service tier row appears for Codex targets with supported tiers');
   assert.ok(ui.collectText(tierRow).includes('速度档位'));
-  assert.ok(ui.collectText(tierRow).includes('跟随配置 (priority)'));
+  assert.ok(ui.collectText(tierRow).includes('跟随配置 (Fast)'));
   assert.ok(!ui.collectText(tierRow).includes('跟随配置 (flex)'));
-  assert.ok(ui.collectText(tierRow).includes('priority (Fast)'));
-  for (const tier of ['default', 'priority', 'fast', 'flex', 'ultrafast']) {
-    assert.ok(ui.find(tierRow, `agy-setting-externalCodexServiceTier-${tier}`), `Service tier option ${tier} must appear`);
-  }
+  assert.ok(ui.find(tierRow, 'agy-setting-externalCodexServiceTier-priority'));
+  assert.ok(ui.find(tierRow, 'agy-setting-externalCodexServiceTier-ultrafast'));
+  assert.equal(ui.find(tierRow, 'agy-setting-externalCodexServiceTier-fast'), null, 'No duplicate/hardcoded fast preset');
+  assert.equal(ui.find(tierRow, 'agy-setting-externalCodexServiceTier-flex'), null, 'No hardcoded flex preset');
 
   // Pick ultrafast -> persists externalCodexServiceTier
   ui.find(tierRow, 'agy-setting-externalCodexServiceTier-ultrafast').props.onClick();
   assert.deepEqual({ ...changes.at(-1) }, { externalCodexServiceTier: 'ultrafast' });
 
-  // Switch to Direct-API model -> clears stale externalCodexServiceTier and hides row
+  // Switch to Codex model with empty supportedServiceTiers -> clears stale tier and hides row
+  settingsTree = ui.renderSettings();
+  ui.find(settingsTree, 'agy-setting-externalWorkerTarget').props.onClick();
+  settingsTree = ui.renderSettings();
+  ui.find(settingsTree, 'agy-setting-externalWorkerTarget-option-codex::cpa/qwen-no-tiers').props.onClick();
+  assert.deepEqual({ ...changes.at(-1) }, { externalWorkerTarget: 'codex::cpa/qwen-no-tiers', externalCodexServiceTier: '' });
+  settingsTree = ui.renderSettings();
+  assert.equal(ui.find(settingsTree, 'agy-setting-row-externalCodexServiceTier'), null, 'Service tier row hidden for Codex models without tiers');
+
+  // Pick Fast on gpt-6.2-sol then switch to Direct-API model -> clears stale externalCodexServiceTier and hides row
+  ui.find(settingsTree, 'agy-setting-externalWorkerTarget').props.onClick();
+  settingsTree = ui.renderSettings();
+  ui.find(settingsTree, 'agy-setting-externalWorkerTarget-option-codex::gpt-6.2-sol').props.onClick();
+  settingsTree = ui.renderSettings();
+  ui.find(settingsTree, 'agy-setting-externalCodexServiceTier-priority').props.onClick();
   settingsTree = ui.renderSettings();
   ui.find(settingsTree, 'agy-setting-externalWorkerTarget').props.onClick();
   settingsTree = ui.renderSettings();
