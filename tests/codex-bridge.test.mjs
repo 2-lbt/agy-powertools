@@ -898,7 +898,7 @@ test('listCodexModels refreshes a config fallback after 15s and uses the full TT
   }
 });
 
-test('buildCodexResumeCommand and buildCodexChildEnv behave safely', () => {
+test('buildCodexResumeCommand and buildCodexChildEnv behave safely', async () => {
   assert.equal(
     buildCodexResumeCommand({ binPath: '/usr/local/bin/codex', fromPath: true, sessionId: 'thread_12345' }),
     'codex resume thread_12345'
@@ -909,7 +909,7 @@ test('buildCodexResumeCommand and buildCodexChildEnv behave safely', () => {
   );
   assert.equal(buildCodexResumeCommand({ binPath: 'codex', fromPath: true, sessionId: '../bad' }), '');
 
-  const scrubbed = buildCodexChildEnv({
+  const scrubbed = await buildCodexChildEnv({
     PATH: '/usr/bin',
     CODEX_THREAD_ID: 't1',
     CODEX_SESSION_ID: 's1',
@@ -919,6 +919,56 @@ test('buildCodexResumeCommand and buildCodexChildEnv behave safely', () => {
   assert.equal(Object.hasOwn(scrubbed, 'CODEX_SESSION_ID'), false);
   assert.equal(Object.hasOwn(scrubbed, 'codex_thread_id'), false);
   assert.equal(scrubbed.NO_COLOR, '1');
+});
+
+test('Codex child proxy env prefers explicit values, then Powertools settings, then the cached system proxy', async () => {
+  const tmp = makeTempDir();
+  try {
+    const settingsDir = join(tmp.dir, '.gemini', 'antigravity', 'plugin_data', 'agy-powertools');
+    mkdirSync(settingsDir, { recursive: true });
+    const proxyUrl = 'http://user:password@127.0.0.1:7890';
+    const saveProxy = proxyEnabled => writeFileSync(join(settingsDir, 'settings.json'), JSON.stringify({
+      proxyEnabled, proxyUrl, proxyBypass: 'internal.example'
+    }));
+    let reads = 0;
+    const opts = { home: tmp.dir, readSystemProxies: async () => {
+      reads++;
+      return [{ url: 'socks5h://127.0.0.1:1080' }];
+    } };
+    saveProxy(true);
+    for (const key of ['HTTPS_PROXY', 'http_proxy', 'ALL_PROXY']) {
+      const explicit = { [key]: 'http://explicit.example:8080', no_proxy: '.test' };
+      assert.deepEqual(await buildCodexChildEnv(explicit, opts), { ...explicit, NO_COLOR: '1' });
+    }
+    const configured = await buildCodexChildEnv({ no_proxy: '.extra', NODE_USE_ENV_PROXY: '0' }, opts);
+    assert.equal(configured.HTTP_PROXY, proxyUrl);
+    assert.equal(configured.HTTPS_PROXY, proxyUrl);
+    assert.equal(configured.NO_PROXY, 'localhost,127.0.0.1,::1,internal.example,.extra');
+    assert.equal(configured.no_proxy, configured.NO_PROXY);
+    assert.equal(configured.NODE_USE_ENV_PROXY, '0');
+    assert.equal(reads, 0);
+
+    const script = join(tmp.dir, 'fail-with-proxy.mjs');
+    writeFileSync(script, 'console.error("Proxy request failed:", process.env.HTTPS_PROXY); process.exitCode = 1; process.stdin.resume();');
+    await assert.rejects(runCodexExec({
+      binPath: process.execPath, prompt: 'test', cwd: tmp.dir, home: tmp.dir, env: {},
+      spawnFn: makeFakeSpawnForNodeScript(script, process.execPath)
+    }), error => error.code === 'codex-exec-failed'
+      && error.message.includes('http://***@127.0.0.1:7890')
+      && !error.message.includes('password'));
+
+    saveProxy(false);
+    const [system, again] = await Promise.all([buildCodexChildEnv({}, opts), buildCodexChildEnv({}, opts)]);
+    assert.deepEqual(system, {
+      NO_COLOR: '1',
+      ALL_PROXY: 'socks5h://127.0.0.1:1080',
+      NO_PROXY: 'localhost,127.0.0.1,::1,internal.example'
+    });
+    assert.deepEqual(again, system);
+    assert.equal(reads, 1);
+  } finally {
+    tmp.clean();
+  }
 });
 
 test('runCodexExec streams JSONL events for new and resume runs, preserves exact case & sandbox_mode, computes telemetry, and handles stdin errors explicitly', async () => {

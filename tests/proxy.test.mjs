@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   DEFAULT_PROXY_BYPASS,
   checkProxyPortOpen,
@@ -567,6 +571,189 @@ test('shouldBypassProxy matches loopback, CIDR ranges, domain suffixes/wildcards
   // Malformed CIDR must fail closed (never act as /0)
   assert.equal(shouldBypassProxy('https://8.8.8.8/', '10.0.0.0/, 10.0.0.0/33, 10..0.1/8'), false);
   assert.equal(shouldBypassProxy('https://any.example.com/', '*'), true);
+});
+
+test('remote HTTP uses absolute-form forwarding over HTTP and HTTPS proxies with auth, redirects and bypass rules', async () => {
+  const target = 'http://remote.example:8080';
+  const finalUrl = 'http://final.example/result?from=redirect';
+  const localRedirect = 'http://service.internal/bridge';
+  const calls = [];
+  const onRequest = (req, res) => {
+    calls.push({ url: req.url, method: req.method, ...req.headers });
+    if (req.url.endsWith('/redirect')) {
+      res.writeHead(303, { Location: finalUrl });
+      res.end();
+    } else if (req.url.endsWith('/redirect-via-bypass')) {
+      res.writeHead(302, { Location: localRedirect });
+      res.end();
+    } else if (req.url.endsWith('/auth-failure')) {
+      res.writeHead(407);
+      res.end('proxy credentials rejected');
+    } else if (!req.url.endsWith('/stall')) {
+      res.end('proxied');
+    }
+  };
+  const plain = http.createServer(onRequest);
+  await new Promise(resolve => plain.listen(0, '127.0.0.1', resolve));
+  const { key, cert } = createSelfSignedCert('localhost');
+  const secure = await listenHttps({ key, cert }, onRequest);
+  try {
+    const direct = [];
+    const strictFetcher = createProxyFetcher({
+      home: '/nonexistent-home',
+      env: {
+        HTTP_PROXY: `http://user:p%40ss@127.0.0.1:${plain.address().port}`,
+        HTTPS_PROXY: 'http://127.0.0.1:1',
+        NO_PROXY: '.internal,198.18.0.0/15'
+      },
+      strictProxy: true,
+      fallback: async (url, init) => {
+        direct.push(url);
+        if (url === localRedirect) {
+          assert.equal(init.redirect, 'manual');
+          assert.equal(init.headers.Authorization, undefined);
+          return new Response(null, { status: 302, headers: { Location: finalUrl } });
+        }
+        return new Response('direct');
+      }
+    });
+    const result = await strictFetcher(`${target}/redirect`, {
+      method: 'POST', body: 'payload', headers: { Authorization: 'Bearer origin', 'Proxy-Authorization': 'overwrite' }
+    });
+    assert.equal(await result.text(), 'proxied');
+    const [start, end] = calls;
+    assert.equal(start.url, `${target}/redirect`);
+    assert.equal(start.host, 'remote.example:8080');
+    assert.equal(start.method, 'POST');
+    assert.equal(start['content-length'], '7');
+    assert.equal(start.authorization, 'Bearer origin');
+    assert.equal(end.method, 'GET');
+    assert.equal(end.url, finalUrl);
+    assert.equal(end.authorization, undefined);
+    for (const call of calls) assert.equal(call['proxy-authorization'], `Basic ${Buffer.from('user:p@ss').toString('base64')}`);
+    for (const url of ['http://127.0.0.2/', 'http://192.168.1.21/', 'http://service.internal/', 'http://198.18.4.1/']) {
+      assert.equal(await (await strictFetcher(url)).text(), 'direct');
+    }
+    assert.equal(await (await strictFetcher(`${target}/redirect-via-bypass`, { headers: { Authorization: 'Bearer origin' } })).text(), 'proxied');
+    assert.equal(direct.at(-1), localRedirect);
+    assert.equal(calls.at(-1).url, finalUrl);
+    await assert.rejects(strictFetcher(`${target}/auth-failure`), error => /407/.test(error.message) && !/p%40ss|p@ss/.test(error.message));
+    await assert.rejects(strictFetcher(`${target}/stall`, { timeoutMs: 50 }), /请求超时/);
+    const controller = new AbortController();
+    const pending = strictFetcher(`${target}/stall`, { signal: controller.signal });
+    controller.abort(new Error('stop remote HTTP'));
+    await assert.rejects(pending, /stop remote HTTP/);
+    assert.equal(direct.length, 5);
+    const secureFetcher = createProxyFetcher({
+      proxyUrl: `https://localhost:${secure.port}`, strictProxy: true, tlsOptions: { ca: cert }
+    });
+    assert.equal(await (await secureFetcher(`${target}/tls-proxy#fragment`)).text(), 'proxied');
+    assert.equal(calls.at(-1).url, `${target}/tls-proxy`);
+  } finally {
+    plain.closeAllConnections();
+    await new Promise(resolve => plain.close(resolve));
+    await secure.close();
+  }
+});
+
+test('remote HTTP enters a SOCKS5 and SOCKS5h tunnel as an origin-form request', async () => {
+  const targets = [];
+  const proxy = await listenTcp(socket => {
+    socket.once('data', greeting => {
+      assert.deepEqual([...greeting], [5, 1, 0]);
+      socket.write(Buffer.from([5, 0]));
+      socket.once('data', connect => {
+        assert.deepEqual([...connect.subarray(0, 4)], [5, 1, 0, 3]);
+        const end = 5 + connect[4];
+        targets.push([connect.subarray(5, end).toString(), connect.readUInt16BE(end)]);
+        socket.write(Buffer.from([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]));
+        socket.once('data', request => {
+          assert.match(request.toString(), /^GET \/path\?key=value HTTP\/1\.1\r\n/);
+          assert.doesNotMatch(request.toString(), /proxy-authorization/i);
+          socket.end('HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\ntunnel');
+        });
+      });
+    });
+  });
+  try {
+    for (const scheme of ['socks5', 'socks5h']) {
+      const doFetch = createProxyFetcher({ proxyUrl: `${scheme}://127.0.0.1:${proxy.port}`, strictProxy: true });
+      const res = await doFetch('http://remote.example:8081/path?key=value', { headers: { 'Proxy-Authorization': 'secret' } });
+      assert.equal(await res.text(), 'tunnel');
+    }
+    assert.deepEqual(targets, [['remote.example', 8081], ['remote.example', 8081]]);
+  } finally {
+    await proxy.close();
+  }
+});
+
+test('system proxy discovery shares a cache and skips bypassed or explicitly configured requests', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-system-proxy-'));
+  const settings = join(home, '.gemini', 'antigravity', 'plugin_data', 'agy-powertools');
+  mkdirSync(settings, { recursive: true });
+  const proxy = await listenTcp(socket => {
+    socket.once('data', () => socket.end('HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nsystem'));
+  });
+  try {
+    let now = Date.now();
+    t.mock.method(Date, 'now', () => now);
+    const proxyUrl = `http://127.0.0.1:${proxy.port}`;
+    let discoveries = 0;
+    const readSystemProxies = async () => { discoveries++; return [{ url: proxyUrl }]; };
+    const options = { home, readSystemProxies, fallback: async () => new Response('direct') };
+    const remote = 'http://remote.example/';
+    const savedProxy = enabled => writeFileSync(join(settings, 'settings.json'), JSON.stringify({
+      proxyEnabled: enabled, proxyUrl, proxyBypass: '*.lan'
+    }));
+    savedProxy(true);
+    const fromSettings = createProxyFetcher({ ...options, env: {} });
+    assert.equal(await (await fromSettings(remote)).text(), 'system');
+    savedProxy(false);
+    const fromEnv = createProxyFetcher({ ...options, env: { http_proxy: proxyUrl } });
+    assert.equal(await (await fromEnv(remote)).text(), 'system');
+    const fetchWithSystem = () => createProxyFetcher({ ...options, env: { NO_PROXY: '.internal' } });
+    assert.equal(await (await fetchWithSystem()('http://api.internal/')).text(), 'direct');
+    assert.equal(await (await fetchWithSystem()('http://api.lan/')).text(), 'direct');
+    assert.equal(discoveries, 0);
+    const results = await Promise.all([fetchWithSystem()(remote), fetchWithSystem()(remote)]);
+    for (const res of results) assert.equal(await res.text(), 'system');
+    assert.equal(await (await fetchWithSystem()(remote)).text(), 'system');
+    assert.equal(discoveries, 1);
+    now += 30_000;
+    assert.equal(await (await fetchWithSystem()(remote)).text(), 'system');
+    assert.equal(discoveries, 2);
+
+    const abort = new AbortController();
+    const cancelled = createProxyFetcher({ ...options, env: {}, readSystemProxies: () => new Promise(() => {}) });
+    const pending = cancelled(remote, { signal: abort.signal });
+    abort.abort(new Error('cancel system lookup'));
+    await assert.rejects(pending, /cancel system lookup/);
+  } finally {
+    await proxy.close();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('an unreachable system proxy fails closed in strict mode and an empty discovery permits direct access', async () => {
+  const dead = await listenTcp(socket => socket.destroy());
+  try {
+    let directCalls = 0;
+    const options = {
+      home: '/nonexistent-home',
+      env: {},
+      readSystemProxies: async () => [{ url: `http://127.0.0.1:${dead.port}` }],
+      fallback: async () => { directCalls++; return new Response('direct'); }
+    };
+    const url = 'http://remote.example/';
+    await assert.rejects(createProxyFetcher({ ...options, strictProxy: true })(url));
+    assert.equal(directCalls, 0);
+    assert.equal(await (await createProxyFetcher(options)(url)).text(), 'direct');
+    const withoutProxy = createProxyFetcher({ ...options, strictProxy: true, readSystemProxies: async () => [] });
+    assert.equal(await (await withoutProxy(url)).text(), 'direct');
+    assert.equal(directCalls, 2);
+  } finally {
+    await dead.close();
+  }
 });
 
 test('httpsRequestThroughProxy supports POST JSON, Fetch headers/arrayBuffer, SSE streaming, AbortSignal, cross-origin header stripping, and strictProxy', async () => {
