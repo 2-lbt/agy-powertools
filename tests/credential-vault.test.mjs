@@ -1276,3 +1276,51 @@ test('PowerShell installer and uninstaller find bundled Node under ConstrainedLa
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Windows async probe coalesces forced calls and inspection sends literal targets in one batch', async () => {
+  let releaseProbe;
+  const probeGate = new Promise(resolve => { releaseProbe = resolve; });
+  const calls = [];
+  const vault = createCredentialVault({
+    platform: 'win32', wsl: false,
+    runSpawn() { assert.fail('Unexpected synchronous PowerShell call'); },
+    async runSpawnAsync(command, args, opts) {
+      assert.equal(command, 'powershell.exe');
+      const op = opts.env.AGY_CRED_OP;
+      calls.push(op);
+      if (op === 'probe') {
+        await probeGate;
+        return { status: 0, stdout: '{"ok":true}' };
+      }
+      const targets = JSON.parse(opts.input);
+      assert.deepEqual(targets, [ACTIVE_TARGET, "literal'$(Get-Date)"]);
+      assert.equal(args.at(-1).includes(targets[1]), false);
+      return { status: 0, stdout: JSON.stringify({ ok: true, items: [
+        { ok: true, exists: true, hash: 'AABBCCDDEEFF', email: 'ALPHA@EXAMPLE.COM', refreshHash: '0123456789AB' },
+        { ok: false, error: 'read failed: 5' }
+      ] }) };
+    }
+  });
+  const first = vault.probeAsync();
+  assert.equal(vault.probeAsync({ force: true }), first);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['probe']);
+  releaseProbe();
+  assert.equal((await first).supported, true);
+  assert.equal(vault.probe().supported, true);
+  const batch = await vault.inspectManyAsync([ACTIVE_TARGET, "literal'$(Get-Date)", ACTIVE_TARGET]);
+  assert.deepEqual(calls, ['probe', 'inspect-many']);
+  assert.deepEqual(batch.get(ACTIVE_TARGET), { exists: true, hash: 'AABBCCDDEEFF', email: 'alpha@example.com', refreshHash: '0123456789ab' });
+  assert.equal(batch.get("literal'$(Get-Date)").unavailable, true);
+});
+
+test('Windows PowerShell batch inspection leaves the Node event loop responsive', { skip: process.platform !== 'win32' }, async () => {
+  const vault = createCredentialVault({ platform: 'win32', wsl: false });
+  const targets = [vaultTargetFor(`acct-${randomUUID()}`), vaultTargetFor(`acct-${randomUUID()}`)];
+  const pending = vault.inspectManyAsync(targets);
+  const winner = await Promise.race([pending.then(() => 'batch'), new Promise(resolve => setImmediate(() => resolve('event loop')))]);
+  assert.equal(winner, 'event loop');
+  const result = await pending;
+  for (const target of targets) assert.deepEqual(result.get(target), { exists: false, hash: '' });
+  assert.deepEqual((await vault.inspectManyAsync([targets[0]])).get(targets[0]), { exists: false, hash: '' });
+});

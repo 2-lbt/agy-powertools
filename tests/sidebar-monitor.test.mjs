@@ -651,6 +651,10 @@ test('sidebar monitor decorates running rows with flowing beam, hides only 4-dot
   assert.match(css, /data-agy-sb-palette="quota"\]\[data-agy-sb-quota-tone="warning"\]/);
   assert.match(css, /data-agy-sb-palette="quota"\]\[data-agy-sb-quota-tone="critical"\]/);
   assert.match(css, /\.pt-run-list\{[^}]*padding:1px 0 2px;/);
+  for (const [part, size] of Object.entries({ title: 14, meta: 12, toggle: 13, count: 11, badge: 11 })) {
+    assert.match(css, new RegExp(`\\.pt-run-${part}\\{[^}]*font-size:${size}px;`));
+  }
+  assert.match(css, /\.pt-run-title\{[^}]*text-overflow:ellipsis;[^}]*white-space:nowrap;/);
   assert.match(css, /\.pt-run-item\{[^}]*padding:6px 8px;/);
   // Must NEVER override position on native sidebar children (breaks Antigravity's absolute inset-0 row link)
   assert.doesNotMatch(css, /:not\(\.agy-sb-beam-layer\)\{[^}]*position:relative/);
@@ -2509,3 +2513,141 @@ test('PR #302 (hardened): monitor group right-click wires full real lHc contract
   uiCtx.__agyPowertools.dispose();
 });
 
+
+
+function createRetentionTestMonitor(overrides = {}) {
+  const { document } = createMiniDom();
+  let collapsed = false;
+  const context = vm.createContext({
+    document, setTimeout, clearTimeout,
+    React: {
+      createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
+      useState: () => [collapsed, value => { collapsed = value; }]
+    }
+  });
+  vm.runInContext(monitorSrc, context);
+  const state = {
+    options: { enabled: true, language: 'en', sidebarRunningGroup: true, sidebarRunningGroupKeepUnread: true, ...overrides },
+    active: 'elsewhere', running: [], unread: [], opened: [], focused: []
+  };
+  const monitor = context.__agySidebarMonitor({
+    document,
+    adapter: {
+      runningConversations: () => state.running,
+      unreadConversations: () => state.unread.filter(item => item.id !== state.active),
+      focusSideQuestion: (parent, id) => { state.focused.push([parent, id]); return false; }
+    },
+    options: () => state.options,
+    currentId: () => state.active,
+    navigateToConversation: (id, projectId) => {
+      state.opened.push([id, projectId]);
+      state.active = id;
+      state.unread = state.unread.filter(item => item.id !== id);
+    }
+  });
+  const nodes = id => collectNodes(monitor.RunningGroup()).filter(node => node.props?.['data-testid'] === id);
+  return { state, monitor, nodes };
+}
+
+const monitorClick = { button: 0, preventDefault() {} };
+
+test('keep-read retains viewed chats past navigation and pointer leave, caps them at 20, and dismisses only read chats', () => {
+  const { state, monitor, nodes } = createRetentionTestMonitor({ sidebarRunningGroupKeepRead: true });
+  const unread = id => ({ id, title: id, status: 'unread' });
+  const parentRows = () => nodes('agy-sidebar-running-item');
+  const readIds = () => parentRows().filter(node => node.props['data-status'] === 'read').map(node => node.props['data-conversation-id']);
+  state.unread = [unread('untouched')];
+  for (let index = 0; index < 22; index++) {
+    const id = 'viewed-' + index;
+    state.unread.push(unread(id));
+    const group = monitor.RunningGroup();
+    group.props.onPointerEnter();
+    parentRows().find(node => node.props['data-conversation-id'] === id).props.onClick(monitorClick);
+    assert.ok(readIds().includes(id));
+    state.active = 'elsewhere';
+    group.props.onPointerLeave();
+    assert.ok(readIds().includes(id));
+  }
+  assert.equal(readIds().length, 20);
+  assert.ok(!readIds().includes('viewed-0'));
+  assert.ok(!readIds().includes('viewed-1'));
+  const dismiss = nodes('agy-sidebar-running-dismiss-read')[0];
+  const dismissedId = readIds()[0];
+  dismiss.props.onClick(monitorClick);
+  assert.ok(!readIds().includes(dismissedId));
+  state.running = [{ id: dismissedId, status: 'waiting' }, { id: 'viewed-21', status: 'running' }];
+  assert.equal(parentRows().find(node => node.props['data-conversation-id'] === dismissedId).props['data-status'], 'waiting');
+  assert.equal(readIds().includes('viewed-21'), false);
+  nodes('agy-sidebar-running-clear-read')[0].props.onClick(monitorClick);
+  assert.deepEqual(readIds(), []);
+  assert.equal(nodes('agy-sidebar-running-clear-read').length, 0);
+  assert.deepEqual(parentRows().map(node => node.props['data-status']), ['waiting', 'unread', 'running']);
+  state.running = [];
+  state.unread = [unread(dismissedId)];
+  assert.equal(parentRows()[0].props['data-status'], 'unread');
+  monitor.dispose();
+});
+
+test('keep-read can preserve a viewed chat with keep-unread off and releases it when disabled', () => {
+  const { state, monitor, nodes } = createRetentionTestMonitor({ sidebarRunningGroupKeepRead: true, sidebarRunningGroupKeepUnread: false });
+  state.unread = [{ id: 'first', status: 'unread' }];
+  assert.equal(monitor.RunningGroup(), null);
+  state.active = 'first';
+  state.unread = [];
+  assert.equal(monitor.getGroupItems()[0].status, 'read');
+  state.active = 'elsewhere';
+  assert.equal(nodes('agy-sidebar-running-dismiss-read').length, 1);
+  state.options.sidebarRunningGroupKeepRead = false;
+  assert.equal(monitor.RunningGroup(), null);
+  monitor.dispose();
+});
+
+test('side question rows preserve hierarchy and badges, reopen parent, and retain distinct background completions', async () => {
+  const { state, monitor, nodes } = createRetentionTestMonitor({ sidebarRunningGroupKeepRead: true });
+  const children = [
+    { id: 'btw-a', title: 'Read build log', status: 'running' },
+    { id: 'btw-b', title: 'Approve data export', status: 'waiting' }
+  ];
+  const parent = { id: 'parent', title: 'Parent', projectId: 'proj', status: 'waiting', activeSubagents: 2 };
+  const sideRows = () => nodes('agy-sidebar-running-side-question');
+  const rowIds = () => sideRows().map(row => row.props['data-side-question-id']);
+  state.running = [{ ...parent, sideQuestions: children }];
+  const rowOrder = collectNodes(monitor.RunningGroup()).map(node => node.props['data-conversation-id'] || node.props['data-side-question-id']).filter(Boolean);
+  assert.deepEqual(rowOrder, ['parent', 'btw-a', 'btw-b']);
+  assert.deepEqual(rowIds(), ['btw-a', 'btw-b']);
+  assert.deepEqual(sideRows().map(row => row.props['data-status']), ['running', 'waiting']);
+  assert.equal(nodes('agy-run-badge-subagents').length, 0, 'waiting parent retains the native waiting badge priority');
+  assert.equal(sideRows()[0].props.href, '/c/parent');
+  assert.equal(collectText(sideRows()[0]), 'Read build log');
+  nodes('agy-sidebar-running-toggle')[0].props.onClick();
+  assert.deepEqual(rowIds(), []);
+  nodes('agy-sidebar-running-toggle')[0].props.onClick();
+  assert.deepEqual(rowIds(), ['btw-a', 'btw-b']);
+  state.running = [{ ...parent, sideQuestions: [children[1]] }];
+  assert.deepEqual(sideRows().map(row => row.props['data-status']), ['waiting', 'unread']);
+  state.running = [];
+  assert.deepEqual(sideRows().map(row => row.props['data-status']), ['unread', 'unread']);
+  await sideRows()[0].props.onClick({ ...monitorClick, ctrlKey: true });
+  assert.deepEqual(state.opened, []);
+  await sideRows()[0].props.onClick(monitorClick);
+  assert.deepEqual(state.opened, [['parent', 'proj']]);
+  assert.deepEqual(state.focused, [['parent', 'btw-a']]);
+  assert.deepEqual(rowIds(), ['btw-b']);
+  await sideRows()[0].props.onClick(monitorClick);
+  assert.deepEqual(rowIds(), []);
+  assert.equal(monitor.getGroupItems()[0].status, 'read');
+  state.running = [{ ...parent, sideQuestions: [children[0]] }];
+  assert.deepEqual(rowIds(), ['btw-a']);
+  state.running = [];
+  assert.deepEqual(rowIds(), [], 'a question completing in the focused parent is not added as unread');
+  monitor.dispose();
+});
+
+test('side question completion fades normally with both retention settings off', () => {
+  const { state, monitor, nodes } = createRetentionTestMonitor({ sidebarRunningGroupKeepUnread: false });
+  state.running = [{ id: 'parent', activeSubagents: 1, status: 'running', sideQuestions: [{ id: 'sq', status: 'running' }] }];
+  assert.equal(nodes('agy-sidebar-running-side-question').length, 1);
+  state.running = [];
+  assert.equal(monitor.RunningGroup(), null);
+  monitor.dispose();
+});

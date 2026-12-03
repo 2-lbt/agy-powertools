@@ -224,6 +224,20 @@ Alle Einstellungen greifen sofort unter **Powertools -> Einstellungen** und werd
 
 ## Changelog
 
+### v2.19.14
+
+**Fehlerbehebungen und Verbesserungen**
+- `updates` Den Windows-Updateprozess über den Explorer außerhalb des Jobobjekts der Hostanwendung starten, seine Bereitschaft bestätigen und unterbrochene Installationen automatisch atomar zurückrollen (#319).
+- `accounts` Gebündelte Abfragen und Prüfungen des Windows-Anmeldedatentresors asynchron und ohne Blockierung ausführen (PR #318).
+- `database` Dieselbe SQLite-Cache-Kennung für leere und fehlende WAL-Dateien verwenden (PR #310).
+- `ssh-remote` Bei `unchanged` in inkrementellen Abfragen die Cache-Verarbeitung überspringen und dauerhafte SSH-Verbindungen komprimieren (#324).
+- `external-agent` Die Berechtigungsobergrenze für externe lokale Codex-Subagenten durchsetzen und `full-access` nur nach ausdrücklicher Aktivierung zulassen (PR #311).
+- `external-agent` Externe Subagenten ohne eindeutige Zuordnung bei parallelen Unterhaltungen unter „Nicht zugeordnet“ gruppieren (#312).
+- `ui` Das verbleibende lokale Codex-Kontingent für 5 Stunden und pro Woche optional in der Übersicht anzeigen, standardmäßig deaktiviert (#316).
+- `ui` Die Überwachungsgruppe der Seitenleiste nutzt die native Schriftgröße (#321), kann gelesene Einträge bis zum manuellen Entfernen behalten (#317) und zeigt `/btw`-Nebenfragen als eingerückte Unterzeilen (#315).
+- `accounts` Die Mehrkontendialoge für Risiko, Hinzufügen und Wechsel in `document.body` einbinden, damit das Popover sie nicht abschneidet (#320).
+- `ui` „Öffnen in“ und „Integrierter Browser (Standard)“ im Kontextmenü für sichere Links lokalisieren (#309).
+
 ### v2.19.13
 
 **Fehlerbehebungen und Verbesserungen**

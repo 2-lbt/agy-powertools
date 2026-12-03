@@ -224,6 +224,20 @@ Cada opção entra em vigor imediatamente em **Powertools -> Configurações** e
 
 ## Registro de alterações
 
+### v2.19.14
+
+**Correções e melhorias**
+- `updates` Iniciar o processo de atualização a quente do Windows pelo Explorador para sair do Job Object do aplicativo hospedeiro, confirmar a prontidão e reverter automaticamente e de forma atômica as instalações interrompidas (#319).
+- `accounts` Executar sondagens e inspeções em lote do cofre de credenciais do Windows de forma assíncrona e sem bloqueios (PR #318).
+- `database` Usar o mesmo marcador de cache do SQLite para arquivos WAL vazios e ausentes (PR #310).
+- `ssh-remote` Ignorar o processamento do cache quando uma consulta incremental retornar `unchanged` e habilitar a compactação das conexões SSH persistentes (#324).
+- `external-agent` Reforçar o limite de permissões dos subagentes externos locais do Codex e exigir a ativação explícita de `full-access` (PR #311).
+- `external-agent` Agrupar os subagentes externos em “Sem atribuição” quando várias conversas estiverem em execução paralela (#312).
+- `ui` Exibir opcionalmente na Visão geral os indicadores de cota restante do Codex local para 5 horas e para a semana. Desativado por padrão (#316).
+- `ui` Usar o tamanho de fonte nativo no grupo de monitoramento da barra lateral (#321), permitir manter itens lidos até serem removidos manualmente (#317) e mostrar perguntas paralelas de `/btw` em sublinhas recuadas (#315).
+- `accounts` Montar as janelas de risco, adição e troca de conta em `document.body` para evitar que sejam cortadas pelo painel flutuante (#320).
+- `ui` Traduzir “Abrir em” e “Navegador integrado (padrão)” no menu de contexto de links seguros (#309).
+
 ### v2.19.13
 
 **Correções e melhorias**

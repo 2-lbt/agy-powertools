@@ -157,8 +157,8 @@ export const TOOLS = [
         },
         permission: {
           type: 'string',
-          enum: ['read-only', 'workspace-write', 'workspace-exec'],
-          description: 'Requested permission tier (cannot exceed user settings ceiling).'
+          enum: ['read-only', 'workspace-write', 'workspace-exec', 'full-access'],
+          description: 'Requested permission tier, capped by user settings. Full access requires an explicit request and a full-access ceiling, and is available only for local Codex.'
         },
         reasoningEffort: {
           type: 'string',
@@ -204,7 +204,7 @@ export const TOOLS = [
         },
         parentConversationId: {
           type: 'string',
-          description: 'Optional owning Antigravity conversation ID for session-scoped display; auto-detected when omitted.'
+          description: 'ID of the owning Antigravity conversation. Pass it when known, especially for parallel dispatch. Without a unique owner, the session appears under Unattributed.'
         }
       },
       additionalProperties: false

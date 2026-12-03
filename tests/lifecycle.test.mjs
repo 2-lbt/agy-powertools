@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,readdirSync,rmSync,symlinkSync,unlinkSync,lstatSync,renameSync,realpathSync,openSync,closeSync} from 'node:fs';
-import {join,resolve,parse as parsePath} from 'node:path';
+import {dirname,join,resolve,parse as parsePath} from 'node:path';
 import {tmpdir} from 'node:os';
+import {setTimeout as delay} from 'node:timers/promises';
 import childProcess, {spawn,spawnSync} from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { createServer } from 'node:http';
@@ -22,6 +23,11 @@ const original=collectPackage(resolve('.')),stop=async()=>{};
 test('发布包排除本地字体验证记录和效果图目录', () => {
   assert.ok(!original.files.some(file => file.path.startsWith('docs/local-font/') || file.path.startsWith('docs/images/')));
 });
+function acknowledgeUpdate(planPath, pid = process.pid) {
+  const plan = JSON.parse(readFileSync(planPath, 'utf8'));
+  atomicJson(join(dirname(planPath), 'worker-ready.json'), { pid, nonce: plan.lockNonce });
+  return plan;
+}
 function variant(version){const copy=structuredClone(original);copy.version=version;for(const file of copy.files){
   let text=Buffer.from(file.data,'base64').toString('utf8');
   if(['package.json','plugin.json','package-lock.json'].includes(file.path)){const value=JSON.parse(text);value.version=version;if(value.packages?.[''])value.packages[''].version=version;text=JSON.stringify(value);}
@@ -127,7 +133,7 @@ test('beta install rechecks the channel and verifies and installs a prerelease b
         assert.equal(url, 'https://api.github.com/repos/test/project/releases?per_page=10');
         return Response.json([release]);
       },
-      launch: async (_script, path) => { plan = JSON.parse(readFileSync(path)); return process.pid; }
+      launch: async (_script, path) => { plan = acknowledgeUpdate(path); return process.pid; }
     });
     await runUpdateJob(plan, {
       fetcher: async () => new Response(bytes),
@@ -158,7 +164,7 @@ test('update handoff copies a self-contained helper and rejects concurrent jobs'
   const s=sandbox();try{
     await installPlugin({bundle:older,home:s.home,stop});const bytes=encodePackage(newer),name=releaseName(newer.version);let captured;
     const fetcher=async()=>new Response(JSON.stringify({tag_name:'v'+newer.version,assets:[{name,state:'uploaded',digest:'sha256:'+sha256(bytes)}]}));
-    const result=await startUpdate({home:s.home,currentVersion:older.version,expectedVersion:newer.version,project:{githubUrl:'https://github.com/test/project'},fetcher,launch:async(script,path)=>{captured={script,path};return process.pid;}});
+    const result=await startUpdate({home:s.home,currentVersion:older.version,expectedVersion:newer.version,project:{githubUrl:'https://github.com/test/project'},fetcher,launch:async(script,path)=>{captured={script,path};acknowledgeUpdate(path);return process.pid;}});
     assert.equal(result.status,'preparing');assert.ok(existsSync(captured.script));assert.ok(captured.script.startsWith(join(s.paths.data,'jobs')));assert.ok(!captured.script.startsWith(s.paths.installed));
     await assert.rejects(()=>startUpdate({home:s.home,currentVersion:older.version,expectedVersion:newer.version,project:{githubUrl:'https://github.com/test/project'},fetcher}),/更新正在进行/);
     const plan=JSON.parse(readFileSync(captured.path));await runUpdateJob(plan,{fetcher:async()=>new Response(bytes),verify:async()=>{}});assert.equal(existsSync(join(s.paths.data,'update.lock')),false);
@@ -214,6 +220,14 @@ test('a separate update helper survives replacing its installed origin and confi
       } finally { closeSync(fd); }
       childPromise=new Promise((resolve,reject)=>{child.once('error',reject);child.once('exit',code=>code===0?resolve():reject(Error(readFileSync(log,'utf8')||'worker failed')));});
       await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
+      if (process.platform === 'win32') {
+        const ready = join(dirname(plan), 'worker-ready.json');
+        const waitForReady = async () => {
+          for (let i = 0; i < 100 && !existsSync(ready); i++) await delay(30);
+          assert.ok(existsSync(ready));
+        };
+        await Promise.race([waitForReady(), childPromise]);
+      }
       return child.pid;
     }});
     await childPromise;assert.equal(updateStatus(s.home).status,'completed');assert.equal(JSON.parse(readFileSync(join(s.paths.installed,'plugin.json'))).version,newer.version);assert.ok(newClose);assert.equal(readdirSync(join(s.paths.data,'jobs')).length,0);
@@ -235,6 +249,17 @@ test('worker bootstrap discovers the system proxy once for checksum and package 
     process.env = Object.fromEntries(Object.entries(parentEnv).filter(([key]) => !/^(https?|no|all)_proxy$/i.test(key)));
     t.mock.method(childProcess, 'spawn', (_exe, args, opts) => {
       launch = { args, env: opts.env };
+      if (process.platform === 'win32') {
+        const delegate = Buffer.from(args.at(-1), 'base64').toString('utf16le');
+        const encoded = delegate.match(/-EncodedCommand ([A-Za-z0-9+/=]+)/)[1];
+        const broker = Buffer.from(encoded, 'base64').toString('utf16le');
+        assert.match(broker, /\$env:NODE_USE_ENV_PROXY = '0'/);
+        assert.doesNotMatch(broker, /HTTPS_PROXY/i);
+        const script = broker.match(/\$script = '([^']+)'/)[1];
+        const planPath = broker.match(/\$plan = '([^']+)'/)[1];
+        acknowledgeUpdate(planPath);
+        launch = { args: [script, planPath], env: { ...opts.env, NODE_USE_ENV_PROXY: '0' } };
+      }
       const child = Object.assign(new EventEmitter(), { pid: process.pid, unref() {} });
       queueMicrotask(() => child.emit('spawn'));
       return child;
@@ -410,7 +435,7 @@ test('Issue #96: Windows relocated .gemini junction supports install, update han
       fetcher: async () => Response.json({ tag_name: 'v' + newer.version, assets: [{ name, state: 'uploaded', digest: 'sha256:' + sha256(bytes) }] }),
       launch: async (script, file) => {
         assert.ok(existsSync(script));
-        plan = JSON.parse(readFileSync(file, 'utf8'));
+        plan = acknowledgeUpdate(file);
         return process.pid;
       }
     });
@@ -772,7 +797,7 @@ test('startUpdate reports RATE_LIMITED explicitly and succeeds via web fallback 
         if (url.endsWith(pkg) && init.method === 'HEAD') return new Response(null, { status: 302, headers: { location: 'https://release-assets.githubusercontent.com/pkg' } });
         throw new Error('Unexpected URL: ' + url);
       },
-      launch: async (_script, planPath) => { capturedPlan = JSON.parse(readFileSync(planPath, 'utf8')); return process.pid; }
+      launch: async (_script, planPath) => { capturedPlan = acknowledgeUpdate(planPath); return process.pid; }
     });
     assert.equal(started.status, 'preparing');
     assert.equal(started.version, newer.version);

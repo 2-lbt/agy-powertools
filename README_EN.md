@@ -274,6 +274,20 @@ The extensions listed below are maintained and distributed independently by comm
 
 ## Changelog
 
+### v2.19.14
+
+**Bug Fixes & Improvements**
+- `updates` Launch the Windows hot-update worker through Explorer to escape the host Job Object, confirm worker readiness, and automatically roll back interrupted installs atomically (#319).
+- `accounts` Run Windows credential vault batch probes and inspections asynchronously without blocking (PR #318).
+- `database` Use the same SQLite cache stamp for empty and missing WAL files (PR #310).
+- `ssh-remote` Skip cache processing when an incremental poll returns `unchanged` and enable compression on persistent SSH connections (#324).
+- `external-agent` Enforce the local Codex external subagent permission ceiling and require explicit opt-in for `full-access` (PR #311).
+- `external-agent` Group external subagents whose conversation cannot be identified under “Unattributed” when multiple conversations run in parallel (#312).
+- `ui` Optionally show local Codex 5-hour and weekly remaining quota pills in Overview, off by default (#316).
+- `ui` Use native font sizing in the sidebar monitoring group (#321), optionally keep read entries until manually dismissed (#317), and show `/btw` side questions as indented sub-rows (#315).
+- `accounts` Mount multi-account Risk, Add, and Switch modals in `document.body` to prevent popover clipping (#320).
+- `ui` Localize “Open In” and “Built-in Browser (Default)” in the safe link context menu (#309).
+
 ### v2.19.13
 
 **Bug Fixes & Improvements**

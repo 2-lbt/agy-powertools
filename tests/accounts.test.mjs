@@ -250,6 +250,74 @@ test('quota tracker isolates cycle samples by accountKey without cross-account b
   }
 });
 
+test('QuickPopover portals the risk, add-account and switch-account dialogs and keeps the popover open', () => {
+  const body = {};
+  const effects = [];
+  const keyListeners = new Set();
+  const window = {
+    addEventListener(type, listener) { if (type === 'keydown') keyListeners.add(listener); },
+    removeEventListener(type, listener) { if (type === 'keydown') keyListeners.delete(listener); }
+  };
+  const Popover = props => ({ type: 'div', props, children: props.children });
+  const ui = createPanelHarness({
+    activeId: 'first',
+    accounts: [{ id: 'first', email: 'first@example.com', groups: [] }, { id: 'second', email: 'second@example.com', groups: [] }]
+  }, { multiAccount: false }, {
+    document: { body, createElement: () => ({ dataset: {}, remove() {} }), head: { append() {} }, querySelector: () => null },
+    window,
+    Popover,
+    NativeModal: () => { throw new Error('Native modal stacking should not control the body portal'); },
+    ReactDOM: { createPortal: (node, target) => ({ type: 'portal', props: { target }, children: [node] }) },
+    useEffect: (fn, deps) => {
+      if (deps?.[0] === true && (String(fn).includes('activeModalCount') || String(fn).includes('stopImmediatePropagation'))) effects.push(fn);
+    }
+  });
+  const render = () => ui.renderQuickPopover();
+  const popover = () => ui.findAll(render(), n => n.type === Popover)[0];
+  popover().props.onOpenChange(true);
+  ui.find(render(), 'agy-quick-tab-settings').props.onClick();
+  ui.find(render(), 'agy-settings-cat-accounts').props.onClick();
+
+  const checkPortal = id => {
+    effects.length = 0;
+    const portal = ui.findAll(render(), n => n.type === 'portal').find(n => ui.find(n, id));
+    assert.ok(portal, id);
+    assert.equal(portal.props.target, body);
+    assert.equal(portal.children[0].props.style.zIndex, 2147483647);
+    assert.equal(portal.children[0].props['data-agy-modal-root'], '');
+    return { backdrop: portal.children[0], cleanup: effects.splice(0).map(fn => fn()) };
+  };
+  const closeFromBackdrop = ({ backdrop, cleanup }) => {
+    backdrop.props.onMouseDown({ target: {}, currentTarget: backdrop });
+    const target = { closest: () => null };
+    let cancelled = false;
+    popover().props.onOpenChange(false, { event: { target }, cancel: () => { cancelled = true; } });
+    assert.equal(cancelled, true);
+    backdrop.props.onMouseDown({ target: backdrop, currentTarget: backdrop });
+    cleanup.forEach(fn => fn?.());
+  };
+
+  ui.find(render(), 'agy-setting-multiAccount').props.onCheckedChange(true);
+  const risk = checkPortal('agy-multi-account-risk-dialog');
+  ui.find(risk.backdrop, 'agy-multi-account-risk-confirm').props.onClick();
+  risk.cleanup.forEach(fn => fn?.());
+  assert.equal(ui.find(render(), 'agy-multi-account-risk-dialog'), null);
+
+  ui.find(render(), 'agy-quick-tab-quota').props.onClick();
+  ui.find(render(), 'agy-add-account').props.onClick();
+  closeFromBackdrop(checkPortal('agy-add-account-dialog'));
+  assert.equal(ui.find(render(), 'agy-add-account-dialog'), null);
+
+  ui.find(render(), 'agy-switch-account-second').props.onClick();
+  const switching = checkPortal('agy-account-switch-dialog');
+  let escapeStopped = false;
+  for (const listener of keyListeners) listener({ key: 'Escape', preventDefault() {}, stopImmediatePropagation() { escapeStopped = true; } });
+  switching.cleanup.forEach(fn => fn?.());
+  assert.equal(escapeStopped, true);
+  assert.equal(ui.find(render(), 'agy-account-switch-dialog'), null);
+  assert.ok(ui.find(render(), 'agy-quick-popover'));
+});
+
 function createPanelHarness(accountsData, opts = {}, hooks = {}) {
   const componentStates = new Map();
   let activeComponent = 'default';
@@ -282,6 +350,8 @@ function createPanelHarness(accountsData, opts = {}, hooks = {}) {
   const panelsCode = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
   const context = vm.createContext({
     React,
+    ReactDOM: hooks.ReactDOM,
+    Wz: hooks.NativeModal,
     Intl,
     URL,
     __agyToZhTw: toZhTw,
@@ -4086,6 +4156,13 @@ test('v2.18.0 UI: 4-protocol Providers, minimal 3-control Subagents Settings, na
   const updatedTrigger = ui.find(tree, 'agy-setting-externalPermission');
   assert.equal(ui.findAll(updatedTrigger, n => n.type === 'icon')[0].props.name, 'shield');
   assert.ok(ui.collectText(updatedTrigger).includes('编辑与命令'));
+  assert.equal(ui.find(tree, 'agy-setting-externalPermission-warning'), null);
+  updatedTrigger.props.onClick();
+  tree = ui.renderSettings();
+  ui.find(tree, 'agy-setting-externalPermission-full-access').props.onClick();
+  assert.deepEqual({ ...changes.at(-1) }, { externalPermission: 'full-access' });
+  tree = ui.renderSettings();
+  assert.match(ui.collectText(ui.find(tree, 'agy-setting-externalPermission-warning')), /明确请求.*关闭沙箱/);
   assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(ui.collectText(tree)), false);
 
   // 3. Native-style 32px OverviewExternalWorkers list
@@ -5457,8 +5534,9 @@ test('OverviewExternalWorkers, DockedSubagentPane, and Settings isolate subagent
 
   const scopedResponse = opts => {
     const cid = opts?.conversationId || '';
-    const active = allWorkers.filter(w => w.status === 'running' && (!cid || w.parentConversationId === cid));
-    const recent = allWorkers.filter(w => w.status !== 'running' && (!cid || w.parentConversationId === cid));
+    const inScope = w => !cid || w.parentConversationId === cid || (opts?.includeUnscoped && !w.parentConversationId);
+    const active = allWorkers.filter(w => w.status === 'running' && inScope(w));
+    const recent = allWorkers.filter(w => w.status !== 'running' && inScope(w));
     return {
       ok: true,
       ...(cid ? { conversationId: cid } : {}),
@@ -5489,7 +5567,7 @@ test('OverviewExternalWorkers, DockedSubagentPane, and Settings isolate subagent
     }
   );
 
-  // 1. OverviewExternalWorkers on conv-a shows ONLY sub_a1 (excludes conv-c and legacy unscoped)
+  // 1. Overview groups unattributed workers separately and excludes conv-c.
   let ovTree = ui.renderOverviewExternalWorkers();
   flushEffects();
   await new Promise(r => setImmediate(r));
@@ -5497,21 +5575,22 @@ test('OverviewExternalWorkers, DockedSubagentPane, and Settings isolate subagent
   assert.ok(ovTree, 'conv-a renders OverviewExternalWorkers');
   assert.ok(ui.find(ovTree, 'agy-external-worker-row-sub_a1'));
   assert.equal(ui.find(ovTree, 'agy-external-worker-row-sub_c1'), null);
-  assert.equal(ui.find(ovTree, 'agy-external-worker-row-sub_legacy'), null);
+  assert.ok(ui.find(ui.find(ovTree, 'agy-external-overview-unattributed'), 'agy-external-worker-row-sub_legacy'));
   assert.equal(statusRequests.at(-1)?.conversationId, 'conv-a');
 
-  // 2. Switching to conv-b (no subagents): synchronously returns null on first render (zero stale leakage from conv-a!)
+  // 2. Switching to conv-b keeps only the unattributed worker visible.
   currentConvId = 'conv-b';
   ovTree = ui.renderOverviewExternalWorkers();
-  assert.equal(ovTree, null, 'OverviewExternalWorkers must immediately hide on empty conversation conv-b');
+  assert.ok(ui.find(ovTree, 'agy-external-worker-row-sub_legacy'));
+  assert.equal(ui.find(ovTree, 'agy-external-worker-row-sub_a1'), null);
 
-  // 3. Switching to conv-c: renders ONLY conv-c's sub_c1
+  // 3. Conv-c shows its own worker and the unattributed group.
   currentConvId = 'conv-c';
   ovTree = ui.renderOverviewExternalWorkers();
   assert.ok(ovTree);
   assert.ok(ui.find(ovTree, 'agy-external-worker-row-sub_c1'));
   assert.equal(ui.find(ovTree, 'agy-external-worker-row-sub_a1'), null);
-  assert.equal(ui.find(ovTree, 'agy-external-worker-row-sub_legacy'), null);
+  assert.ok(ui.find(ui.find(ovTree, 'agy-external-overview-unattributed'), 'agy-external-worker-row-sub_legacy'));
 
   // 4. DockedSubagentPane on conv-c scopes right sidebar to conv-c by default and exposes All-chats toggle
   let dockedTree = ui.renderDockedSubagentPane({ initialSessionId: 'sub_c1', conversationId: 'conv-c' });
@@ -5521,12 +5600,14 @@ test('OverviewExternalWorkers, DockedSubagentPane, and Settings isolate subagent
   assert.equal(ui.find(dockedSide, 'agy-subws-scope-session').props['aria-pressed'], true);
   assert.ok(ui.find(dockedSide, 'agy-subws-side-row-sub_c1'));
   assert.equal(ui.find(dockedSide, 'agy-subws-side-row-sub_a1'), null);
-  assert.equal(ui.find(dockedSide, 'agy-subws-side-row-sub_legacy'), null);
+  assert.ok(ui.find(ui.find(dockedSide, 'agy-subws-group-unattributed'), 'agy-subws-side-row-sub_legacy'));
 
   // Scoped Clear completed passes conversationId: 'conv-c'
   ui.find(dockedSide, 'agy-subws-clear').props.onClick();
   await new Promise(r => setImmediate(r));
   assert.deepEqual({ ...clearRequests.at(-1) }, { conversationId: 'conv-c' });
+  const afterClear = ui.renderDockedSubagentPane({ initialSessionId: 'sub_c1', conversationId: 'conv-c' });
+  assert.ok(ui.find(ui.find(afterClear, 'agy-subws-group-unattributed'), 'agy-subws-side-row-sub_legacy'));
 
   // Clicking "全部会话" reveals all/legacy sessions; switching conversation resets back to "当前会话"
   ui.find(dockedSide, 'agy-subws-scope-all').props.onClick();
@@ -6072,7 +6153,7 @@ test('per-session Overview clear and LRU detail cache isolate conversations clea
   assert.equal(ui.find(dockC, 'agy-subws-loading'), null);
 });
 
-test('GPT P1.2: scoped per-conversation view strictly excludes legacy unscoped records even when response carries conversationId, while All conversations views and clears them', async () => {
+test('Scoped panels open unattributed session details and all-conversation history can clear them', async () => {
   const workerA = { sessionId: 'sub_scoped_a', parentConversationId: 'conv-a', role: 'Scoped A', status: 'completed', turns: [{ prompt: 'Scoped A prompt', steps: [] }] };
   const workerLegacy = { sessionId: 'sub_legacy_unscoped', role: 'Legacy Unscoped', status: 'completed', turns: [{ prompt: 'Legacy prompt', steps: [] }] };
   const clearCalls = [];
@@ -6105,17 +6186,18 @@ test('GPT P1.2: scoped per-conversation view strictly excludes legacy unscoped r
     }
   });
 
-  // 1. OverviewExternalWorkers for conv-a strictly excludes unscoped legacy record even though seed.conversationId === 'conv-a'
+  // A scoped response can contain an unattributed session without assigning it to the conversation.
   const ovTree = ui.renderOverviewExternalWorkers();
   assert.ok(ui.find(ovTree, 'agy-external-worker-row-sub_scoped_a'));
-  assert.equal(ui.find(ovTree, 'agy-external-worker-row-sub_legacy_unscoped'), null, 'Scoped overview must not implicitly include legacy unscoped records');
+  const overviewGroup = ui.find(ovTree, 'agy-external-overview-unattributed');
+  assert.match(ui.collectText(overviewGroup), /未归属/);
+  assert.ok(ui.find(overviewGroup, 'agy-external-worker-row-sub_legacy_unscoped'));
 
-  // 2. Docked SubagentWorkspaceView in "当前会话" strictly excludes legacy record from sidebar & detail view
   let dockedTree = ui.renderDockedSubagentPane({ initialSessionId: 'sub_legacy_unscoped', conversationId: 'conv-a' });
   const scopedSide = ui.find(dockedTree, 'agy-subws-sidebar');
   assert.ok(ui.find(scopedSide, 'agy-subws-side-row-sub_scoped_a'));
-  assert.equal(ui.find(scopedSide, 'agy-subws-side-row-sub_legacy_unscoped'), null, 'Scoped sidebar must strictly exclude legacy unscoped records');
-  assert.equal(ui.find(dockedTree, 'agy-subws-prompt-0'), null, 'Scoped detail view must not render legacy unscoped session detail');
+  assert.ok(ui.find(ui.find(scopedSide, 'agy-subws-group-unattributed'), 'agy-subws-side-row-sub_legacy_unscoped'));
+  assert.equal(ui.collectText(ui.find(dockedTree, 'agy-subws-prompt-0')), 'Legacy prompt');
 
   // 3. Switching to "全部会话" shows legacy unscoped record cleanly and clears it via unscoped clearExternalWorkers()
   ui.find(scopedSide, 'agy-subws-scope-all').props.onClick();
@@ -7143,4 +7225,65 @@ test('PR #300: missing saved identity or unregistered live account cannot select
 
   const qpTree = mui.renderQuickPopover();
   assert.equal(mui.find(qpTree, 'agy-quick-trigger-tooltip'), null, 'QuickPopover must pause low-quota alerts while credentialMismatch is active');
+});
+
+test('async credential prefetch discards stale active slot and pending-switch state before backing up', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-accounts-prefetch-'));
+  try {
+    const active = 'gemini:antigravity';
+    const vault = createFakeVault({ [active]: 'token-A' });
+    vault.targetFor = id => `agy-powertools:account:${id}`;
+    const store = createAccountsStore(dir, { vault, platform: 'linux' });
+    const alpha = store.syncActive({ email: 'alpha@example.com' }).activeId;
+    vault.slots.set(active, 'token-B');
+    const beta = store.syncActive({ email: 'beta@example.com' }).activeId;
+    vault.slots.set(active, 'token-A');
+    store.syncActive({ email: 'alpha@example.com' });
+    let release;
+    let started;
+    const began = new Promise(resolve => { started = resolve; });
+    const paused = new Promise(resolve => { release = resolve; });
+    vault.inspectManyAsync = async targets => {
+      const snapshot = new Map(targets.map(target => [target, vault.inspect(target)]));
+      started();
+      await paused;
+      return snapshot;
+    };
+    let backups = 0;
+    vault.saveActiveToAsync = async (...args) => { backups++; return vault.saveActiveTo(...args); };
+    const refresh = store.refreshCredentialsAsync();
+    const rejected = assert.rejects(refresh, /账号状态已更改/);
+    await began;
+    const switched = await store.switchAccount(beta, { triggerRelaunch: false });
+    assert.equal(switched.activeId, beta);
+    release();
+    await rejected;
+    assert.equal(backups, 0);
+    assert.equal(vault.slots.get(active), 'token-B');
+    assert.equal(vault.slots.get(vault.targetFor(alpha)), 'token-A');
+    assert.equal(store.list().activeId, beta);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('async account sync reuses a matching slot and passes identity and hash guards when it rotates', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-accounts-batch-'));
+  try {
+    const active = 'gemini:antigravity';
+    const vault = createFakeVault({ [active]: 'token-A' });
+    vault.targetFor = id => `agy-powertools:account:${id}`;
+    const store = createAccountsStore(dir, { vault });
+    const accountId = store.syncActive({ email: 'alpha@example.com' }).activeId;
+    vault.inspectManyAsync = async targets => new Map(targets.map(target => [target, vault.inspect(target)]));
+    const copies = [];
+    vault.saveActiveToAsync = async (id, opts) => { copies.push({ id, opts }); return vault.saveActiveTo(id); };
+    assert.equal((await store.syncActiveAsync({ email: 'alpha@example.com' })).canRecordQuota, true);
+    assert.equal(copies.length, 0);
+    vault.slots.set(active, 'tok-alpha');
+    assert.equal((await store.syncActiveAsync({ email: 'alpha@example.com' })).canRecordQuota, true);
+    assert.deepEqual(copies, [{ id: accountId, opts: { expectedEmail: 'alpha@example.com', expectedHash: 'H_tok-alpha' } }]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

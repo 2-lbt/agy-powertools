@@ -10820,7 +10820,7 @@ test('per-session external subagents: docked aux pane hides on empty session B, 
   assert.ok(statusCalls.some(c => c.conversationId === 'conv-b'));
   assert.ok(statusCalls.some(c => c.conversationId === 'conv-c'));
 
-  // 7. GPT P1.2: filterWorkersForConv in native-ui strictly excludes legacy unscoped records even if payload carries conversationId
+  // 7. Scoped panel caches retain unattributed sessions without admitting other conversations.
   workersByConv['conv-a'] = {
     ok: true,
     conversationId: 'conv-a',
@@ -10834,7 +10834,9 @@ test('per-session external subagents: docked aux pane hides on empty session B, 
   await new Promise(r => setImmediate(r));
   const convASeed = env.externalWorkersForConversation('conv-a');
   assert.deepEqual(convASeed.active.map(w => w.sessionId), ['sub_a1']);
-  assert.deepEqual(convASeed.recent, [], 'Scoped conversation cache must not implicitly include legacy unscoped records');
+  assert.deepEqual(Array.from(convASeed.recent, w => w.sessionId), ['sub_legacy_1']);
+  assert.equal(convASeed.recent[0].parentConversationId, undefined);
+  assert.ok(statusCalls.some(c => c.conversationId === 'conv-a' && c.includeUnscoped === true));
 
   p.context.__agyPowertools.dispose();
 });
@@ -14702,4 +14704,46 @@ test('PR #300: live quota stays scoped to window identity across pending RPCs, r
   assert.equal(env.account(), null);
   assert.equal(count('quota.observe'), observations);
   assert.equal(count('accounts.autoSwitchCandidate'), candidates);
+});
+
+test('Overview renders the Codex row only with both options and keeps the collapsed Google badge independent', () => {
+  let options = { language: 'en', overviewQuota: true, overviewCodexQuota: false };
+  let expanded = true;
+  const groups = [{ displayName: 'Gemini', buckets: [{ window: '5h', remainingFraction: 0.8 }] }];
+  let quota = { weekly: { remainingFraction: 0.02, resetsAt: Math.floor(Date.now() / 1000) + 3600 } };
+  let refreshes = 0;
+  const ctx = vm.createContext({
+    React: { createElement: (type, props, ...children) => ({ type, props, children }), useState: () => [expanded, () => {}], useEffect: fn => fn() },
+    document: { head: { append() {} }, createElement: () => ({ dataset: {}, remove() {} }) },
+    setTimeout: () => 1, clearTimeout() {}, dq: 'icon',
+    __agyAccounts: { formatResetCountdown: () => 'Resets in 1h' }
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8'), ctx);
+  const panels = ctx.__agyPanels({
+    options: () => options, account: () => ({ groups }), codexQuota: () => quota,
+    refreshCodexQuota: () => { refreshes++; }, t: s => s
+  });
+  const flatten = node => node?.type ? [node, ...node.children.flatMap(flatten)] : [];
+  const codexRow = nodes => nodes.find(item => item.props?.['data-testid'] === 'agy-overview-quota-codex');
+  assert.equal(codexRow(flatten(panels.OverviewQuota())), undefined);
+  assert.equal(refreshes, 0);
+  options = { ...options, overviewQuota: false, overviewCodexQuota: true };
+  assert.equal(panels.OverviewQuota(), null);
+  assert.equal(refreshes, 0);
+  options = { ...options, overviewQuota: true };
+  const codex = codexRow(flatten(panels.OverviewQuota()));
+  assert.equal(refreshes, 1);
+  const pills = flatten(codex).filter(item => item.props?.className === 'pt-ov-qpill');
+  assert.equal(pills.length, 1);
+  assert.equal(pills[0].props['data-pt-tip'], '7d 2% (Resets in 1h)');
+  assert.equal(groups.length, 1);
+  expanded = false;
+  const badge = flatten(panels.OverviewQuota()).find(item => item.props?.className === 'pt-ov-badge');
+  assert.equal(badge.children[0], '80%');
+  assert.equal(badge.props['data-tone'], undefined);
+  expanded = true;
+  groups.length = 0;
+  assert.ok(codexRow(flatten(panels.OverviewQuota())));
+  quota = null;
+  assert.equal(panels.OverviewQuota(), null);
 });
