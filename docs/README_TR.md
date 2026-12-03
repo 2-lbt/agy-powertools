@@ -215,6 +215,17 @@ Her ayar **Powertools -> Ayarlar** altında canlı olarak uygulanır ve otomatik
 <a id="surum-notlari"></a>
 ## Sürüm Notları
 
+### v2.19.13
+
+**Hata düzeltmeleri ve iyileştirmeler**
+- `accounts` Her pencerede etkin hesap ve kota sahibi doğrulanır, kimlik bilgileri yeniden uygulanabilir ve macOS hesap değişimi uygulama kapanana kadar ertelenir (PR #300, @yulong-ge).
+- `sidebar` Kenar çubuğu izleme grubunun sağ tık menüsünde yerleşik konuşma eylemleri kullanılabilir (PR #302, @openai0229).
+- `translation` Başlık çevirisi `annotations.title` alanına öncelik verir, sabitlenmiş konuşmaları atlar ve akıl yürütme modellerine daha fazla belirteç ayırır (#304).
+- `auto-commit` Otomatik commit için açılan geçici konuşmalar (`trajectoryType === 23`) yerleşik iş akışına bırakılır (#305).
+- `prediction` Niyet tahmini uzun girdilerin başını ve sonunu korur ve daha kesin talimatlar kullanır (#306).
+- `subagents` Harici Codex alt ajanları görselleri (`--image`) ve sürdürülemeyen geçici oturumları (`--ephemeral`) destekler (#307).
+- `install` Paketle gelen MCP ve beceriler, harici alt ajan ve yanıt dalı ayarlarıyla eşitlenir. Kurallar ayrı yönetilir ve SHA-256 önbelleği ayarları güncellemeler boyunca korur (#308).
+
 ### v2.19.12
 
 **Hata Duzeltmeleri ve Salt Okunur Gozlemlenebilirlik**

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 import {
+  resolveCurrentAccount,
   quotaGroupMeta,
   resolveModelQuotaGroup,
   accountBucketStatus,
@@ -20,9 +21,8 @@ import { createAccountsStore } from '../lib/accounts.mjs';
 import { createQuotaTracker } from '../lib/quota.mjs';
 import { toZhTw } from '../lib/zh-tw.mjs';
 
-function createFakeVault(initial = {}) {
+function createFakeVault(initial = {}, hashOf = v => `H_${String(v)}`) {
   const slots = new Map(Object.entries(initial));
-  const hashOf = v => `H_${String(v)}`;
   return {
     supported: true,
     slots,
@@ -311,7 +311,7 @@ function createPanelHarness(accountsData, opts = {}, hooks = {}) {
     mT: 'select-menu',
     nT: 'select-item'
   });
-  vm.runInContext(`(() => { ${dashboardCode}\n${helperCode}\nglobalThis.__agyDashboard = { modelIdentity, timestampToMs, resolveWeeklyQuotaWindow, dateRange, summarizeRequests, subscriptionIdentity, distributionModels, summarizeDevices, distributionDevices, projectIdentity, summarizeProjects, distributionProjects }; globalThis.__agyAccounts = { quotaGroupMeta, resolveModelQuotaGroup, accountBucketStatus, summarizeAccountQuota, formatRelativeTime, formatResetCountdown, formatCompactCountdown, accountInitials, selectAutoSwitchCandidate }; })();`, context);
+  vm.runInContext(`(() => { ${dashboardCode}\n${helperCode}\nglobalThis.__agyDashboard = { modelIdentity, timestampToMs, resolveWeeklyQuotaWindow, dateRange, summarizeRequests, subscriptionIdentity, distributionModels, summarizeDevices, distributionDevices, projectIdentity, summarizeProjects, distributionProjects }; globalThis.__agyAccounts = { resolveCurrentAccount, quotaGroupMeta, resolveModelQuotaGroup, accountBucketStatus, summarizeAccountQuota, formatRelativeTime, formatResetCountdown, formatCompactCountdown, accountInitials, selectAutoSwitchCandidate }; })();`, context);
   vm.runInContext(panelsCode, context);
   const currentOpts = { enabled: true, language: 'zh-CN', overviewRange: 'weeklyQuota', titlebarQuickPanel: true, multiAccount: true, accountSwitcher: true, accountViewMode: 'list', accountQuotaWindow: '5h', autoSwitchAccount: false, autoSwitchQuotaGroup: 'any', proxyEnabled: false, ...opts };
   const panels = context.__agyPanels({
@@ -2289,7 +2289,7 @@ test('createAccountsStore blocks chimera refreshHash collisions, self-heals swit
   const accountHash = (backend, raw) => backend === 'win32-credman'
     ? createHash('sha256').update(raw).digest('hex').slice(0, 12)
     : 'H_' + raw;
-  const makeVault = ({ backend = 'darwin-keychain' } = {}) => ({
+  const makeVault = ({ backend = 'linux-secret-service' } = {}) => ({
     supported: true,
     backend,
     slots,
@@ -2324,7 +2324,7 @@ test('createAccountsStore blocks chimera refreshHash collisions, self-heals swit
   try {
     // 1. Chimera detection in syncActive, completeAdd, switchAccount, and refreshCredentials + snapshot stripping
     const env = { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:41001' };
-    const vault = makeVault({ backend: 'darwin-keychain' });
+    const vault = makeVault({ backend: 'linux-secret-service' });
     const store = createAccountsStore(dir, {
       now: () => clock,
       vault,
@@ -6880,7 +6880,7 @@ test('Quotas, AccountSwitcher, QuickPopover, and POSIX switchAccount stay aligne
   const mismatchBanner = ui.find(quotasTree, 'agy-credential-mismatch');
   assert.ok(mismatchBanner, 'Quotas must surface credentialMismatch banner');
   const mismatchText = ui.collectText(mismatchBanner);
-  assert.ok(mismatchText.includes('alice@example.com') && mismatchText.includes('bob@example.com'));
+  assert.ok(mismatchText.includes('alice@example.com'));
   assert.equal(/[\u00b7\u2022\u2027\u30fb]/u.test(mismatchText), false);
 
   const rowA = ui.find(quotasTree, 'agy-account-row-acct-a');
@@ -6888,7 +6888,7 @@ test('Quotas, AccountSwitcher, QuickPopover, and POSIX switchAccount stay aligne
   assert.equal(rowB.props['data-active'], 'true', 'Row matching live capabilities.email must be marked active even when store.activeId lags');
   assert.equal(rowA.props['data-active'], undefined, 'Stale store.activeId row must not falsely show active');
   assert.ok(ui.find(quotasTree, 'agy-switch-account-acct-a'), 'Switch button must remain available for drifted stored activeId');
-  assert.equal(ui.find(quotasTree, 'agy-switch-account-acct-b'), null);
+  assert.ok(ui.find(quotasTree, 'agy-switch-account-acct-b'), 'Reapply button must be available on mismatched window account for one-click recovery');
   assert.ok(ui.find(quotasTree, 'agy-refresh-quota-acct-b'));
 
   let swTree = ui.renderSwitcher();
@@ -6898,18 +6898,27 @@ test('Quotas, AccountSwitcher, QuickPopover, and POSIX switchAccount stay aligne
   assert.ok(popMismatch, 'AccountSwitcher must surface credentialMismatch banner');
   assert.equal(/[\u00b7\u2022\u2027\u30fb]/u.test(ui.collectText(popMismatch)), false);
 
-  const qpTree = ui.renderQuickPopover();
-  const qpTip = ui.find(qpTree, 'agy-quick-trigger-tooltip');
-  assert.ok(qpTip && ui.collectText(qpTip).includes('5%'), 'QuickPopover must evaluate quota alert from capabilities-matched acct-b instead of stale acct-a');
+  // Under active mismatch, QuickPopover pauses unverified low-quota alerts; without mismatch, activeId lag still alerts from capabilities-matched acct-b
+  assert.equal(ui.find(ui.renderQuickPopover(), 'agy-quick-trigger-tooltip'), null);
+  const { credentialMismatch: _cleared, ...verifiedLagAccounts } = driftedAccounts;
+  const lagUi = createPanelHarness(
+    verifiedLagAccounts,
+    { enabled: true, multiAccount: true, accountViewMode: 'list', titlebarQuickPanel: true, language: 'zh-CN' },
+    { capabilities: { email: 'bob@example.com', name: 'Bob', planId: 'g1-ultra-tier', plan: 'Google AI Ultra' } }
+  );
+  assert.equal(lagUi.find(lagUi.renderQuotas(), 'agy-switch-account-acct-b'), null);
+  const qpTree = lagUi.renderQuickPopover();
+  const qpTip = lagUi.find(qpTree, 'agy-quick-trigger-tooltip');
+  assert.ok(qpTip && lagUi.collectText(qpTip).includes('5%'), 'QuickPopover must evaluate quota alert from capabilities-matched acct-b instead of stale acct-a');
 
-  // POSIX switchAccount must NOT short-circuit unchanged:true when the active keyring was externally overwritten
+  // Linux/POSIX switchAccount must NOT short-circuit unchanged:true when the active keyring was externally overwritten OR UI drifted
   const dir = mkdtempSync(join(tmpdir(), 'agy-posix-drift-'));
   try {
     let clock = 1_700_000_000_000;
     const vault = createFakeVault({ 'gemini:antigravity': 'token-A' });
     let relaunches = 0;
     const store = createAccountsStore(dir, {
-      platform: 'darwin',
+      platform: 'linux',
       now: () => clock,
       vault,
       relaunch: () => {
@@ -6934,6 +6943,16 @@ test('Quotas, AccountSwitcher, QuickPopover, and POSIX switchAccount stay aligne
     assert.equal(relaunches, 1);
     assert.equal(vault.slots.get('gemini:antigravity'), 'token-A');
     assert.equal(vault.slots.get(`agy-powertools:account:${alphaId}`), 'token-A');
+
+    // UI stuck on beta while activeId and keychain both say alpha must STILL bypass unchanged:true
+    store.syncActive({ email: 'alpha@example.com', name: 'Alpha' });
+    const uiDrift = store.syncActive({ email: 'beta@example.com', name: 'Beta' });
+    assert.ok(uiDrift.credentialMismatch);
+    assert.equal(store.confirmedQuotaEmail(), '');
+    const relaunchForAlpha = store.switchAccount(alphaId);
+    assert.equal(relaunchForAlpha.ok, true);
+    assert.equal(relaunchForAlpha.unchanged, undefined, 'POSIX switchAccount must bypass unchanged short-circuit when confirmedQuotaEmail is cleared by UI drift');
+    assert.equal(relaunchForAlpha.relaunching, true);
 
     // Once active keyring and UI confirm alpha@example.com, switching to alphaId is a no-op again
     store.syncActive({ email: 'alpha@example.com', name: 'Alpha' });
@@ -6997,4 +7016,131 @@ test('Issue #297: Overview Progress shows read-only silence warning after 90s an
   assert.equal(badges.length, 1);
   assert.equal(uiErr.collectText(badges[0]), '断流超时');
   assert.equal(/[\u00b7\u2022\u2027\u30fb]/u.test(uiErr.collectText(errTree)), false);
+});
+
+test('PR #300: macOS deferred switch confirms only on receipt + keychain + desktop match and preserves slots on failure', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-accounts-mac-drift-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const vault = createFakeVault({ 'gemini:antigravity': 'token-B' }, value => createHash('sha256').update(value).digest('hex').slice(0, 12));
+  const launches = [];
+  const store = createAccountsStore(dir, {
+    platform: 'darwin', userDataDir: dir, vault,
+    relaunch(opts) { launches.push(opts); return { scheduled: true }; }
+  });
+  const beta = { email: 'beta@example.com' };
+  const { activeId } = store.syncActive(beta);
+  assert.equal(store.switchAccount(activeId).unchanged, true);
+
+  vault.slots.set('gemini:antigravity', 'token-A');
+  assert.equal(store.switchAccount(activeId).relaunching, true);
+  assert.equal(vault.slots.get('gemini:antigravity'), 'token-A');
+  assert.equal(launches.length, 1);
+  const confirmLaunch = () => {
+    const { accountId, expectedHash, switchId } = launches.at(-1).credentialSwitch;
+    assert.equal(accountId, activeId);
+    assert.equal(expectedHash, vault.inspectSaved(accountId).hash);
+    vault.restoreToActive(accountId);
+    writeFileSync(join(dir, 'relaunch-ack.json'), JSON.stringify({ appliedSwitchId: switchId, state: 'launched', ok: true, at: Date.now() }));
+    assert.equal(store.syncActive(beta).manualSwitchConfirmed, true);
+  };
+  confirmLaunch();
+
+  const drift = store.syncActive({ email: 'alpha@example.com' });
+  assert.ok(drift.credentialMismatch);
+  assert.equal(store.confirmedQuotaEmail(), '');
+  assert.equal(store.switchAccount(activeId).relaunching, true);
+  assert.equal(launches.length, 2);
+  confirmLaunch();
+  assert.equal(store.switchAccount(activeId).unchanged, true);
+
+  const dir2 = mkdtempSync(join(tmpdir(), 'agy-mac-switch-confirm-'));
+  t.after(() => rmSync(dir2, { recursive: true, force: true }));
+  const vault2 = createFakeVault({ 'gemini:antigravity': 'token-B' }, value => createHash('sha256').update(value).digest('hex').slice(0, 12));
+  let clock = 1_700_000_000_000, launch;
+  const store2 = createAccountsStore(dir2, {
+    platform: 'darwin', userDataDir: dir2, vault: vault2, now: () => clock,
+    relaunch(opts) { launch = opts; return { scheduled: true }; }
+  });
+  const alpha = { email: 'alpha@example.com' };
+  const betaId = store2.syncActive(beta).activeId;
+  vault2.slots.set('gemini:antigravity', 'token-A');
+  const alphaId = store2.syncActive(alpha).activeId;
+
+  assert.throws(() => store2.switchAccount(betaId, { triggerRelaunch: false }), /未能安全重启/);
+  assert.equal(store2.list().switchPending, undefined);
+  assert.equal(vault2.slots.get('gemini:antigravity'), 'token-A');
+  assert.equal(store2.switchAccount(betaId).activeId, alphaId);
+  assert.throws(() => store2.prepareAdd(), /正在切换账号/);
+  assert.equal(store2.syncActive(beta).pendingSwitchIgnored, true);
+  writeFileSync(join(dir2, 'relaunch-ack.json'), JSON.stringify({ appliedSwitchId: launch.credentialSwitch.switchId, state: 'launched', ok: true, at: clock }));
+  clock += 21000;
+  const mismatch = store2.syncActive(beta);
+  assert.equal(mismatch.switchMismatch.reason, 'desktop-credential-mismatch');
+  assert.equal(mismatch.activeId, alphaId);
+  assert.equal(mismatch.accounts.find(a => a.id === betaId).hasCredential, true);
+  assert.equal(vault2.slots.get(`agy-powertools:account:${betaId}`), 'token-B');
+
+  store2.switchAccount(betaId);
+  writeFileSync(join(dir2, 'relaunch-ack.json'), JSON.stringify({ failedSwitchId: launch.credentialSwitch.switchId, ok: false, reason: 'writers-still-running' }));
+  const failed = store2.syncActive(alpha);
+  assert.equal(failed.switchMismatch.reason, 'writers-still-running');
+  assert.equal(failed.switchPending, undefined);
+  assert.equal(failed.activeId, alphaId);
+  assert.equal(failed.accounts.find(a => a.id === betaId).hasCredential, true);
+});
+
+test('PR #300: missing saved identity or unregistered live account cannot select a saved account by position, and mismatch allows Reapply', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-account-identity-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const accounts = [{ id: 'acct-a', email: 'a@example.com' }];
+  const store = createAccountsStore(dir, { vault: createFakeVault() });
+  for (const activeId of [undefined, 'removed-id']) {
+    writeFileSync(join(dir, 'accounts.json'), JSON.stringify({ activeId, accounts }));
+    assert.equal(store.list().activeId, '');
+    assert.equal(resolveCurrentAccount(store.list(), {}), null);
+  }
+  assert.equal(resolveCurrentAccount({ activeId: 'acct-a', accounts, switchPending: true }, {}), null);
+  assert.equal(resolveCurrentAccount({ activeId: 'acct-a', accounts }, {}), accounts[0]);
+
+  const savedOnly = [{ id: 'saved', name: 'Saved User', email: 'saved@example.com' }];
+  for (const [activeId, capabilities] of [
+    ['saved', { email: 'new@example.com', name: 'New User' }],
+    ['', {}]
+  ]) {
+    const ui = createPanelHarness({ activeId, accounts: savedOnly }, {}, { capabilities });
+    const trigger = ui.find(ui.renderSwitcher(), 'agy-account-switcher-trigger');
+    assert.doesNotMatch(ui.collectText(trigger), /Saved User/);
+    const quotas = ui.renderQuotas();
+    assert.ok(!ui.find(quotas, 'agy-account-row-saved').props['data-active']);
+    const header = ui.find(quotas, 'agy-setting-row-current-plan');
+    if (capabilities.email) {
+      assert.match(ui.collectText(trigger), /New User/);
+      assert.match(ui.collectText(header), /new@example\.com/);
+    }
+  }
+
+  // Confirmed mismatch warns in both panels, pauses QuickPopover alerts, and allows one-click Reapply
+  const pair = [
+    { id: 'live', email: 'live@example.com', name: 'Live User', hasCredential: true, groups: [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.04 }] }] },
+    { id: 'other', email: 'other@example.com', name: 'Other User', hasCredential: true }
+  ];
+  const mismatchStore = {
+    accounts: pair, activeId: 'other', canRecordQuota: false,
+    credentialMismatch: { uiEmail: pair[0].email, credentialEmail: pair[1].email }
+  };
+  const mui = createPanelHarness(mismatchStore, {}, { capabilities: pair[0] });
+  mui.find(mui.renderSwitcher(), 'agy-account-switcher-trigger').props.onClick();
+  const popover = mui.renderSwitcher();
+  assert.ok(mui.find(popover, 'agy-popover-credential-mismatch'));
+  mui.find(popover, 'agy-account-row-live').props.onClick();
+  assert.ok(mui.find(mui.renderSwitcher(), 'agy-account-switch-dialog'));
+
+  const quotas = mui.renderQuotas();
+  assert.ok(mui.find(quotas, 'agy-credential-mismatch'));
+  assert.equal(mui.find(quotas, 'agy-account-row-live').props['data-active'], 'true');
+  mui.find(quotas, 'agy-switch-account-live').props.onClick();
+  assert.ok(mui.find(mui.renderQuotas(), 'agy-account-switch-dialog'));
+
+  const qpTree = mui.renderQuickPopover();
+  assert.equal(mui.find(qpTree, 'agy-quick-trigger-tooltip'), null, 'QuickPopover must pause low-quota alerts while credentialMismatch is active');
 });

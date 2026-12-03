@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { atomicJson, installationPaths } from '../lib/lifecycle.mjs';
+import { collectPackage, writePackage } from '../lib/package.mjs';
 import {
   appendAutoAllowLog,
   nativeBundleHash,
@@ -13,7 +15,7 @@ import {
   startNativeIntegration
 } from '../lib/native-host.mjs';
 import { sshHostScope } from '../lib/credential-vault.mjs';
-import { SETTINGS_EXPORT_FORMAT, SETTINGS_EXPORT_SCHEMA_VERSION } from '../lib/settings.mjs';
+import { createSettingsStore, SETTINGS_EXPORT_FORMAT, SETTINGS_EXPORT_SCHEMA_VERSION } from '../lib/settings.mjs';
 
 function createMockCdpClient({ origin, sshKind = '', sshHost = '', title = 'Antigravity', isBusy = () => false } = {}) {
   const listeners = new Set();
@@ -883,4 +885,50 @@ test('nativeSource and startNativeIntegration fingerprint bundles with bundleHas
     globalThis.fetch = originalFetch;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+
+
+test('settings RPCs synchronize installed MCP, skills and rules', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-optional-settings-'));
+  const paths = installationPaths(home);
+  let stop;
+  t.after(async () => { await stop?.(); rmSync(home, { recursive: true, force: true }); });
+  const receipt = writePackage(collectPackage(resolve('.')), paths.installed);
+  atomicJson(join(paths.installed, '.agy-install.json'), receipt);
+  createSettingsStore(paths.data).set({ bundledRules: false });
+  const origin = 'https://127.0.0.1:5031';
+  const mock = createMockCdpClient({ origin });
+  const portFile = join(paths.data, 'debug-port');
+  writeFileSync(portFile, '7654\n');
+  t.mock.method(globalThis, 'fetch', async () => ({ json: async () => [
+    { id: 'optional-settings', type: 'page', title: 'Antigravity', url: origin, webSocketDebuggerUrl: 'ws://127.0.0.1:7654/devtools/page/local' }
+  ] }));
+  stop = startNativeIntegration({
+    home, pluginDir: paths.installed, dataDir: paths.data, portFile,
+    parseSessionData: async () => null, onStatus() {}, wsl: false,
+    discover: async () => ['sampleNativeName'], connect: async () => mock.client
+  });
+  await stop.ready;
+  await mock.attachContext();
+  const installed = path => existsSync(join(paths.installed, path));
+  assert.equal(installed('mcp_config.json'), false);
+  assert.equal(installed('rules/AGENTS.md'), false);
+  const set = await mock.rpc(1, { method: 'settings.set', settings: { externalSubagents: true, bundledRules: false } });
+  assert.equal(set.bundledRules, false);
+  assert.equal(installed('mcp_config.json'), true);
+  assert.equal(installed('skills/external-subagent/SKILL.md'), true);
+  assert.equal(installed('rules/AGENTS.md'), false);
+  const imported = await mock.rpc(2, { method: 'settings.import', payload: {
+    format: SETTINGS_EXPORT_FORMAT, schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
+    settings: { responseBranch: false, bundledRules: true }
+  } });
+  assert.equal(imported.settings.bundledRules, true);
+  assert.equal(installed('skills/branch-session/SKILL.md'), false);
+  assert.equal(installed('rules/AGENTS.md'), true);
+  const reset = await mock.rpc(3, { method: 'settings.reset' });
+  assert.equal(reset.bundledRules, true);
+  assert.equal(installed('mcp_config.json'), false);
+  assert.equal(installed('skills/external-subagent/SKILL.md'), false);
+  assert.equal(installed('skills/branch-session/SKILL.md'), true);
 });

@@ -25,11 +25,11 @@ Call these 3 tools directly with `call_mcp_tool`:
    - Optional argument: `forceCodexCatalog` (boolean, bypasses the 60s Codex catalog cache).
 2. `external_ask`
    - Fast single-turn question, architecture check, or second-opinion request across Direct-API or Native Codex targets.
-   - Arguments: `prompt` (required), plus optional `target`, `systemPrompt`, `reasoningEffort` (for Codex targets), `serviceTier` (for Codex targets), `timeoutMs`.
+   - Arguments: `prompt` (required), plus optional `target`, `systemPrompt`, `reasoningEffort` (for Codex targets), `serviceTier` (for Codex targets), `images` (local image paths for Codex `--image`), `ephemeral` (boolean for Codex `--ephemeral`), `timeoutMs`.
 3. `external_worker_run`
    - Full autonomous workspace subagent with background execution, live session persistence, diff tracking, and context window / tok/s telemetry.
    - Always pass `prompt` and the absolute project `cwd` when starting a worker or following up on a finished session. For `waitOnly: true`, pass the `sessionId` and omit `prompt` and `cwd`.
-   - Optional arguments include `target`, `sessionId`, `role`, `permission`, `reasoningEffort` (for Codex targets), `serviceTier` (for Codex targets), `maxSteps`, `timeoutMs` (total background execution time), `waitMs` (per-call wait), and `async` (boolean, uses `waitMs: 0` unless a positive `waitMs` is supplied).
+   - Optional arguments include `target`, `sessionId`, `role`, `permission`, `reasoningEffort` (for Codex targets), `serviceTier` (for Codex targets), `images` (local image paths for Codex `--image`), `ephemeral` (boolean for Codex `--ephemeral`, disables resume), `maxSteps`, `timeoutMs` (total background execution time), `waitMs` (per-call wait), and `async` (boolean, uses `waitMs: 0` unless a positive `waitMs` is supplied).
 
 ## 3. Target Formats and Exact Model Slugs
 

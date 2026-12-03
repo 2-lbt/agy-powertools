@@ -224,6 +224,17 @@ Alle Einstellungen greifen sofort unter **Powertools -> Einstellungen** und werd
 
 ## Changelog
 
+### v2.19.13
+
+**Fehlerbehebungen und Verbesserungen**
+- `accounts` Aktives Konto und Kontingent pro Fenster prüfen, abweichende Anmeldedaten erneut anwenden und den macOS-Kontowechsel bis zum Beenden aufschieben (PR #300, @yulong-ge).
+- `sidebar` Native Gesprächsaktionen im Kontextmenü der Überwachungsgruppe in der Seitenleiste (PR #302, @openai0229).
+- `translation` Bei der Titelübersetzung `annotations.title` bevorzugen, angeheftete Gespräche überspringen und das Tokenbudget für Reasoning-Modelle erhöhen (#304).
+- `auto-commit` Temporäre Auto-Commit-Gespräche (`trajectoryType === 23`) direkt nativ verarbeiten (#305).
+- `prediction` Bei der Absichtsvorhersage Anfang und Ende langer Eingaben behalten und die Anweisungen präzisieren (#306).
+- `subagents` Bildanhänge (`--image`) und nicht fortsetzbare Sitzungen (`--ephemeral`) für externe Codex-Subagenten (#307).
+- `install` Mitgelieferte MCP-Komponenten und Skills mit den Einstellungen für externe Subagenten und Antwortverzweigungen synchronisieren, Regeln separat schalten und Einstellungen mit einem SHA-256-Cache über Updates hinweg erhalten (#308).
+
 ### v2.19.12
 
 **Fehlerbehebungen und Nur-Lese-Beobachtbarkeit**

@@ -14,6 +14,7 @@ import {collectPackage,writePackage,encodePackage,decodePackage,validatePackage,
 import {installationPaths,maintenancePaths,installPlugin,uninstallPlugin,atomicJson,assertOwnedPath} from '../lib/lifecycle.mjs';
 import {runUpdateJob,updateStatus,updateState,startUpdate} from '../lib/update-manager.mjs';
 import {serveRuntime,stopRuntimes,waitForRuntime,runtimeRecords} from '../lib/runtime-control.mjs';
+import { createSettingsStore } from '../lib/settings.mjs';
 import {createPricingStore} from '../lib/pricing.mjs';
 import {startNativeIntegration} from '../lib/native-host.mjs';
 
@@ -85,10 +86,18 @@ test('corrupt configuration is not overwritten during installation',async()=>{
 
 test('verified update installs in a sandbox; bad downloads leave the existing version untouched',async()=>{
   const s=sandbox();try{
-    await installPlugin({bundle:older,home:s.home,stop});const bytes=encodePackage(newer),job=join(s.paths.data,'jobs','test');mkdirSync(job,{recursive:true});
+    await installPlugin({bundle:older,home:s.home,stop});
+    const settings = createSettingsStore(s.paths.data);
+    settings.set({ externalSubagents: false, responseBranch: false, bundledRules: false });
+    const bytes=encodePackage(newer),job=join(s.paths.data,'jobs','test');mkdirSync(job,{recursive:true});
     const plan={format:1,home:s.home,version:newer.version,job,asset:{name:releaseName(newer.version),url:'https://github.com/test/project/releases/download/v2.14.0/package.bundle.gz',sha256:sha256(bytes)}};
     await runUpdateJob(plan,{fetcher:async()=>new Response(bytes),verify:async({paths,version})=>assert.equal(JSON.parse(readFileSync(join(paths.installed,'plugin.json'))).version,version)});
     assert.equal(updateStatus(s.home).status,'completed');assert.equal(existsSync(job),false);
+    const receipt = JSON.parse(readFileSync(join(s.paths.installed, '.agy-install.json'), 'utf8'));
+    for (const file of receipt.files) assert.equal(sha256(readFileSync(join(s.paths.installed, file.path))), file.sha256);
+    for (const file of receipt.optionalFiles) assert.equal(existsSync(join(s.paths.installed, file.path)), false);
+    assert.equal(receipt.optionalFiles.length, 4);
+    assert.equal(settings.get().bundledRules, false);
     mkdirSync(job,{recursive:true});await assert.rejects(()=>runUpdateJob({...plan,asset:{...plan.asset,sha256:'0'.repeat(64)}},{fetcher:async()=>new Response(bytes),verify:async()=>{throw Error('should not install');}}),/校验/);assert.equal(JSON.parse(readFileSync(join(s.paths.installed,'plugin.json'))).version,newer.version);
   }finally{s.clean();}
 });

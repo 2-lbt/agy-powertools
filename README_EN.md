@@ -274,6 +274,17 @@ The extensions listed below are maintained and distributed independently by comm
 
 ## Changelog
 
+### v2.19.13
+
+**Bug Fixes & Improvements**
+- `accounts` Verify the active account and quota owner in each window, offer Reapply when credentials drift, and defer macOS account switching until exit (PR #300, @yulong-ge).
+- `sidebar` Use native conversation actions in the sidebar monitoring group's right-click menu (PR #302, @openai0229).
+- `translation` Prefer `annotations.title` for title translation, skip pinned conversations, and raise the token budget for reasoning models (#304).
+- `auto-commit` Pass ephemeral auto-commit conversations (`trajectoryType === 23`) through to the native flow (#305).
+- `prediction` Keep the beginning and end of long inputs and tighten the intent prediction prompt (#306).
+- `subagents` Support image attachments (`--image`) and non-resumable sessions (`--ephemeral`) for external Codex subagents (#307).
+- `install` Sync bundled MCP and skills with External Subagents and Response Branch, add a separate bundled rules toggle, and preserve settings across updates with a SHA-256 cache (#308).
+
 ### v2.19.12
 
 **Bug Fixes & Read-Only Observability**

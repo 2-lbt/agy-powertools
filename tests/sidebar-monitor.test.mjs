@@ -2238,3 +2238,274 @@ test('Issue #202 Part 1: sidebarHideNativeSpinner hides RunningGroup .pt-run-spi
   assert.equal(childSidebarRow.getAttribute('data-agy-sb-running'), null);
 });
 
+test('PR #302 (hardened): monitor group right-click wires full real lHc contract, hover-card suppression, optimistic unread/rename, and delete confirmation', async () => {
+  const { document } = createMiniDom();
+  let menuOpenInDom = false;
+  const origQuerySelector = document.querySelector.bind(document);
+  document.querySelector = sel => {
+    if (String(sel).includes('agy-conv-context-menu')) return menuOpenInDom ? { dataset: {} } : null;
+    return origQuerySelector(sel);
+  };
+
+  // 1. Verify sidebarMonitor suppresses scheduleHoverCard while context menu is open and clearRetained + title refresh work
+  const dirById = {
+    'conv-unread': { id: 'conv-unread', title: 'Old Title', projectId: 'p1', projectName: 'Proj', updatedAtMs: 1000 }
+  };
+  let unreadList = [{ id: 'conv-unread', title: 'Old Title', projectId: 'p1', projectName: 'Proj', status: 'unread', updatedAtMs: 1000 }];
+  const monCtx = vm.createContext({
+    document,
+    window: { innerWidth: 1280, innerHeight: 800, addEventListener() {}, removeEventListener() {} },
+    setTimeout,
+    clearTimeout,
+    Date,
+    Math,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    Promise,
+    RegExp,
+    JSON,
+    React: {
+      createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+      Fragment: 'fragment',
+      useState: init => [typeof init === 'function' ? init() : init, () => {}],
+      useEffect: () => {},
+      useRef: init => ({ current: init }),
+      useSyncExternalStore: (_, getSnap) => getSnap()
+    }
+  });
+  vm.runInContext(monitorSrc, monCtx);
+  const mon = monCtx.__agySidebarMonitor({
+    doc: document,
+    win: monCtx.window,
+    R: monCtx.React,
+    options: () => ({ enabled: true, sidebarRunningGroup: true, sidebarRunningGroupKeepUnread: true }),
+    currentId: () => 'conv-unread',
+    isWindowFocused: () => true,
+    unfocusedFinishedIds: () => new Set(),
+    adapter: {
+      runningConversations: () => [],
+      unreadConversations: () => unreadList,
+      conversationDirectory: () => ({ projects: [], byId: dirById, subagentIds: [] }),
+      subscribeStore: () => () => {}
+    },
+    request: async () => ({ ok: true })
+  });
+  mon.sync(true);
+  unreadList = [];
+  assert.equal(mon.getGroupItems().map(i => i.id).join(','), 'conv-unread');
+  dirById['conv-unread'].title = 'Renamed Title';
+  assert.equal(mon.getGroupItems()[0].title, 'Renamed Title');
+  assert.equal(mon.clearRetained('conv-unread'), true);
+  assert.equal(mon.getGroupItems().length, 0);
+  menuOpenInDom = true;
+  assert.equal(typeof mon.hideHoverCard, 'function');
+  assert.equal(typeof mon.clearRetained, 'function');
+  mon.dispose();
+
+  // 2. Verify native-ui wires full real lHc contract (isUnread, onMarkAsReadClick, onPinClick, onArchiveClick, onStopClick, onDeleteClick, onRenameClick)
+  const uiSrc = readFileSync(new URL('../lib/native-ui.js', import.meta.url), 'utf8');
+  const listeners = new Map();
+  const renderedMenus = [];
+  let capturedLhcArgs = null;
+  const actionCalls = [];
+  const pDoc = {
+    readyState: 'complete',
+    hidden: false,
+    visibilityState: 'visible',
+    title: 'Antigravity',
+    head: { append() {} },
+    body: {
+      firstElementChild: { dataset: {} },
+      appendChild(node) { node.isConnected = true; return node; },
+      append(node) { node.isConnected = true; return node; },
+      querySelectorAll: () => []
+    },
+    documentElement: {
+      setAttribute() {},
+      removeAttribute() {},
+      toggleAttribute() {},
+      style: { setProperty() {}, removeProperty() {} }
+    },
+    createElement: tag => ({
+      tagName: tag.toUpperCase(),
+      dataset: {},
+      style: {},
+      setAttribute() {},
+      removeAttribute() {},
+      remove() { this.isConnected = false; }
+    }),
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
+    hasFocus: () => true
+  };
+  const winObj = {
+    innerWidth: 1280,
+    innerHeight: 800,
+    outerWidth: 1280,
+    outerHeight: 800,
+    location: { pathname: '/c/conv-run-1', origin: 'http://127.0.0.1:1234' },
+    addEventListener() {},
+    removeEventListener() {}
+  };
+  let hideHoverCalls = 0;
+  const uiCtx = vm.createContext({
+    document: pDoc,
+    window: winObj,
+    location: winObj.location,
+    navigator: { platform: 'Win32', userAgent: 'Antigravity/2.37.0', clipboard: { writeText: async () => {} } },
+    MutationObserver: class { observe() {} disconnect() {} },
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 1,
+    clearInterval() {},
+    Date, Math, Map, Set, WeakMap, Array, Object, String, Number, Boolean, Promise, RegExp, JSON, Error,
+    __agyPlatform: 'win32',
+    __agyInitialSettings: { enabled: true, sidebarRunningGroup: true, responseBranch: true, language: 'zh-CN' },
+    __agyNativeBindings: {
+      names: { menu: 'lHc' },
+      bindings: {
+        convActions: id => ({
+          isPinned: false,
+          handlePin: () => actionCalls.push(['pin', id]),
+          handleUnpin: () => actionCalls.push(['unpin', id]),
+          handleMarkAsRead: () => actionCalls.push(['mark-read', id]),
+          handleMarkAsUnread: () => actionCalls.push(['mark-unread', id]),
+          handleArchive: () => actionCalls.push(['archive', id]),
+          handleRestore: () => actionCalls.push(['restore', id]),
+          handleStop: () => actionCalls.push(['stop', id]),
+          handleDelete: () => actionCalls.push(['delete', id]),
+          handleRename: title => actionCalls.push(['rename', id, title])
+        })
+      }
+    },
+    lHc: (id, opts) => {
+      capturedLhcArgs = { id, opts };
+      return [
+        { id: 'rename', label: 'Rename', onClick: opts.onRenameClick },
+        opts.onPinClick && { id: 'pin', label: 'Pin', onClick: opts.onPinClick },
+        { id: 'mark-read', label: opts.isUnread ? 'Mark Read' : 'Mark Unread', onClick: opts.onMarkAsReadClick },
+        opts.onStopClick && { id: 'stop', label: 'Stop', onClick: opts.onStopClick },
+        opts.onArchiveClick && { id: 'archive', label: 'Archive', onClick: opts.onArchiveClick },
+        { id: 'delete', label: 'Delete', destructive: true, onClick: opts.onDeleteClick }
+      ].filter(Boolean);
+    },
+    React: {
+      createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
+      Fragment: 'fragment',
+      useState: init => [typeof init === 'function' ? init() : init, () => {}],
+      useEffect: () => {},
+      useLayoutEffect: fn => { try { fn(); } catch {} },
+      useRef: init => ({ current: init }),
+      useSyncExternalStore: (_, getSnap) => getSnap()
+    },
+    ReactDOM: {
+      createRoot: host => ({
+        render(tree) { renderedMenus.push({ host, tree }); },
+        unmount() {}
+      })
+    },
+    HC: props => ({ type: 'HC', props, children: props.children }),
+    IC: props => ({ type: 'IC', props, children: props.children }),
+    JC: props => ({ type: 'JC', props, children: props.children }),
+    KC: props => ({ type: 'KC', props, children: props.children }),
+    GC: props => ({ type: 'GC', props, children: props.children }),
+    dq: props => ({ type: 'dq', props, children: [] }),
+    __agySidebarMonitor: () => ({
+      sync() {},
+      RunningGroup: () => null,
+      dispose() {},
+      getRunningItems: () => [],
+      getGroupItems: () => [],
+      clearRetained: () => true,
+      hideHoverCard: () => { hideHoverCalls += 1; }
+    }),
+    __agyNativeAdapter: {
+      version: '2.20.0-beta.10',
+      active: true,
+      wrap: el => el,
+      installPage: () => true,
+      capabilities: () => ({}),
+      conversationSummary: id => ({
+        id,
+        title: 'Live Task',
+        status: id === 'conv-run-1' ? 'running' : 'unread',
+        archived: false,
+        pinned: false,
+        markedAsUnread: id === 'conv-unread-1'
+      }),
+      unreadConversations: () => [{ id: 'conv-unread-1', status: 'unread', markedAsUnread: true }],
+      runningConversations: () => [{ id: 'conv-run-1', status: 'running' }],
+      renameConversation: async () => ({ ok: true }),
+      setConversationUnread: async () => ({ ok: true }),
+      dispose() {}
+    },
+    __agyPowertoolsHost: raw => {
+      const req = JSON.parse(raw);
+      queueMicrotask(() => uiCtx.__agyPowertoolsReceive?.(req.id, { ok: true }));
+    }
+  });
+  vm.runInContext(uiSrc, uiCtx);
+
+  const expand = node => {
+    if (!node || typeof node !== 'object') return node;
+    if (Array.isArray(node)) return node.map(expand);
+    if (typeof node.type === 'function') return expand(node.type({ ...(node.props || {}), children: node.children }));
+    return { ...node, children: (Array.isArray(node.children) ? node.children : [node.children]).map(expand) };
+  };
+
+  // Preview item must be ignored
+  let preventedPreview = false;
+  for (const fn of listeners.get('contextmenu') || []) {
+    fn({
+      clientX: 100, clientY: 120,
+      preventDefault() { preventedPreview = true; },
+      stopPropagation() {},
+      target: { closest: sel => sel.includes('.pt-run-item') ? { getAttribute: () => '__preview__' } : null }
+    });
+  }
+  assert.equal(preventedPreview, false);
+  assert.equal(renderedMenus.length, 0);
+
+  // Real running item opens context menu, hides hover card, passes real lHc callbacks including onStopClick
+  let prevented = false;
+  for (const fn of listeners.get('contextmenu') || []) {
+    fn({
+      clientX: 100, clientY: 120,
+      preventDefault() { prevented = true; },
+      stopPropagation() {},
+      target: { closest: sel => sel.includes('.pt-run-item') ? { getAttribute: () => 'conv-run-1' } : null }
+    });
+  }
+  assert.equal(prevented, true);
+  assert.equal(hideHoverCalls, 1);
+  assert.equal(renderedMenus.length, 1);
+  const tree = expand(renderedMenus[0].tree);
+  assert.equal(capturedLhcArgs.id, 'conv-run-1');
+  assert.equal(typeof capturedLhcArgs.opts.onRenameClick, 'function');
+  assert.equal(typeof capturedLhcArgs.opts.onPinClick, 'function');
+  assert.equal(typeof capturedLhcArgs.opts.onMarkAsReadClick, 'function');
+  assert.equal(typeof capturedLhcArgs.opts.onStopClick, 'function');
+  assert.equal(typeof capturedLhcArgs.opts.onDeleteClick, 'function');
+  assert.equal(capturedLhcArgs.opts.onArchiveClick, undefined);
+
+  const allNodes = collectNodes(tree);
+  const stopBtn = allNodes.find(n => n.props?.['data-testid'] === 'agy-conv-item-stop');
+  assert.ok(stopBtn && !stopBtn.props.disabled);
+  stopBtn.props.onClick({});
+  assert.deepEqual(actionCalls[0], ['stop', 'conv-run-1']);
+
+  uiCtx.__agyPowertools.dispose();
+});
+

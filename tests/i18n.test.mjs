@@ -2166,3 +2166,20 @@ test('Codex service tier selector strings localize cleanly across all 13 languag
     }
   }
 });
+
+
+test('bundled conversation rules label and restart note are localized in every custom language', () => {
+  const keys = [
+    'Bundled conversation rules',
+    'Control the bundled Powertools rules. Restart Antigravity and open a new conversation to apply changes.'
+  ];
+  for (const language of packLanguages) {
+    const pack = getLocalePack(language);
+    for (const key of keys) {
+      const value = pack.uiEntries[key];
+      assert.ok(value?.trim(), language);
+      assert.notEqual(value, key, language);
+      assert.doesNotMatch(value, /[\u00b7\u2022\u2027\u30fb]/);
+    }
+  }
+});

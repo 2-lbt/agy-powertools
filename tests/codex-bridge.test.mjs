@@ -1899,3 +1899,86 @@ test('service_tier validation, model catalog discovery, and runCodexExec arg for
   }
   assert.equal(seenArgv.length, 3);
 });
+
+test('Issue #307: runCodexExec forwards --image and --ephemeral, disables rollout/resumeCommand when ephemeral, and rejects invalid inputs', async t => {
+  const tmp = makeTempDir('agy-codex-307-');
+  t.after(() => tmp.clean());
+  const imgA = join(tmp.dir, 'design.png');
+  const imgB = join(tmp.dir, 'error.jpg');
+  writeFileSync(imgA, 'png');
+  writeFileSync(imgB, 'jpg');
+
+  const seenArgv = [];
+  const spawnFake = (_bin, args) => {
+    seenArgv.push(args);
+    const child = new EventEmitter();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.stdin = new PassThrough();
+    child.exitCode = null;
+    child.killed = false;
+    child.kill = () => { child.killed = true; child.exitCode = 1; child.emit('close', 1); };
+    child.stdin.end = (_d, _e, cb) => {
+      if (typeof cb === 'function') cb(null);
+      setImmediate(() => {
+        child.stdout.write(JSON.stringify({ type: 'thread.started', thread_id: 'thread_ephem_307' }) + '\n');
+        child.stdout.write(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'looks good' } }) + '\n');
+        child.stdout.end(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 12, output_tokens: 4 } }) + '\n');
+        child.exitCode = 0;
+        child.emit('close', 0);
+      });
+    };
+    return child;
+  };
+
+  // Fresh ephemeral run with 2 images (relative + absolute, duplicate deduped)
+  const res1 = await runCodexExec({
+    binPath: '/usr/local/bin/codex',
+    prompt: 'inspect screenshots',
+    cwd: tmp.dir,
+    images: ['design.png', imgB, imgA],
+    ephemeral: true,
+    platform: 'darwin',
+    spawnFn: spawnFake
+  });
+  assert.equal(res1.ok, true);
+  assert.equal(res1.ephemeral, true);
+  assert.equal(res1.resumable, false);
+  assert.equal(res1.resumeCommand, '');
+  assert.equal(seenArgv[0].includes('--ephemeral'), true);
+  const imgFlags = [];
+  for (let i = 0; i < seenArgv[0].length; i++) {
+    if (seenArgv[0][i] === '--image') imgFlags.push(seenArgv[0][i + 1]);
+  }
+  assert.deepEqual(imgFlags, [imgA, imgB]);
+
+  // Resume run with --image (non-ephemeral keeps resumeCommand)
+  const res2 = await runCodexExec({
+    binPath: '/usr/local/bin/codex',
+    prompt: 'follow-up image',
+    cwd: tmp.dir,
+    sessionId: 'thread_resume_307',
+    images: [imgA],
+    ephemeral: false,
+    platform: 'darwin',
+    spawnFn: spawnFake
+  });
+  assert.equal(res2.ok, true);
+  assert.equal(seenArgv[1].includes('--ephemeral'), false);
+  assert.equal(seenArgv[1].includes('--image'), true);
+  assert.match(res2.resumeCommand, /thread_ephem_307|thread_resume_307/);
+
+  // Validation errors
+  await assert.rejects(
+    runCodexExec({ binPath: '/usr/local/bin/codex', prompt: 'x', cwd: tmp.dir, images: ['missing.png'], spawnFn: spawnFake }),
+    { code: 'invalid-image' }
+  );
+  await assert.rejects(
+    runCodexExec({ binPath: '/usr/local/bin/codex', prompt: 'x', cwd: tmp.dir, images: [tmp.dir], spawnFn: spawnFake }),
+    { code: 'invalid-image' }
+  );
+  await assert.rejects(
+    runCodexExec({ binPath: '/usr/local/bin/codex', prompt: 'x', cwd: tmp.dir, ephemeral: 'yes', spawnFn: spawnFake }),
+    { code: 'invalid-ephemeral' }
+  );
+});

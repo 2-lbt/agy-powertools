@@ -224,6 +224,17 @@ Chaque réglage s'applique en temps réel dans **Powertools -> Paramètres** et 
 
 ## Historique des versions
 
+### v2.19.13
+
+**Corrections et améliorations**
+- `accounts` Vérifier le compte actif et son quota dans chaque fenêtre, permettre de réappliquer les identifiants et différer le changement de compte sous macOS jusqu’à la fermeture (PR #300, @yulong-ge).
+- `sidebar` Actions de conversation natives dans le menu contextuel du groupe de suivi de la barre latérale (PR #302, @openai0229).
+- `translation` Privilégier `annotations.title` pour traduire les titres, ignorer les conversations épinglées et augmenter le budget de jetons des modèles de raisonnement (#304).
+- `auto-commit` Confier les conversations éphémères de validation automatique (`trajectoryType === 23`) au flux natif (#305).
+- `prediction` Conserver le début et la fin des entrées longues et préciser les consignes de prédiction d’intention (#306).
+- `subagents` Images (`--image`) et sessions non reprenables (`--ephemeral`) pour les sous-agents Codex externes (#307).
+- `install` Synchroniser le MCP et les compétences intégrés avec les sous-agents externes et les branches de réponse, ajouter un réglage distinct pour les règles et conserver les réglages lors des mises à jour avec un cache SHA-256 (#308).
+
 ### v2.19.12
 
 **Corrections et observabilite en lecture seule**

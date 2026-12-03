@@ -1553,3 +1553,47 @@ test('Issue #289: executionState tags /btw side questions separately from real s
 
   adapter.dispose();
 });
+
+
+test('auto-commit sends bypass Powertools overrides and stay out of conversation activity', async () => {
+  const calls = [];
+  const nativeResult = Promise.resolve('sent');
+  const base = Object.freeze({ checkpointConfig: { maxTokenLimit: 42 } });
+  const summaries = {
+    'auto-commit': { status: 2, trajectoryMetadata: { trajectoryType: 23 } },
+    normal: { status: 2, trajectoryType: 1 }
+  };
+  const service = {
+    store: { getState: () => ({ trajectorySummaries: { summaries } }), dispatch() {} },
+    forkConversation() {},
+    sendUserCascadeMessage(payload, options) {
+      assert.equal(this, service);
+      calls.push([payload, options]);
+      return nativeResult;
+    }
+  };
+  const element = { '__reactFiber$fixture': { tag: 10, memoizedProps: { value: service } } };
+  const context = vm.createContext({
+    document: { querySelector: () => element }, sjc: () => base,
+    tc: (_, value) => ({ ...value }), Wb: (_, value) => ({ ...value }), I: {}
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const adapter = context.__agyNativeAdapter;
+  adapter.setContextLimit(256000);
+  const options = {};
+  const explicit = Object.freeze({ trajectoryType: 23, cascadeConfig: base });
+  const byId = Object.freeze({ cascadeId: 'auto-commit', cascadeConfig: base });
+  assert.equal(service.sendUserCascadeMessage(explicit, options), nativeResult);
+  assert.equal(service.sendUserCascadeMessage(byId, options), nativeResult);
+  assert.equal(calls[0][0], explicit);
+  assert.equal(calls[1][0], byId);
+  assert.equal(calls[1][1], options);
+  assert.equal(context.sjc(explicit), base);
+  assert.equal(context.sjc(byId), base);
+  await service.sendUserCascadeMessage({ cascadeId: 'normal', cascadeConfig: base });
+  assert.equal(calls[2][0].cascadeConfig.checkpointConfig.maxTokenLimit, 256000);
+  assert.equal(base.checkpointConfig.maxTokenLimit, 42);
+  assert.deepEqual([...adapter.runningConversationIds()], ['normal']);
+  assert.deepEqual([...adapter.runningConversations()].map(item => item.id), ['normal']);
+  assert.deepEqual(Object.keys(adapter.conversationDirectory().byId), ['normal']);
+});

@@ -224,6 +224,17 @@ Cada opção entra em vigor imediatamente em **Powertools -> Configurações** e
 
 ## Registro de alterações
 
+### v2.19.13
+
+**Correções e melhorias**
+- `accounts` Verificar a conta ativa e a cota por janela, permitir a reaplicação das credenciais e adiar a troca de conta no macOS até o encerramento (PR #300, @yulong-ge).
+- `sidebar` Ações nativas de conversa no menu de contexto do grupo de monitoramento da barra lateral (PR #302, @openai0229).
+- `translation` Priorizar `annotations.title` na tradução de títulos, ignorar conversas fixadas e aumentar o limite de tokens dos modelos de raciocínio (#304).
+- `auto-commit` Deixar o fluxo nativo tratar conversas temporárias de commit automático (`trajectoryType === 23`) (#305).
+- `prediction` Preservar o início e o fim de entradas longas e tornar as instruções da previsão de intenção mais precisas (#306).
+- `subagents` Subagentes externos do Codex aceitam imagens (`--image`) e sessões que não podem ser retomadas (`--ephemeral`) (#307).
+- `install` Sincronizar o MCP e as habilidades incluídas com os subagentes externos e a ramificação de respostas, oferecer um controle separado para as regras e manter as configurações nas atualizações com um cache SHA-256 (#308).
+
 ### v2.19.12
 
 **Correcoes e observabilidade somente leitura**

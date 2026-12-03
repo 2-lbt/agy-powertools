@@ -229,6 +229,17 @@ Mọi thiết lập áp dụng trực tiếp trong **Powertools -> Cài đặt**
 <a id="lich-su-phien-ban"></a>
 ## Lịch sử phiên bản
 
+### v2.19.13
+
+**Sửa lỗi và cải tiến**
+- `accounts` Xác minh tài khoản đang hoạt động và hạn mức trong từng cửa sổ, cho phép áp dụng lại thông tin xác thực và hoãn đổi tài khoản trên macOS đến khi thoát ứng dụng (PR #300, @yulong-ge).
+- `sidebar` Dùng các thao tác hội thoại gốc trong menu chuột phải của nhóm theo dõi ở thanh bên (PR #302, @openai0229).
+- `translation` Ưu tiên `annotations.title` khi dịch tiêu đề, bỏ qua hội thoại đã ghim và tăng giới hạn token cho mô hình suy luận (#304).
+- `auto-commit` Chuyển hội thoại tự động commit tạm thời (`trajectoryType === 23`) cho luồng xử lý gốc (#305).
+- `prediction` Giữ phần đầu và phần cuối của đầu vào dài và làm rõ lời nhắc dự đoán ý định (#306).
+- `subagents` Tác nhân phụ Codex bên ngoài hỗ trợ hình ảnh (`--image`) và phiên tạm thời không thể tiếp tục (`--ephemeral`) (#307).
+- `install` Đồng bộ MCP và kỹ năng đi kèm với cài đặt tác nhân phụ bên ngoài và phân nhánh phản hồi, cho phép bật tắt riêng các quy tắc và giữ cài đặt qua các bản cập nhật bằng bộ nhớ đệm SHA-256 (#308).
+
 ### v2.19.12
 
 **Sua loi va quan sat chi doc**

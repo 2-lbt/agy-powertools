@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { resolveCurrentAccount } from '../lib/account-helpers.mjs';
 import { getLocalePack } from '../lib/locales/index.mjs';
 import { toZhTw } from '../lib/zh-tw.mjs';
 
@@ -28,7 +29,7 @@ function page(ready = false) {
   const context = vm.createContext({
     document, location: { pathname: '/' }, AbortController,
     React: { createElement() { return {}; } }, ReactDOM: { createRoot() { throw new Error('No DOM roots expected'); } }, HC() {},
-    __agyNativeAdapter: { wrap() {} },
+    __agyNativeAdapter: { wrap() {} }, __agyAccounts: { resolveCurrentAccount },
     MutationObserver: class { observe() {} disconnect() {} },
     setInterval: () => 1, clearInterval() {}, setTimeout: () => 1, clearTimeout() {}
   });
@@ -1764,7 +1765,7 @@ test('theme-adaptive delegated tooltip lazily mounts, adapts to light/dark CSS, 
     React: { createElement() { return {}; } },
     ReactDOM: { createRoot() { throw new Error('No DOM roots expected'); } },
     HC() {},
-    __agyNativeAdapter: { wrap() {} },
+    __agyNativeAdapter: { wrap() {} }, __agyAccounts: { resolveCurrentAccount },
     MutationObserver: class { observe() {} disconnect() {} },
     setInterval: () => 1,
     clearInterval() {},
@@ -4717,7 +4718,7 @@ test('installThemeTooltips ignores non-focus-visible programmatic focusin/focuso
     React: { createElement() { return {}; } },
     ReactDOM: { createRoot() { throw new Error('No DOM roots expected'); } },
     HC() {},
-    __agyNativeAdapter: { wrap() {} },
+    __agyNativeAdapter: { wrap() {} }, __agyAccounts: { resolveCurrentAccount },
     MutationObserver: class { observe() {} disconnect() {} },
     setInterval: () => 1,
     clearInterval() {},
@@ -5876,6 +5877,8 @@ test('Issues #115/#116: muted & icon-only composer indicators (main + subagent),
   let quotaFractionGemini = 0.88;
   let quotaFractionGeminiWeekly = 0.42;
   let quotaFractionClaude = 0.14;
+  const activeAccount = { id: 'active', email: 'active@example.com' };
+  p.context.__agyNativeAdapter.capabilities = () => activeAccount;
   p.context.__agyNativeAdapter.service = () => ({
     retrieveUserQuotaSummary: async () => ({
       response: {
@@ -5961,6 +5964,11 @@ test('Issues #115/#116: muted & icon-only composer indicators (main + subagent),
       if (req.method === 'settings.get') p.context.__agyPowertoolsReceive(req.id, { ...curSettings });
       else if (req.method === 'settings.set') { curSettings = { ...curSettings, ...req.settings }; p.context.__agyPowertoolsReceive(req.id, { ...curSettings }); }
       else if (req.method === 'state') p.context.__agyPowertoolsReceive(req.id, makeState());
+      else if (req.method === 'accounts.list' || req.method === 'accounts.syncActive') {
+        p.context.__agyPowertoolsReceive(req.id, {
+          activeId: activeAccount.id, accounts: [activeAccount], confirmedQuotaEmail: activeAccount.email, canRecordQuota: true
+        });
+      }
       else if (req.method === 'subagents.stats') {
         p.context.__agyPowertoolsReceive(req.id, {
           items: {
@@ -7282,7 +7290,8 @@ test('Settings Advanced 6th category tab renders inline Beta tags, dropdowns, cu
     betaComposerPredict: false,
     betaAiModel: '',
     betaAiTranslateModel: '',
-    betaAiPredictModel: ''
+    betaAiPredictModel: '',
+    bundledRules: true
   };
   const React = {
     createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
@@ -7549,6 +7558,8 @@ test('Settings Advanced 6th category tab renders inline Beta tags, dropdowns, cu
     ['ghost', 'agy-setting-row-betaComposerPredict'],
     ['预测', 'agy-setting-row-betaComposerPredict'],
     ['辅助', 'agy-setting-row-betaComposerPredict'],
+    ['内置规则', 'agy-setting-row-bundledRules'],
+    ['AGENTS.md', 'agy-setting-row-bundledRules'],
     ['Assistance', 'agy-setting-row-externalSubagents'],
     ['codex', 'agy-setting-row-externalSubagents'],
     ['anthropic', 'agy-ai-providers-section'],
@@ -7558,6 +7569,14 @@ test('Settings Advanced 6th category tab renders inline Beta tags, dropdowns, cu
     const filtered = renderTree(React.createElement(panels.Settings));
     assert.ok(findById(filtered, expectedId), `Expected query "${q}" to match ${expectedId}`);
   }
+  searchInput.props.onChange({ target: { value: 'AGENTS.md' } });
+  tree = renderTree(React.createElement(panels.Settings));
+  const rules = findById(tree, 'agy-setting-bundledRules');
+  assert.equal(rules.props.checked, true);
+  assert.match(collectText(findById(tree, 'agy-setting-row-bundledRules')), /重启 Antigravity 后打开新会话/);
+  rules.props.onCheckedChange(false);
+  assert.equal(changes.at(-1).bundledRules, false);
+  assert.equal(findById(renderTree(React.createElement(panels.Settings)), 'agy-setting-bundledRules').props.checked, false);
   panels.dispose();
 });
 
@@ -9833,7 +9852,7 @@ test('Issue #169: installThemeTooltips hides via visibility, dedupes stale popup
     React: { createElement() { return {}; } },
     ReactDOM: { createRoot() { throw new Error('No DOM roots expected'); } },
     HC() {},
-    __agyNativeAdapter: { wrap() {} },
+    __agyNativeAdapter: { wrap() {} }, __agyAccounts: { resolveCurrentAccount },
     MutationObserver: class { observe() {} disconnect() {} },
     setInterval: () => 1,
     clearInterval() {},
@@ -14606,4 +14625,81 @@ test('PR #236: Linux viewport guard clamps overflowing X11 bounds and Base UI vi
     assert.equal(nonLinux.p.context.visualViewport.height, 1000);
     nonLinux.p.context.__agyPowertools.dispose();
   }
+});
+
+test('PR #300: live quota stays scoped to window identity across pending RPCs, retries cold-start without 60s blackout, and keeps mismatch scoped', async t => {
+  const p = page(true);
+  const options = { enabled: true, multiAccount: true, composerQuota: true, autoSwitchAccount: true };
+  const accounts = {
+    activeId: 'a',
+    accounts: [
+      { id: 'a', email: 'a@example.com' },
+      { id: 'b', email: 'b@example.com' }
+    ]
+  };
+  const calls = [];
+  let email = '', env, pendingQuota, pendingSync;
+  const quota = { response: { groups: [{ displayName: 'Gemini', buckets: [{ bucketId: 'gemini-5h', remainingFraction: 0 }] }] } };
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  p.context.__agyInitialSettings = options;
+  p.context.__agyPanels = value => { env = value; return { dispose() {} }; };
+  p.context.__agyNativeAdapter.capabilities = () => ({ email });
+  p.context.__agyNativeAdapter.installPage = () => true;
+  p.context.__agyNativeAdapter.service = () => ({
+    retrieveUserQuotaSummary: () => new Promise(resolve => { pendingQuota = () => resolve(quota); })
+  });
+  p.context.__agyPowertoolsHost = raw => {
+    const req = JSON.parse(raw);
+    calls.push(req);
+    const reply = data => p.context.__agyPowertoolsReceive(req.id, data);
+    if (req.method === 'accounts.syncActive') { pendingSync = reply; return; }
+    queueMicrotask(() => reply(req.method.startsWith('settings.') ? options :
+      req.method.startsWith('accounts.') ? accounts : {}));
+  };
+  vm.runInContext(source, p.context);
+  t.after(() => p.context.__agyPowertools.dispose());
+  await settle();
+
+  // Cold-start with empty capabilities().email must NOT advance lastAccountAt or cause 60s blackout
+  pendingQuota();
+  await settle();
+  assert.equal(env.account(), null);
+  email = 'a@example.com';
+  await env.refreshState();
+  await settle();
+  assert.ok(pendingQuota, 'cold-start empty email must retry immediately once capabilities().email hydrates');
+
+  pendingQuota();
+  await settle();
+  assert.equal(env.account(), null, 'quota must wait for credential verification');
+  pendingSync({ ...accounts, canRecordQuota: true, confirmedQuotaEmail: email });
+  await settle();
+  assert.equal(env.account().groups.length, 1);
+
+  const count = method => calls.filter(req => req.method === method).length;
+  const observations = count('quota.observe'), candidates = count('accounts.autoSwitchCandidate');
+  const refresh = env.refreshAccountQuotas();
+  await settle();
+  const syncs = count('accounts.syncActive');
+  email = 'b@example.com';
+  assert.equal(env.account(), null, 'cached quota from A is immediately hidden from B');
+  assert.equal(env.accountFetchedAt(), null);
+  assert.equal(env.estimates().length, 0);
+  pendingQuota();
+  await refresh;
+  assert.equal(count('accounts.syncActive'), syncs, 'an A response cannot be saved in B slot');
+
+  const mismatched = env.refreshAccountQuotas();
+  await settle();
+  pendingQuota();
+  await settle();
+  pendingSync({ ...accounts, canRecordQuota: false, credentialMismatch: { uiEmail: email, credentialEmail: 'a@example.com' } });
+  assert.ok((await mismatched).credentialMismatch);
+  assert.equal(env.accounts().credentialMismatch.uiEmail, email, 'quota refresh must preserve mismatch');
+  email = 'a@example.com';
+  assert.equal(env.accounts().credentialMismatch, undefined, 'warning for B must not follow window back to A');
+  email = 'b@example.com';
+  assert.equal(env.account(), null);
+  assert.equal(count('quota.observe'), observations);
+  assert.equal(count('accounts.autoSwitchCandidate'), candidates);
 });
