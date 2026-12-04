@@ -1477,3 +1477,41 @@ test('sidebarRunningGroupKeepRead defaults off for existing settings and exports
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('outbound request-config overrides default off for new installs while preserving existing saved settings', t => {
+  const directory = mkdtempSync(join(tmpdir(), 'agy-stage-settings-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const file = join(directory, 'settings.json');
+  const store = createSettingsStore(directory);
+  assert.equal(store.get().stageUpdates, false);
+  assert.equal(store.get().efficientIO, false);
+  assert.equal(store.get().contextLimit, 0);
+  // Missing or empty/corrupt files fall back to off defaults.
+  for (const raw of [{}, { stageUpdates: false }, null, []]) {
+    writeFileSync(file, JSON.stringify(raw));
+    const loaded = store.get();
+    assert.equal(loaded.stageUpdates, false);
+    assert.equal(loaded.efficientIO, false);
+    assert.equal(loaded.contextLimit, 0);
+  }
+  // Existing users who already saved explicit settings keep their preferences untouched.
+  writeFileSync(file, JSON.stringify({ stageUpdates: true, efficientIO: true, contextLimit: 500000, compact: false }));
+  const existing = store.get();
+  assert.equal(existing.stageUpdates, true);
+  assert.equal(existing.efficientIO, true);
+  assert.equal(existing.contextLimit, 500000);
+  assert.equal(existing.compact, false);
+  // Unrelated patch keeps existing explicit preferences intact.
+  const { patch } = sanitizeImportedSettings({ format: SETTINGS_EXPORT_FORMAT, schemaVersion: 1, settings: { compact: true } });
+  const afterPatch = store.set(patch);
+  assert.equal(afterPatch.stageUpdates, true);
+  assert.equal(afterPatch.efficientIO, true);
+  assert.equal(afterPatch.contextLimit, 500000);
+  assert.equal(afterPatch.compact, true);
+  // Reset restores the new off defaults cleanly.
+  const reset = store.reset();
+  assert.equal(reset.stageUpdates, false);
+  assert.equal(reset.efficientIO, false);
+  assert.equal(reset.contextLimit, 0);
+  assert.equal(createSettingsStore(directory).get().stageUpdates, false);
+});

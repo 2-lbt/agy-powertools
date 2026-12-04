@@ -905,14 +905,14 @@ test('nativeSource and startNativeIntegration fingerprint bundles with bundleHas
 
 
 
-test('settings RPCs synchronize installed MCP, skills and rules', async t => {
+test('settings RPCs synchronize installed MCP and skills', async t => {
   const home = mkdtempSync(join(tmpdir(), 'agy-optional-settings-'));
   const paths = installationPaths(home);
   let stop;
   t.after(async () => { await stop?.(); rmSync(home, { recursive: true, force: true }); });
   const receipt = writePackage(collectPackage(resolve('.')), paths.installed);
   atomicJson(join(paths.installed, '.agy-install.json'), receipt);
-  createSettingsStore(paths.data).set({ bundledRules: false });
+  mkdirSync(paths.data, { recursive: true });
   const origin = 'https://127.0.0.1:5031';
   const mock = createMockCdpClient({ origin });
   const portFile = join(paths.data, 'debug-port');
@@ -930,20 +930,18 @@ test('settings RPCs synchronize installed MCP, skills and rules', async t => {
   const installed = path => existsSync(join(paths.installed, path));
   assert.equal(installed('mcp_config.json'), false);
   assert.equal(installed('rules/AGENTS.md'), false);
-  const set = await mock.rpc(1, { method: 'settings.set', settings: { externalSubagents: true, bundledRules: false } });
-  assert.equal(set.bundledRules, false);
+  await mock.rpc(1, { method: 'settings.set', settings: { externalSubagents: true } });
   assert.equal(installed('mcp_config.json'), true);
   assert.equal(installed('skills/external-subagent/SKILL.md'), true);
   assert.equal(installed('rules/AGENTS.md'), false);
   const imported = await mock.rpc(2, { method: 'settings.import', payload: {
     format: SETTINGS_EXPORT_FORMAT, schemaVersion: SETTINGS_EXPORT_SCHEMA_VERSION,
-    settings: { responseBranch: false, bundledRules: true }
+    settings: { responseBranch: false }
   } });
-  assert.equal(imported.settings.bundledRules, true);
+  assert.equal(imported.settings.responseBranch, false);
   assert.equal(installed('skills/branch-session/SKILL.md'), false);
-  assert.equal(installed('rules/AGENTS.md'), true);
-  const reset = await mock.rpc(3, { method: 'settings.reset' });
-  assert.equal(reset.bundledRules, true);
+  assert.equal(installed('rules/AGENTS.md'), false);
+  await mock.rpc(3, { method: 'settings.reset' });
   assert.equal(installed('mcp_config.json'), false);
   assert.equal(installed('skills/external-subagent/SKILL.md'), false);
   assert.equal(installed('skills/branch-session/SKILL.md'), true);

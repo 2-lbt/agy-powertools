@@ -6190,20 +6190,21 @@ test('Scoped panels open unattributed session details and all-conversation histo
     }
   });
 
-  // A scoped response can contain an unattributed session without assigning it to the conversation.
+  // Finished unattributed history stays out of conversation-scoped Overview, while remaining visible & clearable in DockedSubagentPane.
   const ovTree = ui.renderOverviewExternalWorkers();
   assert.ok(ui.find(ovTree, 'agy-external-worker-row-sub_scoped_a'));
-  const overviewGroup = ui.find(ovTree, 'agy-external-overview-unattributed');
-  assert.match(ui.collectText(overviewGroup), /未归属/);
-  assert.ok(ui.find(overviewGroup, 'agy-external-worker-row-sub_legacy_unscoped'));
+  assert.equal(ui.find(ovTree, 'agy-external-overview-unattributed'), null);
 
   let dockedTree = ui.renderDockedSubagentPane({ initialSessionId: 'sub_legacy_unscoped', conversationId: 'conv-a' });
   const scopedSide = ui.find(dockedTree, 'agy-subws-sidebar');
   assert.ok(ui.find(scopedSide, 'agy-subws-side-row-sub_scoped_a'));
-  assert.ok(ui.find(ui.find(scopedSide, 'agy-subws-group-unattributed'), 'agy-subws-side-row-sub_legacy_unscoped'));
+  const unattrGroup = ui.find(scopedSide, 'agy-subws-group-unattributed');
+  assert.ok(ui.find(unattrGroup, 'agy-subws-side-row-sub_legacy_unscoped'));
+  const clearUnattrBtn = ui.find(unattrGroup, 'agy-subws-clear-unattributed');
+  assert.ok(clearUnattrBtn, 'Unattributed group exposes Clear unattributed action');
   assert.equal(ui.collectText(ui.find(dockedTree, 'agy-subws-prompt-0')), 'Legacy prompt');
 
-  // 3. Switching to "全部会话" shows legacy unscoped record cleanly and clears it via unscoped clearExternalWorkers()
+  // 2. Switching to "全部会话" shows legacy unscoped record cleanly alongside conv-a
   ui.find(scopedSide, 'agy-subws-scope-all').props.onClick();
   dockedTree = ui.renderDockedSubagentPane({ initialSessionId: 'sub_legacy_unscoped', conversationId: 'conv-a' });
   const allSide = ui.find(dockedTree, 'agy-subws-sidebar');
@@ -6211,9 +6212,29 @@ test('Scoped panels open unattributed session details and all-conversation histo
   assert.ok(ui.find(allSide, 'agy-subws-side-row-sub_legacy_unscoped'));
   assert.equal(ui.collectText(ui.find(dockedTree, 'agy-subws-prompt-0')), 'Legacy prompt');
 
-  ui.find(allSide, 'agy-subws-clear').props.onClick();
+  // 3. Switching back to scoped view and clicking "清空未归属" clears only finished unattributed entries without touching conv-a workers.
+  ui.find(allSide, 'agy-subws-scope-session').props.onClick();
+  dockedTree = ui.renderDockedSubagentPane({ initialSessionId: 'sub_legacy_unscoped', conversationId: 'conv-a' });
+  const scopedAgain = ui.find(dockedTree, 'agy-subws-sidebar');
+  ui.find(ui.find(scopedAgain, 'agy-subws-group-unattributed'), 'agy-subws-clear-unattributed').props.onClick();
   await new Promise(r => setImmediate(r));
-  assert.deepEqual(clearCalls.at(-1), {}, 'Clearing in All conversations scope sends unscoped clear request');
+  assert.deepEqual(clearCalls.at(-1), { unattributedOnly: true });
+  const afterUnattrClear = ui.renderDockedSubagentPane({ initialSessionId: 'sub_scoped_a', conversationId: 'conv-a' });
+  const sideAfterUnattr = ui.find(afterUnattrClear, 'agy-subws-sidebar');
+  assert.ok(ui.find(sideAfterUnattr, 'agy-subws-side-row-sub_scoped_a'));
+  assert.equal(ui.find(sideAfterUnattr, 'agy-subws-group-unattributed'), null);
+
+  // 4. Clearing remaining completed worker in conv-a sends conversation-scoped clear request.
+  ui.find(sideAfterUnattr, 'agy-subws-clear').props.onClick();
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(clearCalls.at(-1), { conversationId: 'conv-a' });
+});
+
+test('Search inputs match native pill styling without inner focus outlines', () => {
+  const src = readFileSync(new URL('../lib/native-panels.js', import.meta.url), 'utf8');
+  assert.match(src, /\.pt-search\{[^}]*border-radius:9999px/);
+  assert.match(src, /\.pt-search input,\.pt-search input:focus,\.pt-search input:focus-visible,\.pt-search input:active[^{]*\{[^}]*outline:0 none!important[^}]*box-shadow:none!important/);
+  assert.match(src, /@layer theme\s*\{[^}]*\.pt-search input:focus-visible[^}]*outline:0 none!important/);
 });
 
 test('Issue #225: unified Settings typography keeps sub-settings and slider labels at 13px/400 (never heavier than native UP rows) with clean spacing and zero raw numeric font-weight', () => {
@@ -7362,10 +7383,16 @@ test('pricing and error tables apply fixed height styles to all of their data ro
       { modelId: 'gemini-4-neon-high' }, { modelId: 'gemini-4-neon-low' }, { modelId: 'gemini-4-argon' }, { modelId: 'Orchestrator (Neon)' }
     ] }
   });
-  const priceTree = ui.renderPricing({ pricing: { rates: [{ model: 'gemini-4-argon', input: 1, output: 2 }] } });
+  const priceTree = ui.renderPricing({ pricing: { rates: [
+    { model: 'gemini-4-argon', input: 1, output: 2 },
+    { model: 'gemini-3.6-flash', input: 0.5, output: 1 }
+  ] } });
   const prices = ui.find(priceTree, 'agy-price-table');
   assert.match(prices.props.className, /\bpt-pricing\b/);
-  assert.equal(ui.findAll(prices, row => row.type === 'tr' && row.props['data-model']).length, 3);
+  assert.equal(ui.find(priceTree, 'agy-pricing-mode'), null, 'expired/absent promo hides the promo toggle');
+  const renderedModels = ui.findAll(prices, row => row.type === 'tr' && row.props['data-model']).map(row => row.props['data-model']);
+  assert.equal(renderedModels.length, 3);
+  assert.equal(renderedModels.includes('gemini-3.6-flash'), false, 'retired models absent from live catalog must be filtered out of Pricing table');
   assert.equal(ui.findAll(prices, item => item.props?.className === 'pt-effort').length, 2);
   assert.ok(ui.findAll(prices, cell => cell.props?.colSpan === 5).length);
   const errors = ['context canceled', 'request failed: Post https://example.com/v1/chat/completions after multiple attempts'];
@@ -7379,6 +7406,8 @@ test('pricing and error tables apply fixed height styles to all of their data ro
   assert.match(css, /\.pt-errors tbody tr,\.pt-errors tbody td\{height:58px;box-sizing:border-box\}/);
   assert.match(css, /\.pt-error-text\{[^}]*-webkit-line-clamp:2/);
   assert.match(css, /\.pt-table-wrap\{overflow:auto;max-width:100%\}/);
+  assert.match(css, /\.pt-price-mode\{[^}]*border-radius:9999px/);
+  assert.match(css, /@layer theme\s*\{[^}]*\.pt-search input:focus-visible/);
 });
 
 test('JWT metadata can match a saved credential but cannot overwrite a different slot', t => {

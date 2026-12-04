@@ -2659,6 +2659,29 @@ test('per-session attribution resolves parentConversationId via explicit, transc
     assert.equal(service.getWorkerStatus({ conversationId: 'conv-session-c' }).recent.length, 2);
     assert.equal(existsSync(join(dataDir, 'external-workers', 'sessions', `${runA.sessionId}.json`)), false);
     assert.equal(existsSync(join(dataDir, 'external-workers', 'sessions', `${runC.sessionId}.json`)), true);
+
+    // clearRecentWorkers({ unattributedOnly: true }) removes ONLY finished unattributed entries, preserving conv-session-c
+    const liveWithUnattr = JSON.parse(readFileSync(livePath, 'utf8'));
+    liveWithUnattr.recent = Array.isArray(liveWithUnattr.recent) ? liveWithUnattr.recent : [];
+    liveWithUnattr.recent.push({
+      sessionId: 'ext_legacy_clear_only',
+      role: 'Legacy Clear Target',
+      backend: 'api',
+      model: 'gpt-test',
+      status: 'completed',
+      updatedAt: Date.now() - 4000
+    });
+    writeFileSync(livePath, JSON.stringify(liveWithUnattr, null, 2), 'utf8');
+    const unattrSessionFile = join(dataDir, 'external-workers', 'sessions', 'ext_legacy_clear_only.json');
+    writeFileSync(unattrSessionFile, JSON.stringify({ sessionId: 'ext_legacy_clear_only', status: 'completed' }), 'utf8');
+
+    const clearedUnattr = service.clearRecentWorkers({ unattributedOnly: true });
+    assert.equal(clearedUnattr.ok, true);
+    assert.equal(clearedUnattr.unattributedOnly, true);
+    assert.equal(clearedUnattr.clearedCount, 1);
+    assert.equal(existsSync(unattrSessionFile), false);
+    assert.equal(service.getWorkerStatus({ conversationId: 'conv-session-c', includeUnscoped: true }).recent.length, 2);
+    assert.equal(existsSync(join(dataDir, 'external-workers', 'sessions', `${runC.sessionId}.json`)), true);
   } finally {
     tmp.clean();
   }

@@ -29,6 +29,9 @@
 
 > Attaches to Antigravity 2.0 over the local debugging interface and reads local SQLite and JSONL session files in read-only mode. It does not patch client installation files or open external web pages.
 
+> [!IMPORTANT]
+> **Update Notice**: **Stage updates** are now **off by default** for new installations (existing saved user settings are preserved). You can toggle **Stage updates** anytime in **Powertools -> Settings -> Stats & Chat -> Conversation enhancements**.
+
 ---
 
 ## Screenshots
@@ -164,15 +167,6 @@ The direct launch app at `~/Applications/Antigravity (Powertools).app` uses `LSU
 
 ### Updates and uninstall
 
-> [!IMPORTANT]
-> **Upgrading from v2.17.3 or earlier**: Because `v2.18.0+` introduced a top-level `mcp_config.json`, older local updaters reject in-app hot updates. Copy and send the prompt below to your Agent for a one-time overwrite upgrade (keeps all settings, accounts, and chat history; see [#193](https://github.com/WhiteBr1ck/agy-powertools/issues/193)). Cross-version validation and banner dismissal are permanently fixed in `v2.19.1+`:
->
-> ```text
-> Please overwrite-upgrade Agy Powertools to the latest version from https://github.com/WhiteBr1ck/agy-powertools . Read README_EN.md and docs/INSTALL_AGENT.md first, run the unified installer without force-closing Antigravity, preserve all existing settings, accounts, and chats, verify the installed version, and remind me to restart.
-> ```
->
-> Prefer a manual upgrade? Run `install.ps1` / `install.sh` above to overwrite-install once.
-
 - **In-app updates**: Go to **Powertools -> Settings -> About -> Check for updates** and click **Install update**. Packages are SHA-256 verified and roll back automatically if startup fails.
 - **Uninstall**: Run `powershell -NoProfile -ExecutionPolicy Bypass -File .\uninstall.ps1` (Windows) or `sh ./uninstall.sh` (macOS / Linux / WSL2). Append `--keep-settings` to keep your preferences. Native chat history, accounts, and other plugins are untouched.
 
@@ -219,7 +213,7 @@ Every option applies live across the 6 categorized tabs in **Powertools -> Setti
 | Composer quota indicator | Off | Displays active model quota beside the context ring (`Auto`, `5h`, `Weekly`, or concentric `5h + Weekly`) |
 | Task progress / Show quota in Overview | On / Off | 3D particle orb (individually toggleable), 20-dot bar, live step checklist, and collapsible quota section in Overview |
 | Subagent stats / Turn duration / Footer | On / On / Off | Per-subagent telemetry, turn duration headers (click for tools), and optional reply footer stats |
-| Stage updates / Parallel search & read | On / Off | Short progress updates folded on completion; optional guidance to batch file searches and reads |
+| Stage updates / Parallel search & read | Off / Off | Short progress updates folded on completion; optional guidance to batch file searches and reads |
 | Full-text search in native picker | On | Searches message bodies, code blocks, and terminal commands inside the native search modal |
 | Branching / Edit / File menu / SSH paste | On | Native fork, inline edit, dynamic Open With file menu (`#L:C`), and `ssh` command paste parsing |
 | Auto-attach long pasted text | Off | Converts plain-text pastes above threshold (`1K-8K` chars) into private `.txt` attachments |

@@ -352,12 +352,12 @@ test('Issue #138: scripts/install.mjs end-to-end CLI installs cleanly into a san
 const optionalPaths = [
   ['mcp_config.json', 'externalSubagents'],
   ['skills/external-subagent/SKILL.md', 'externalSubagents'],
-  ['skills/branch-session/SKILL.md', 'responseBranch'],
-  ['rules/AGENTS.md', 'bundledRules']
+  ['skills/branch-session/SKILL.md', 'responseBranch']
 ];
 
 test('optional component matching is limited to managed files and skill trees', () => {
   for (const [path, key] of optionalPaths) assert.equal(optionalComponentSetting(path), key);
+  assert.equal(optionalComponentSetting('rules/AGENTS.md'), undefined);
   assert.equal(optionalComponentSetting('skills/external-subagent-extra/SKILL.md'), undefined);
   assert.equal(optionalComponentSetting('rules/other.md'), undefined);
   assert.equal(optionalComponentSetting('scripts/external-agent-mcp.mjs'), undefined);
@@ -384,7 +384,7 @@ test('install and settings changes keep pristine optional files and a receipt fo
   await installPlugin({ bundle, home: s.home, stop: noopStop });
   check();
   assert.equal(existsSync(join(s.paths.installed, 'skills', 'external-subagent')), false);
-  await sync(() => settings.set({ externalSubagents: true, responseBranch: false, bundledRules: false }));
+  await sync(() => settings.set({ externalSubagents: true, responseBranch: false }));
   check();
   assert.equal(existsSync(join(s.paths.installed, 'skills', 'branch-session')), false);
   await sync(() => settings.reset());
@@ -400,7 +400,7 @@ test('checkout and worktree destinations keep source files during install and li
   atomicJson(receiptPath, { files: bundle.files.map(({ path, sha256 }) => ({ path, sha256 })) });
   const settings = createSettingsStore(s.paths.data);
   await updateInstalledComponentSettings({ home: s.home, pluginDir: s.paths.installed, dataDir: s.paths.data }, settings,
-    () => settings.set({ externalSubagents: false, responseBranch: false, bundledRules: false }));
+    () => settings.set({ externalSubagents: false, responseBranch: false }));
   await assert.rejects(installPlugin({ bundle, home: s.home, stop: noopStop }), /源码仓库/);
   for (const [path] of optionalPaths) {
     assert.equal(sha256(readFileSync(join(s.paths.installed, path))), bundle.files.find(file => file.path === path).sha256);
