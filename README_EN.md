@@ -270,6 +270,21 @@ The extensions listed below are maintained and distributed independently by comm
 
 ## Changelog
 
+### v2.19.16
+
+**Defaults & Important Changes**
+- `settings` **Stage updates** (along with parallel search rules and context target override) are now off by default for new installs and resets while preserving existing saved user settings. Removed the legacy bundled `rules/AGENTS.md` file and toggle.
+
+**New Features**
+- `export` Add **Export Markdown** modal (with optional tool calls and thinking blocks, `.md` download, and clipboard copy) and **Copy conversation path** to the sidebar conversation context menu (#282, #361, PR #363).
+
+**Compatibility & Fixes**
+- `i18n` Complete 13-language coverage for Antigravity v2.37 and v2.38 Settings, context menus, and tooltips (#349, PR #350 and #365); fix `TreeWalker` pruning that skipped `<input>` and `<textarea>` placeholders (#384) and fast-path skip Powertools roots to eliminate Settings lag.
+- `composer` Fix >20 MB large-file drop and paste routing, restore dictation OAuth scopes, and clean up standalone dictation tokens on switch (PR #343); align Antigravity v2.38 sidebar icon and text layout (PR #376); improve long-conversation intent prediction plus GPT-5.5/5.6/6.x lightweight effort and Gemini 4 `xhigh` reasoning support (#374, #358, PR #357 and #359).
+- `lifecycle` Support symlinked `.gemini` and `antigravity` roots with `EXDEV`-safe backup, install, and rollback (#336, PR #353); document macOS direct-launch icon usage and removal (#378).
+- `accounts` Add JWT email fallback recognition and 13-language login-screen manual recovery for the previous working account (#367, PR #368); fix SSH remote TPS and context capacity telemetry fallbacks (#373).
+- `ui` Filter Pricing dynamically by live models and auto-hide expired API promo toggles, polish native pill search bars without inner blue focus rings, apply fixed table row heights, and hide finished unattributed subagents in Overview (with a **Clear unattributed** action in the subagent workspace).
+
 ### v2.19.15
 
 **Urgent Compatibility & Bug Fixes**

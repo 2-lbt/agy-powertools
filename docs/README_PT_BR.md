@@ -224,6 +224,21 @@ Cada opção entra em vigor imediatamente em **Powertools -> Configurações** e
 
 ## Registro de alterações
 
+### v2.19.16
+
+**Padrões e mudanças importantes**
+- `settings` **Atualizações por etapa** (junto com busca paralela e limite de contexto) agora vêm desativadas por padrão em novas instalações e redefinições, preservando as configurações já salvas dos usuários. Removido o arquivo integrado `rules/AGENTS.md` e seu seletor.
+
+**Novidades**
+- `export` Adicionados o modal **Exportar Markdown** (opção de incluir chamadas de ferramentas e raciocínio, download `.md` e cópia) e **Copiar caminho da conversa** no menu de contexto da barra lateral (#282, #361, PR #363).
+
+**Compatibilidade e correções**
+- `i18n` Cobertura completa em 13 idiomas para Configurações, menus e dicas do Antigravity v2.37 e v2.38 (#349, PR #350 e #365); corrigida a poda do TreeWalker que ignorava placeholders em `<input>`/`<textarea>` (#384) e atalho para pular raízes do Powertools eliminando lentidão nas Configurações.
+- `composer` Corrigido o roteamento ao arrastar e colar arquivos >20 MB, restaurados escopos OAuth de ditado e limpeza de token ao trocar de conta (PR #343); alinhados ícone e texto na barra lateral v2.38 (PR #376); aprimorados a previsão de intenção em conversas longas, esforço leve em GPT-5.5/5.6/6.x e `xhigh` no Gemini 4 (#374, #358, PR #357 e #359).
+- `lifecycle` Suporte a links simbólicos em `.gemini` e `antigravity` com backup, instalação e reversão seguros contra `EXDEV` (#336, PR #353); documentados o uso e a remoção do inicializador direto no macOS (#378).
+- `accounts` Reconhecimento de e-mail por fallback JWT e recuperação manual em 13 idiomas da conta anterior na tela de login (#367, PR #368); corrigidos os fallbacks de TPS e capacidade de contexto em janelas SSH (#373).
+- `ui` Filtragem dinâmica de Preços pelos modelos disponíveis e ocultação automática de promoções expiradas, campos de busca em pílula sem anel azul interno, altura fixa nas linhas das tabelas e ocultação de subagentes não atribuídos concluídos na Visão geral (com ação **Limpar não atribuídos**).
+
 ### v2.19.15
 
 **Compatibilidade urgente e correções**

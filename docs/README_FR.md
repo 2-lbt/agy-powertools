@@ -224,6 +224,21 @@ Chaque réglage s'applique en temps réel dans **Powertools -> Paramètres** et 
 
 ## Historique des versions
 
+### v2.19.16
+
+**Paramètres par défaut et changements importants**
+- `settings` Les **mises à jour d’étape** (avec la recherche parallèle et la limite de contexte) sont désormais désactivées par défaut pour les nouvelles installations et réinitialisations, tout en conservant les préférences enregistrées. Suppression du fichier `rules/AGENTS.md` intégré et de son option.
+
+**Nouveautés**
+- `export` Ajout de la fenêtre **Exporter en Markdown** (outils et réflexion en option, téléchargement `.md` ou copie) et de **Copier le chemin de la conversation** dans le menu contextuel de la barre latérale (#282, #361, PR #363).
+
+**Compatibilité et correctifs**
+- `i18n` Traduction en 13 langues des paramètres, menus et infobulles d’Antigravity v2.37 et v2.38 (#349, PR #350 et #365) ; correction du filtrage TreeWalker qui ignorait les placeholders `<input>`/`<textarea>` (#384) et contournement rapide des racines Powertools pour supprimer les ralentissements des Paramètres.
+- `composer` Correction du routage glisser-déposer et coller pour les fichiers >20 Mo, restauration des portées OAuth de dictée et nettoyage du jeton au changement de compte (PR #343) ; alignement des icônes de la barre latérale v2.38 (PR #376) ; amélioration de la prédiction d’intention sur les longues conversations et prise en charge des niveaux d’effort GPT-5.5/5.6/6.x et Gemini 4 `xhigh` (#374, #358, PR #357 et #359).
+- `lifecycle` Prise en charge des liens symboliques `.gemini` et `antigravity` avec sauvegarde et restauration résistantes à `EXDEV` (#336, PR #353) ; documentation du lanceur direct macOS et de sa suppression (#378).
+- `accounts` Reconnaissance JWT de secours pour l’e-mail et récupération manuelle du compte précédent en 13 langues sur l’écran de connexion (#367, PR #368) ; correction des replis TPS et capacité de contexte en SSH (#373).
+- `ui` Filtrage dynamique de la grille tarifaire selon les modèles actifs et masquage des promotions expirées, barres de recherche en pilule sans anneau bleu interne, hauteur de ligne fixe pour les tableaux Tarifs et Erreurs, masquage des sous-agents non attribués terminés dans l’Aperçu et bouton **Effacer les non attribués**.
+
 ### v2.19.15
 
 **Compatibilité urgente et correctifs**

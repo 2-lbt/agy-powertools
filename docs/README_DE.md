@@ -224,6 +224,21 @@ Alle Einstellungen greifen sofort unter **Powertools -> Einstellungen** und werd
 
 ## Changelog
 
+### v2.19.16
+
+**Standardwerte und wichtige Änderungen**
+- `settings` **Status-Updates** (zusammen mit paralleler Suche und Kontextlimit-Überschreibung) sind bei Neuinstallationen und nach Zurücksetzen nun standardmäßig aus; gespeicherte Nutzerkonfigurationen bleiben unverändert. Das gebündelte `rules/AGENTS.md` samt Schalter wurde entfernt.
+
+**Neue Funktionen**
+- `export` Das Kontextmenü in der Seitenleiste bietet nun das Modal **Als Markdown exportieren** (optional mit Tool-Aufrufen und Gedankengängen, `.md`-Download und Kopieren) sowie **Unterhaltungspfad kopieren** (#282, #361, PR #363).
+
+**Kompatibilität und Fehlerbehebungen**
+- `i18n` Vollständige 13-Sprachen-Abdeckung für Antigravity v2.37 und v2.38 (Einstellungen, Menüs, Tooltips; #349, PR #350 und #365); TreeWalker-Pruning für `<input>`/`<textarea>`-Platzhalter behoben (#384) und Powertools-Wurzeln schnell übersprungen, um Verzögerungen in den Einstellungen zu beseitigen.
+- `composer` Routing beim Ziehen und Einfügen großer Dateien (>20 MB) korrigiert, Diktat-OAuth-Berechtigungen wiederhergestellt und Token-Bereinigung beim Kontowechsel ergänzt (PR #343); v2.38-Seitenleistenausrichtung korrigiert (PR #376); Absichtsvorhersage in langen Chats sowie leichte GPT-5.5/5.6/6.x-Denkstufen und Gemini 4 `xhigh` verbessert (#374, #358, PR #357 und #359).
+- `lifecycle` Symlinks für `.gemini` und `antigravity` sowie `EXDEV`-sichere Sicherung, Installation und Wiederherstellung über Laufwerke hinweg unterstützt (#336, PR #353); Hinweise zur macOS-Direktstart-App ergänzt (#378).
+- `accounts` JWT-E-Mail-Fallback und manuelle 13-Sprachen-Wiederherstellung des vorherigen Kontos auf dem Anmeldebildschirm ergänzt (#367, PR #368); SSH-Remote-TPS- und Kontextkapazitäts-Fallback behoben (#373).
+- `ui` Preisliste dynamisch nach aktiven Modellen gefiltert und abgelaufene Promo-Umschalter ausgeblendet, Pill-Suchfelder ohne inneren blauen Fokusring gestaltet, feste Tabellenzeilenhöhen gesetzt und beendete nicht zugeordnete Subagenten in der Übersicht ausgeblendet (mit **Nicht zugeordnete löschen** im Subagenten-Bereich).
+
 ### v2.19.15
 
 **Dringende Kompatibilität und Fehlerbehebungen**
