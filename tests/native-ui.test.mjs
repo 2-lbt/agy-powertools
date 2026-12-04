@@ -6985,7 +6985,7 @@ test('Issue #114: Settings panel places pinOverview below keepOverviewOpen under
 });
 
 test('Beta AI backend RPCs: zero-byte injection when off, lazy beta.ensureLoaded, local provider CRUD, streaming delta throttle, abort on disconnect, and cache auto-purge', async () => {
-  const { mkdtempSync, writeFileSync, rmSync } = await import('node:fs');
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
   const { nativeSource, startNativeIntegration } = await import('../lib/native-host.mjs');
@@ -7032,12 +7032,14 @@ test('Beta AI backend RPCs: zero-byte injection when off, lazy beta.ensureLoaded
   let clearPredictCount = 0;
   let lastPredictCall = null;
   let lastPredictSignal = null;
+  const predictionStarted = Promise.withResolvers();
   const mockPredictor = {
     clear() { clearPredictCount++; },
     async predict(args) {
       lastPredictCall = args;
       lastPredictSignal = args.signal;
       if (args.turnId === 'HOLD_DISCONNECT') {
+        predictionStarted.resolve();
         return await new Promise(resolve => {
           args.signal?.addEventListener('abort', () => resolve({ ok: false, aborted: true, suggestion: '', error: 'Request aborted' }), { once: true });
         });
@@ -7073,6 +7075,7 @@ test('Beta AI backend RPCs: zero-byte injection when off, lazy beta.ensureLoaded
       discover: async () => [],
       translator: mockTranslator,
       intentPredictor: mockPredictor,
+      env: { ...process.env, ANTIGRAVITY_APP_DATA_DIR: dataDir },
       aiProvider: mockAi,
       connect: async () => ({
         socket: {
@@ -7213,13 +7216,38 @@ test('Beta AI backend RPCs: zero-byte injection when off, lazy beta.ensureLoaded
     assert.equal(lastPredictCall.aiConfig.model, 'gpt-4o-mini');
     assert.equal(lastPredictCall.aiConfig.apiKey, secret);
 
+    assert.deepEqual(lastPredictCall.turns, [{ user: 'fix bug', assistant: 'Fixed.' }]);
+    const logs = join(dataDir, 'brain', 'ctail', '.system_generated', 'logs');
+    mkdirSync(logs, { recursive: true });
+    writeFileSync(join(logs, 'transcript.jsonl'), [
+      { step_index: 1, type: 'USER_INPUT', content: 'Earlier prompt' },
+      { step_index: 2, type: 'PLANNER_RESPONSE', content: 'Earlier reply' },
+      { step_index: 3, type: 'USER_INPUT', content: 'Latest prompt' },
+      { step_index: 4, type: 'PLANNER_RESPONSE', content: 'Latest reply' }
+    ].map(step => JSON.stringify(step)).join('\n'));
+    const tailPred = await rpc('beta.predictIntent', {
+      conversationId: 'ctail', turnId: 't-tail', turns: [{ user: 'Earlier prompt', assistant: 'Earlier reply', stepIndex: 1 }]
+    });
+    assert.equal(tailPred.ok, true);
+    assert.deepEqual(lastPredictCall.turns.at(-1), { user: 'Latest prompt', assistant: 'Latest reply', stepIndex: 3 });
+
+    const earlyId = seq++;
+    const earlyPromise = receiveEvent({
+      method: 'Runtime.bindingCalled',
+      params: { name: '__agyPowertoolsHost', executionContextId: 99, payload: JSON.stringify({ id: earlyId, method: 'beta.predictIntent', reqId: 'p-early', conversationId: 'c1', turnId: 'ABORT_DURING_TAIL' }) }
+    });
+    assert.equal((await rpc('beta.abortPredict', { reqId: 'p-early' })).aborted, true);
+    await earlyPromise;
+    assert.equal(replies.get(earlyId).aborted, true);
+    assert.equal(lastPredictCall.turnId, 't-tail');
+
     // Disconnect aborts in-flight predict request cleanly
     const discId = seq++;
     const discPromise = receiveEvent({
       method: 'Runtime.bindingCalled',
       params: { name: '__agyPowertoolsHost', executionContextId: 99, payload: JSON.stringify({ id: discId, method: 'beta.predictIntent', reqId: 'p-disc', conversationId: 'c1', turnId: 'HOLD_DISCONNECT', turns: [{ user: 'a', assistant: 'b' }] }) }
     });
-    await new Promise(r => setImmediate(r));
+    assert.equal(await Promise.race([predictionStarted.promise.then(() => true), discPromise.then(() => false)]), true);
     assert.equal(lastPredictSignal.aborted, false);
     for (const fn of [...closeListeners]) fn();
     await discPromise;
@@ -15326,4 +15354,47 @@ test('Issue #282 Conversation context menu Markdown export modal: menu entry, op
   p.context.__agyPowertools.dispose();
   assert.equal(exportModalMounted, false);
   assert.equal(exportModalUnmounts, unmountsBeforeDispose + 1);
+});
+
+test('auth route discovers a saved previous account without initiating a switch', async () => {
+  const p = page(true);
+  const requests = [];
+  const account = { id: 'previous', email: 'previous@example.com' };
+  let mounted, panelsEnv;
+  let email = '';
+  p.context.location.pathname = '/onboarding';
+  p.context.__agyInitialSettings = { enabled: true, multiAccount: true };
+  p.context.__agyNativeAdapter.installPage = () => true;
+  p.context.__agyNativeAdapter.wrap = el => el;
+  p.context.__agyNativeAdapter.capabilities = () => ({ email });
+  p.context.React.createElement = (type, props, ...children) => ({ type, props, children });
+  p.context.ReactDOM.createRoot = mount => ({ render(tree) {
+    if (mount.dataset.agyPowertoolsRoot === 'previous-account') mounted = tree;
+  }, unmount() { if (mount.dataset.agyPowertoolsRoot === 'previous-account') mounted = null; } });
+  const Recovery = () => null;
+  p.context.__agyPanels = value => {
+    panelsEnv = value;
+    return { Page: () => null, PreviousAccountRecovery: Recovery, dispose() {} };
+  };
+  p.document.body.insertBefore = child => { child.isConnected = true; child.nextSibling = null; };
+  p.context.__agyPowertoolsHost = raw => {
+    const req = JSON.parse(raw);
+    requests.push(req.method);
+    const result = req.method === 'accounts.previousWorking' ? { account }
+      : req.method === 'accounts.restorePrevious' ? { ok: true } : p.context.__agyInitialSettings;
+    queueMicrotask(() => p.context.__agyPowertoolsReceive(req.id, result));
+  };
+  vm.runInContext(source, p.context);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(mounted?.type, Recovery);
+  assert.equal(mounted.props.account.id, account.id);
+  assert.equal(requests.filter(method => method === 'accounts.previousWorking').length, 1);
+  assert.equal(requests.some(method => ['accounts.switch', 'accounts.restorePrevious'].includes(method)), false);
+  await panelsEnv.switchAccount(account.id, { restorePrevious: true });
+  assert.equal(requests.filter(method => method === 'accounts.restorePrevious').length, 1);
+  assert.equal(requests.includes('accounts.switch'), false);
+  email = account.email;
+  await panelsEnv.change({ language: 'en' });
+  assert.equal(mounted, null);
+  p.context.__agyPowertools.dispose();
 });

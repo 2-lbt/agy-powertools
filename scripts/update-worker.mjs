@@ -4,7 +4,7 @@ import { awaitUpdateWorkerGrant, recoverUpdateJob, runUpdateJob } from '../lib/u
 try {
   const planPath = process.argv[2];
   const plan = JSON.parse(readFileSync(planPath, 'utf8'));
-  if (process.argv[3] === '--recover') recoverUpdateJob(plan, planPath);
+  if (process.argv[3] === '--recover') await recoverUpdateJob(plan, planPath);
   else {
     if (process.platform === 'win32') await awaitUpdateWorkerGrant(plan, planPath);
     await runUpdateJob(plan);

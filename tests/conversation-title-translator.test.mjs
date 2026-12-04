@@ -758,7 +758,7 @@ test('createThinkingTranslator supports useCache: false and kind: title for free
 test('sidecars/inspector/main.mjs wires betaSidebarTitleTranslateSince, syncTitleRenamer, and paths.home for updateStatus', () => {
   const mainSrc = readFileSync(new URL('../sidecars/inspector/main.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(mainSrc, /updateStatus\(\s*undefined\b/);
-  assert.match(mainSrc, /update:\s*updateStatus\(paths\.home,\s*version\)/);
+  assert.match(mainSrc, /update:\s*await updateStatus\(paths\.home,\s*version\)/);
   assert.match(mainSrc, /onUpdateStatus:\s*\(\)\s*=>\s*updateStatus\(paths\.home,\s*version\)/);
   assert.match(mainSrc, /betaSidebarTitleTranslateSince\s*=\s*Date\.now\(\)/);
   assert.match(mainSrc, /stop\.syncTitleRenamer\?\.\(\)/);

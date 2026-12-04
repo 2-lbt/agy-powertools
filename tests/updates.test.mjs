@@ -685,7 +685,7 @@ test('an update rolls back when the renderer is healthy but the candidate sideca
     }
   }), error => error.rolledBack === true && /新版本未能正常启动/.test(error.message));
   assert.equal(verifyRenderer.mock.callCount(), 1);
-  assert.equal(updateStatus(home).status, 'rolled-back');
+  assert.equal((await updateStatus(home)).status, 'rolled-back');
   assert.equal(JSON.parse(readFileSync(join(paths.installed, 'plugin.json'), 'utf8')).version, previous.version);
   assert.equal(JSON.parse(readFileSync(paths.config, 'utf8')).plugins['agy-powertools'].enabled, true);
   assert.equal(existsSync(job), false);
@@ -913,10 +913,10 @@ test('failed Windows handoff leaves the registration enabled and releases the up
   assert.equal(launched, true);
   assert.deepEqual(JSON.parse(readFileSync(paths.config, 'utf8')), registration);
   assert.equal(existsSync(join(paths.data, 'update.lock')), false);
-  assert.equal(updateStatus(home).status, 'failed');
+  assert.equal((await updateStatus(home)).status, 'failed');
 });
 
-test('status restores the prior registration and installation after the installer dies while disabled', t => {
+test('status restores the prior registration and installation after the installer dies while disabled', async t => {
   const { home, paths } = workerFixture(t);
   const registration = { plugins: { 'agy-powertools': { enabled: true, extra: 'kept' }, other: { enabled: false } } };
   atomicJson(paths.config, registration);
@@ -934,7 +934,7 @@ test('status restores the prior registration and installation after the installe
   const markerPath = join(paths.data, 'install-recovery.json');
   const { id } = JSON.parse(readFileSync(markerPath, 'utf8'));
   assert.match(id, /^[0-9a-f-]{36}$/);
-  assert.equal(updateStatus(home).status, 'rolled-back');
+  assert.equal((await updateStatus(home)).status, 'rolled-back');
   assert.deepEqual(JSON.parse(readFileSync(paths.config, 'utf8')), registration);
   assert.equal(JSON.parse(readFileSync(join(paths.installed, 'plugin.json'), 'utf8')).version, '2.16.3');
   assert.equal(existsSync(markerPath), false);

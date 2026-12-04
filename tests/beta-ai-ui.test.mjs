@@ -1002,6 +1002,40 @@ test('Streaming thinking block translates ready paragraphs immediately and flush
 });
 
 // ---------------------------------------------------------------------------
+test('a completed turn checks the host even when virtualization leaves old or no visible turns', async () => {
+  const harness = createHarness({ enabled: true, betaComposerPredict: true });
+  const { h, document, api, env, requests, flushMicrotasks } = harness;
+  const user = h('div', { 'data-testid': 'user-input-step' }, 'Earlier prompt');
+  const assistant = h('div', { 'data-testid': 'agent-response' }, 'Earlier reply');
+  const editor = h('div', { contenteditable: 'true', role: 'textbox' });
+  const composer = h('div', { className: 'surface-composer-card' },
+    h('div', { 'data-testid': 'agent-input-box' }, h('div', {}, editor)));
+  document.body.appendChild(h('div', { 'data-testid': 'conversation-view' }, user, assistant, composer));
+  harness.setRequestHandler(() => ({ ok: true, suggestion: 'Follow up' }));
+  const controller = api.mountBetaAi(env);
+  const completeTurn = async () => {
+    harness.setRunning(true);
+    harness.emit();
+    harness.setRunning(false);
+    harness.emit();
+    await flushMicrotasks();
+  };
+  try {
+    await completeTurn();
+    await completeTurn();
+    user.remove();
+    assistant.remove();
+    await completeTurn();
+    const predictions = requests.filter(request => request.method === 'beta.predictIntent');
+    assert.equal(predictions.length, 3);
+    assert.equal(predictions[0].params.turnId, predictions[1].params.turnId);
+    assert.equal(predictions[2].params.turns.length, 0);
+    assert.equal(predictions[2].params.conversationId, 'conv-1');
+  } finally {
+    controller.dispose();
+  }
+});
+
 // 8. Composer Ghost Text: Trigger ONLY on running -> idle when empty, Tab accept without send
 // ---------------------------------------------------------------------------
 test('Composer ghost text triggers only on running -> idle when empty, hides native placeholder via CSS attr, and accepts via Tab without submitting', async () => {

@@ -241,7 +241,13 @@ test('createRemoteTelemetryBridge runs in-memory worker over child stdio, tolera
     assert.deepEqual(remoteState.requests, expected.requests);
     assert.deepEqual(remoteState.progress, expected.progress);
 
-    assert.equal(remoteSubagents.sessions['sub-1'].conversationId, 'sub-1');
+    const subagent = remoteSubagents.sessions['sub-1'];
+    const expectedSubagent = parseSessionData('sub-1', { includeSessions: false, strict: true, appDataDir });
+    assert.equal(subagent.conversationId, 'sub-1');
+    assert.ok(expectedSubagent.requests[0].tps > 0);
+    for (const field of ['ttftMs', 'streamingMs', 'durationMs', 'tpsDurationMs', 'tps', 'wholeTps', 'tpsMode']) {
+      assert.equal(subagent.requests[0][field], expectedSubagent.requests[0][field], field);
+    }
     assert.equal(remoteSubagents.sessions['missing-sub'].conversationId, '');
     assert.equal(remoteDash.totalRequests, 2);
     assert.equal(remoteSearch.results.length, 1);

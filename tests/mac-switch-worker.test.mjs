@@ -32,7 +32,7 @@ function fixture(t) {
     inspectActive() { events.push('verify'); return desktop; }
   };
   const ownProcess = ' 321 /Applications/Antigravity.app/Contents/MacOS/Antigravity\n';
-  const deps = { env, createVault: () => vault, ownPid: 321, readProcesses: () => ownProcess };
+  const deps = { env, clearDictation() {}, createVault: () => vault, ownPid: 321, readProcesses: () => ownProcess };
   const receipt = () => JSON.parse(readFileSync(receiptFile, 'utf8'));
   return { deps, events, receipt, id, email, profile, desktop, vault, receiptFile, stateFile, ownProcess };
 }
@@ -108,4 +108,17 @@ test('macOS reports unreadable onboarding state, launch failure, and a missing r
   assert.throws(() => runMacSwitch('launched', f.deps), /unconfirmed-restore/);
   assert.equal(f.receipt().ok, false);
   assert.equal(f.receipt().appliedSwitchId, undefined);
+});
+
+
+test('macOS refuses success or a launch receipt when standalone token cleanup fails', t => {
+  const f = fixture(t);
+  f.deps.env.AGY_SWITCH_CLEAR_DICTATION = '1';
+  f.deps.clearDictation = () => { throw Object.assign(Error('fixture permissions'), { code: 'EACCES' }); };
+  assert.throws(() => runMacSwitch('restore', f.deps), /dictation-token-cleanup-failed/);
+  assert.equal(f.receipt().reason, 'dictation-token-cleanup-failed');
+  assert.equal(f.receipt().ok, false);
+  assert.equal(f.receipt().failedSwitchId, f.id);
+  assert.equal(f.receipt().appliedSwitchId, undefined);
+  assert.throws(() => runMacSwitch('launched', f.deps), /unconfirmed-restore/);
 });

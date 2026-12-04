@@ -20,6 +20,7 @@ import {
 import { createAccountsStore } from '../lib/accounts.mjs';
 import { createQuotaTracker } from '../lib/quota.mjs';
 import { toZhTw } from '../lib/zh-tw.mjs';
+import { getLocalePack, SUPPORTED_LANGUAGES } from '../lib/locales/index.mjs';
 
 function createFakeVault(initial = {}, hashOf = v => `H_${String(v)}`) {
   const slots = new Map(Object.entries(initial));
@@ -422,7 +423,8 @@ function createPanelHarness(accountsData, opts = {}, hooks = {}) {
       return hooks.refreshAccountQuotasImpl ? hooks.refreshAccountQuotasImpl(id) : Promise.resolve({ ok: true });
     },
     refreshAccountCredentials: id => { hooks.onRefreshCredentials?.(id); return Promise.resolve({ ok: true }); },
-    switchAccount: id => (hooks.switchAccountImpl ? hooks.switchAccountImpl(id) : Promise.resolve({ ok: true })),
+    switchingInProgress: () => Boolean(hooks.switchingInProgress?.()),
+    switchAccount: (id, options) => (hooks.switchAccountImpl ? hooks.switchAccountImpl(id, options) : Promise.resolve({ ok: true })),
     startAddAccount: alias => (hooks.startAddAccountImpl ? hooks.startAddAccountImpl(alias) : Promise.resolve({ ok: true })),
     loginSession: () => (hooks.loginSession ? hooks.loginSession() : { active: false, authUrl: '', mode: 'none' }),
     onLoginSessionChange: cb => (hooks.onLoginSessionChange ? hooks.onLoginSessionChange(cb) : () => {}),
@@ -540,6 +542,7 @@ function createPanelHarness(accountsData, opts = {}, hooks = {}) {
     renderOverview: dashboard => { activeComponent = 'overview'; hookIdx = 0; return panels.Overview({ dashboard }); },
     renderEventTable: (dashboard, errors = false) => { activeComponent = errors ? 'errors' : 'requests'; hookIdx = 0; return panels.EventTable({ dashboard, errors }); },
     renderSwitcher: () => { activeComponent = 'switcher'; hookIdx = 0; return panels.AccountSwitcher(); },
+    renderRecovery: account => { activeComponent = 'recovery'; hookIdx = 0; return resolveBoundaryTree(panels.PreviousAccountRecovery({ account })); },
     renderQuickPopover: () => { activeComponent = 'quick-popover'; hookIdx = 0; return panels.QuickPopover(); },
     renderPage: () => { activeComponent = 'page'; hookIdx = 0; return panels.Page(); },
     renderOverviewQuota: () => { activeComponent = 'overview-quota'; hookIdx = 0; return panels.OverviewQuota(); },
@@ -7376,4 +7379,102 @@ test('pricing and error tables apply fixed height styles to all of their data ro
   assert.match(css, /\.pt-errors tbody tr,\.pt-errors tbody td\{height:58px;box-sizing:border-box\}/);
   assert.match(css, /\.pt-error-text\{[^}]*-webkit-line-clamp:2/);
   assert.match(css, /\.pt-table-wrap\{overflow:auto;max-width:100%\}/);
+});
+
+test('JWT metadata can match a saved credential but cannot overwrite a different slot', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-jwt-slots-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const active = 'gemini:antigravity';
+  const vault = createFakeVault({ [active]: 'token-A' });
+  const store = createAccountsStore(dir, { vault, appStoragePath: null });
+  const alpha = store.syncActive({ email: 'alpha@example.com' }).activeId;
+  vault.slots.set(active, 'token-B');
+  const beta = store.syncActive({ email: 'beta@example.com' }).activeId;
+  const inspect = vault.inspectActive.bind(vault);
+  let jwtEmail = 'beta@example.com';
+  vault.inspectActive = () => ({ ...inspect(), email: jwtEmail, emailSource: 'unverified-jwt' });
+  const same = store.syncActive({ email: 'beta@example.com' });
+  assert.equal(same.credentialMismatch, undefined);
+  assert.equal(same.accounts.find(a => a.id === beta).hasCredential, true);
+  jwtEmail = 'alpha@example.com';
+  const spoofed = store.syncActive({ email: 'alpha@example.com' });
+  assert.equal(spoofed.credentialMismatch, undefined);
+  assert.equal(spoofed.canRecordQuota, false);
+  assert.equal(vault.slots.get(`agy-powertools:account:${alpha}`), 'token-A');
+  assert.equal(vault.slots.get(`agy-powertools:account:${beta}`), 'token-B');
+});
+
+test('previous account recovery pins the verified backup and observes the pending switch lock', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-previous-account-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const active = 'gemini:antigravity';
+  const vault = createFakeVault({ [active]: 'token-A' }, v => createHash('sha256').update(v).digest('hex').slice(0, 12));
+  let clock = Date.now();
+  let relaunches = 0;
+  const store = createAccountsStore(dir, { vault, now: () => clock, appStoragePath: null, relaunch: () => { relaunches++; } });
+  const alpha = store.syncActive({ email: 'alpha@example.com' }).activeId;
+  vault.slots.set(active, 'token-B');
+  const beta = store.syncActive({ email: 'beta@example.com' }).activeId;
+  assert.equal(store.previousWorkingAccount(), null);
+  store.switchAccount(alpha);
+  assert.equal(store.previousWorkingAccount().id, beta);
+  assert.throws(() => store.restorePreviousAccount(beta));
+  assert.equal(relaunches, 1);
+  clock += 5 * 60 * 1000 + 1;
+  assert.equal(store.restorePreviousAccount(alpha).ok, false);
+  vault.slots.set(`agy-powertools:account:${beta}`, 'token-A');
+  assert.equal(store.previousWorkingAccount(), null);
+  vault.slots.set(`agy-powertools:account:${beta}`, 'token-B');
+  assert.equal(store.restorePreviousAccount(beta).ok, true);
+  assert.equal(relaunches, 2);
+  assert.equal(vault.slots.get(active), 'token-B');
+});
+
+test('previous account recovery requires confirmation and has a label in every language', async () => {
+  const account = { id: 'prior', email: 'prior@example.com' };
+  const switches = [];
+  let locked = true;
+  const ui = createPanelHarness(null, { language: 'en' }, {
+    switchingInProgress: () => locked,
+    switchAccountImpl: (id, options) => { switches.push({ id, restorePrevious: options.restorePrevious }); }
+  });
+  const button = tree => ui.find(tree, 'agy-restore-previous-account');
+  let tree = ui.renderRecovery(account);
+  assert.equal(button(tree).props.disabled, true);
+  assert.equal(ui.collectText(button(tree)), 'Restore previous account');
+  locked = false;
+  tree = ui.renderRecovery(account);
+  assert.equal(ui.find(tree, 'agy-account-switch-dialog'), null);
+  button(tree).props.onClick();
+  tree = ui.renderRecovery(account);
+  assert.ok(ui.find(tree, 'agy-account-switch-dialog'));
+  assert.deepEqual(switches, []);
+  ui.find(tree, 'agy-switch-cancel').props.onClick();
+  assert.equal(ui.find(ui.renderRecovery(account), 'agy-account-switch-dialog'), null);
+  button(ui.renderRecovery(account)).props.onClick();
+  await ui.find(ui.renderRecovery(account), 'agy-switch-confirm').props.onClick();
+  assert.deepEqual(switches, [{ id: account.id, restorePrevious: true }]);
+  const zh = ui.collectText(button(createPanelHarness(null).renderRecovery(account)));
+  const tw = ui.collectText(button(createPanelHarness(null, { language: 'zh-TW' }).renderRecovery(account)));
+  assert.equal(zh, '恢复上一正常账号');
+  assert.equal(tw, toZhTw(zh));
+  for (const language of SUPPORTED_LANGUAGES.filter(lang => !['en', 'zh-CN', 'zh-TW'].includes(lang))) {
+    assert.ok(getLocalePack(language).uiEntries['Restore previous account'], language);
+  }
+});
+
+test('Linux account switch preserves the active credential when dictation cleanup fails', t => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-linux-dictation-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  mkdirSync(join(home, '.gemini', 'jetski-standalone-oauth-token'), { recursive: true });
+  const active = 'gemini:antigravity';
+  const vault = createFakeVault({ [active]: 'token-A' });
+  vault.backend = 'linux-secret-service';
+  const store = createAccountsStore(join(home, 'data'), { home, platform: 'linux', wsl: false, vault, appStoragePath: null });
+  const alpha = store.syncActive({ email: 'alpha@example.com' }).activeId;
+  vault.slots.set(active, 'token-B');
+  const beta = store.syncActive({ email: 'beta@example.com' }).activeId;
+  assert.throws(() => store.switchAccount(alpha), /invalid-dictation-token-file/);
+  assert.equal(vault.slots.get(active), 'token-B');
+  assert.equal(store.list().activeId, beta);
 });

@@ -12,7 +12,7 @@ const fileMethods = ['open', 'openWithList', 'openWith', 'reveal', 'copy', 'path
 const pasteBinding = '__agyPowertoolsPasteHost';
 const pasteMethod = 'file.savePastedText';
 
-async function startHost(t, { evaluateProbe, platform = process.platform, env = {}, settings = {}, options = {} }) {
+async function startHost(t, { evaluateProbe, evaluate, platform = process.platform, env = {}, settings = {}, options = {} }) {
   const dataDir = mkdtempSync(join(tmpdir(), 'agy-host-security-'));
   const portFile = join(dataDir, 'DevToolsActivePort');
   const localFile = join(dataDir, 'Downloads sample.png');
@@ -60,6 +60,7 @@ async function startHost(t, { evaluateProbe, platform = process.platform, env = 
             __agyPowertoolsReceive: (id, value) => replies.set(id, JSON.parse(JSON.stringify(value)))
           });
         }
+        if (method === 'Runtime.evaluate' && evaluate) return { result: { value: evaluate(params) } };
         return { result: { value: false } };
       }
     })
@@ -454,4 +455,42 @@ test('Issue #282: session.exportMarkdown RPC validates conversationId, exports l
     includeThinking: false,
     title: 'Remote Chat'
   });
+});
+
+test('previous account RPC permits only explicit recovery from a signed-out auth route', async t => {
+  const account = { id: 'previous', email: 'previous@example.com' };
+  const restored = [];
+  const pending = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  t.after(() => pending.resolve({ ok: true }));
+  const location = { origin, pathname: '/c/loading' };
+  let email = '';
+  const { rpc } = await startHost(t, {
+    evaluateProbe: () => ({ result: { value: { isHub: true } } }),
+    evaluate: ({ expression }) => runInNewContext(expression, {
+      location, __agyNativeAdapter: { capabilities: () => ({ email }) }
+    }),
+    settings: { multiAccount: true },
+    options: { accountsStore: {
+      previousWorkingAccount: () => account,
+      restorePreviousAccount(id) { restored.push(id); started.resolve(); return pending.promise; }
+    } }
+  });
+  assert.deepEqual(await rpc('accounts.previousWorking'), { account: null });
+  assert.equal((await rpc('accounts.restorePrevious', undefined, { accountId: account.id })).ok, false);
+  location.pathname = '/onboarding';
+  email = 'active@example.com';
+  assert.deepEqual(await rpc('accounts.previousWorking'), { account: null });
+  email = '';
+  assert.deepEqual(await rpc('accounts.previousWorking'), { account });
+  assert.deepEqual(restored, []);
+  const first = rpc('accounts.restorePrevious', undefined, { accountId: account.id });
+  await Promise.race([started.promise, first.then(result => assert.fail(JSON.stringify(result)))]);
+  try {
+    assert.match((await rpc('accounts.restorePrevious', undefined, { accountId: account.id })).error, /正在切换账号/);
+  } finally {
+    pending.resolve({ ok: true });
+  }
+  assert.equal((await first).ok, true);
+  assert.deepEqual(restored, [account.id]);
 });
