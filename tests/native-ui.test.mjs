@@ -14904,7 +14904,7 @@ test('Overview renders the Codex row only with both options and keeps the collap
   assert.equal(panels.OverviewQuota(), null);
 });
 
-test('Issue #282 Session Stats inline Markdown export: trigger, options, Download .md Blob, Copy Markdown, empty error state, and localization', async () => {
+test('Issue #282 Conversation context menu Markdown export modal: menu entry, options, Download .md Blob, Copy Markdown, error state, dismiss, and localization', async () => {
   const p = page(true);
   p.context.location.pathname = '/c/conv-282';
   const flexParent = { children: [], style: {}, append() {}, insertBefore() {} };
@@ -14917,6 +14917,12 @@ test('Issue #282 Session Stats inline Markdown export: trigger, options, Downloa
   };
   p.document.querySelectorAll = sel => (sel === '[data-testid="model-selector-trigger"]' ? [model] : []);
   p.context.getComputedStyle = () => ({ display: 'flex' });
+
+  const keyListeners = new Set();
+  p.context.window = {
+    addEventListener(type, fn) { if (type === 'keydown') keyListeners.add(fn); },
+    removeEventListener(type, fn) { if (type === 'keydown') keyListeners.delete(fn); }
+  };
 
   const downloadedLinks = [];
   const createdBlobs = [];
@@ -14965,15 +14971,39 @@ test('Issue #282 Session Stats inline Markdown export: trigger, options, Downloa
 
   const stateStores = new Map();
   const refStores = new Map();
+  const effectStores = new Map();
   let activeSlot = 'root';
   let hookIdx = 0;
   let refIdx = 0;
+  let effectIdx = 0;
   let idSeq = 0;
   let lastRingEl = null;
+  let exportModalEl = null;
+  let exportModalMounted = false;
+  let exportModalUnmounts = 0;
+  const runEffectCleanups = slot => {
+    const list = effectStores.get(slot) || [];
+    effectStores.delete(slot);
+    for (const item of list) { try { item?.cleanup?.(); } catch {} }
+  };
   p.context.React = {
     createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat() }),
     Fragment: 'fragment',
-    useEffect() {},
+    useEffect(fn, deps) {
+      if (activeSlot !== 'export-modal') return;
+      if (!effectStores.has(activeSlot)) effectStores.set(activeSlot, []);
+      const arr = effectStores.get(activeSlot);
+      const i = effectIdx++;
+      const prev = arr[i];
+      const changed = !prev || !Array.isArray(deps) || !Array.isArray(prev.deps)
+        || deps.length !== prev.deps.length
+        || deps.some((d, idx) => !Object.is(d, prev.deps[idx]));
+      if (changed) {
+        try { prev?.cleanup?.(); } catch {}
+        const cleanup = fn();
+        arr[i] = { deps: Array.isArray(deps) ? [...deps] : null, cleanup: typeof cleanup === 'function' ? cleanup : null };
+      }
+    },
     useId: () => `:r${++idSeq}:`,
     useRef: init => {
       if (!refStores.has(activeSlot)) refStores.set(activeSlot, []);
@@ -14996,11 +15026,35 @@ test('Issue #282 Session Stats inline Markdown export: trigger, options, Downloa
   p.context.JC = props => ({ type: 'JC', props, children: props.children || [] });
   p.context.Uy = props => ({ type: 'Uy', props, children: props.children || [] });
   p.context.k0 = props => ({ type: 'k0', props, children: props.children || [] });
+  p.context.dq = props => ({ type: 'dq', props, children: [] });
+  p.context.lHc = () => [
+    { id: 'rename', label: 'Rename' },
+    { id: 'copy-cascade-id', label: 'Copy Conversation ID' },
+    { id: 'split', label: 'Split' },
+    { id: 'archive', label: 'Archive' }
+  ];
   p.context.ReactDOM = {
     createRoot(mount) {
+      const kind = mount.dataset?.agyPowertoolsRoot;
       return {
-        render(tree) { if (mount.dataset?.agyPowertoolsRoot === 'ring') lastRingEl = tree; },
-        unmount() {}
+        render(tree) {
+          if (kind === 'ring') lastRingEl = tree;
+          if (kind === 'export-markdown-modal') {
+            stateStores.delete('export-modal');
+            refStores.delete('export-modal');
+            runEffectCleanups('export-modal');
+            exportModalEl = tree;
+            exportModalMounted = true;
+          }
+        },
+        unmount() {
+          if (kind === 'export-markdown-modal') {
+            exportModalMounted = false;
+            exportModalEl = null;
+            exportModalUnmounts++;
+            runEffectCleanups('export-modal');
+          }
+        }
       };
     }
   };
@@ -15025,7 +15079,7 @@ test('Issue #282 Session Stats inline Markdown export: trigger, options, Downloa
     errors: []
   };
 
-  let currentSettings = { enabled: true, contextRing: true, speedStats: true, language: 'zh-CN' };
+  let currentSettings = { enabled: true, responseBranch: true, contextRing: true, speedStats: true, language: 'zh-CN' };
   let envRef = null;
   let exportReplyMode = 'ok';
   const exportRequests = [];
@@ -15040,6 +15094,8 @@ test('Issue #282 Session Stats inline Markdown export: trigger, options, Downloa
         p.context.__agyPowertoolsReceive(req.id, { ...currentSettings });
       } else if (req.method === 'state') {
         p.context.__agyPowertoolsReceive(req.id, JSON.parse(JSON.stringify(sampleState)));
+      } else if (req.method === 'session.conversationPath') {
+        p.context.__agyPowertoolsReceive(req.id, { ok: true, path: '/home/test/brain/conv-282/transcript.jsonl' });
       } else if (req.method === 'session.exportMarkdown') {
         exportRequests.push(req);
         if (exportReplyMode === 'empty') {
@@ -15082,31 +15138,66 @@ test('Issue #282 Session Stats inline Markdown export: trigger, options, Downloa
     if (Array.isArray(node)) return node.map(collectText).join(' ');
     return collectText(node.children);
   };
-  const renderSlot = (slot, el) => { activeSlot = slot; hookIdx = 0; refIdx = 0; return expand(el); };
+  const renderSlot = (slot, el) => {
+    activeSlot = slot;
+    hookIdx = 0;
+    refIdx = 0;
+    effectIdx = 0;
+    return expand(el);
+  };
   const forbiddenDot = /[\u00b7\u2022\u2027\u30fb]/u;
 
+  // 1. Session Stats popover stays pure telemetry: zero export trigger/panel inside it
   assert.ok(lastRingEl);
   activeSlot = 'ring';
   hookIdx = 0;
   refIdx = 0;
   const ringTree = lastRingEl.type(lastRingEl.props);
-  // Zero composer bottom-bar export bloat: trigger lives strictly inside Session Stats popover
   assert.equal(findAll(ringTree, n => n.props?.['data-testid'] === 'agy-export-md-trigger').length, 0);
   const statsDetailsEl = findAll(ringTree, n => n.props?.['data-testid'] === 'agy-stats-popup')[0].children[0];
-
-  // 1. Trigger present in Session Stats header; panel closed by default
-  let statsTree = renderSlot('stats-282', statsDetailsEl);
-  const trigger = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-trigger')[0];
-  assert.ok(trigger);
-  assert.equal(trigger.props['aria-expanded'], false);
-  assert.equal(trigger.props['data-pt-tip'], '导出为 Markdown');
+  const statsTree = renderSlot('stats-282', statsDetailsEl);
+  assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-trigger').length, 0);
   assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-panel').length, 0);
 
-  // 2. Clicking trigger opens inline panel with both options unchecked by default
-  trigger.props.onClick();
-  statsTree = renderSlot('stats-282', statsDetailsEl);
-  const panel = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-panel')[0];
+  // 2. Conversation context menu injects Copy Conversation Path after Copy ID, plus Fork and Export Markdown before Split
+  const menuItems = p.context.lHc('conv-282', {});
+  assert.deepEqual(
+    Array.from(menuItems, item => item.id),
+    ['rename', 'copy-cascade-id', 'agy-copy-conversation-path', 'agy-native-fork', 'agy-native-export-md', 'split', 'archive']
+  );
+  const pathItem = menuItems.find(item => item.id === 'agy-copy-conversation-path');
+  assert.equal(pathItem.label, '复制对话路径');
+  assert.equal(pathItem.testId, 'agy-copy-conversation-path-menu-item');
+  await pathItem.onClick();
+  assert.equal(clipboardWrites.shift(), '/home/test/brain/conv-282/transcript.jsonl');
+  const exportItem = menuItems.find(item => item.id === 'agy-native-export-md');
+  assert.equal(exportItem.label, '导出 Markdown');
+  assert.equal(exportItem.testId, 'agy-export-markdown-menu-item');
+  assert.equal(exportItem.icon.props.name, 'download');
+
+  // Still available on archived conversations (even though fork is omitted)
+  const archivedItems = p.context.lHc('conv-282', { isArchived: true });
+  assert.deepEqual(
+    Array.from(archivedItems, item => item.id),
+    ['rename', 'copy-cascade-id', 'agy-copy-conversation-path', 'agy-native-export-md', 'split', 'archive']
+  );
+
+  // Still available when responseBranch is off
+  await envRef.change({ responseBranch: false });
+  await new Promise(r => setImmediate(r));
+  assert.deepEqual(
+    Array.from(p.context.lHc('conv-282', {}), item => item.id),
+    ['rename', 'copy-cascade-id', 'agy-copy-conversation-path', 'agy-native-export-md', 'split', 'archive']
+  );
+
+  // 3. Clicking context menu entry mounts ExportMarkdownModal with title & both options unchecked by default
+  exportItem.onClick();
+  assert.equal(exportModalMounted, true);
+  assert.ok(exportModalEl);
+  let modalTree = renderSlot('export-modal', exportModalEl);
+  const panel = findAll(modalTree, n => n.props?.['data-testid'] === 'agy-export-md-panel')[0];
   assert.ok(panel);
+  assert.equal(collectText(findAll(panel, n => n.props?.['data-testid'] === 'agy-export-md-conv-title')[0]), 'Markdown Export Demo');
   assert.equal(forbiddenDot.test(collectText(panel)), false);
   assert.ok(collectText(panel).includes('附带工具调用摘要与轮次统计'));
   assert.ok(collectText(panel).includes('包含思考过程 (Thinking)'));
@@ -15115,14 +15206,14 @@ test('Issue #282 Session Stats inline Markdown export: trigger, options, Downloa
   assert.equal(optTools.props.checked, false);
   assert.equal(optThinking.props.checked, false);
 
-  // 3. Toggle both options and click Download .md -> invokes RPC, downloads Blob, revokes URL, shows 已导出
+  // 4. Toggle both options and click Download .md -> invokes RPC, downloads Blob, revokes URL, shows 已导出, then auto-dismisses
   optTools.props.onChange({ target: { checked: true } });
   optThinking.props.onChange({ target: { checked: true } });
-  statsTree = renderSlot('stats-282', statsDetailsEl);
-  assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-opt-tools')[0].props.checked, true);
-  assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-opt-thinking')[0].props.checked, true);
+  modalTree = renderSlot('export-modal', exportModalEl);
+  assert.equal(findAll(modalTree, n => n.props?.['data-testid'] === 'agy-export-opt-tools')[0].props.checked, true);
+  assert.equal(findAll(modalTree, n => n.props?.['data-testid'] === 'agy-export-opt-thinking')[0].props.checked, true);
 
-  const downloadBtn = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-download')[0];
+  const downloadBtn = findAll(modalTree, n => n.props?.['data-testid'] === 'agy-export-md-download')[0];
   assert.equal(collectText(downloadBtn), '下载 .md');
   downloadBtn.props.onClick();
   await new Promise(r => setImmediate(r));
@@ -15139,20 +15230,26 @@ test('Issue #282 Session Stats inline Markdown export: trigger, options, Downloa
   assert.equal(downloadedLinks[0].download, 'Markdown-Export-Demo-20260503-0907.md');
   assert.equal(downloadedLinks[0].clicked, true);
   assert.equal(downloadedLinks[0].removed, true);
-  // Trigger scheduled revokeObjectURL timer
   const revokeTimer = scheduledTimers.find(item => item.ms === 1500 && !item.cleared);
   assert.ok(revokeTimer);
   revokeTimer.fn();
   assert.equal(revokedUrls.length, 1);
   assert.equal(revokedUrls[0], downloadedLinks[0].href);
 
-  statsTree = renderSlot('stats-282', statsDetailsEl);
-  assert.equal(collectText(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-download')[0]), '已导出');
+  modalTree = renderSlot('export-modal', exportModalEl);
+  assert.equal(collectText(findAll(modalTree, n => n.props?.['data-testid'] === 'agy-export-md-download')[0]), '已导出');
+  const downloadCloseTimer = scheduledTimers.find(item => item.ms === 450 && !item.cleared);
+  assert.ok(downloadCloseTimer);
+  downloadCloseTimer.fn();
+  assert.equal(exportModalMounted, false);
 
-  // 4. Uncheck tools, click Copy Markdown -> writes clipboard and shows 已复制
-  findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-opt-tools')[0].props.onChange({ target: { checked: false } });
-  statsTree = renderSlot('stats-282', statsDetailsEl);
-  const copyBtn = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-copy')[0];
+  // 5. Re-open, check thinking only, click Copy Markdown -> writes clipboard, shows 已复制, then auto-dismisses
+  p.context.lHc('conv-282', {}).find(item => item.id === 'agy-native-export-md').onClick();
+  assert.equal(exportModalMounted, true);
+  modalTree = renderSlot('export-modal', exportModalEl);
+  findAll(modalTree, n => n.props?.['data-testid'] === 'agy-export-opt-thinking')[0].props.onChange({ target: { checked: true } });
+  modalTree = renderSlot('export-modal', exportModalEl);
+  const copyBtn = findAll(modalTree, n => n.props?.['data-testid'] === 'agy-export-md-copy')[0];
   assert.equal(collectText(copyBtn), '复制 Markdown');
   copyBtn.props.onClick();
   await new Promise(r => setImmediate(r));
@@ -15163,34 +15260,70 @@ test('Issue #282 Session Stats inline Markdown export: trigger, options, Downloa
   assert.equal(exportRequests[1].includeThinking, true);
   assert.equal(clipboardWrites.length, 1);
   assert.ok(clipboardWrites[0].includes('# Markdown Export Demo'));
-  statsTree = renderSlot('stats-282', statsDetailsEl);
-  assert.equal(collectText(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-copy')[0]), '已复制');
+  modalTree = renderSlot('export-modal', exportModalEl);
+  assert.equal(collectText(findAll(modalTree, n => n.props?.['data-testid'] === 'agy-export-md-copy')[0]), '已复制');
+  const copyCloseTimer = scheduledTimers.filter(item => item.ms === 450 && !item.cleared).at(-1);
+  assert.ok(copyCloseTimer);
+  copyCloseTimer.fn();
+  assert.equal(exportModalMounted, false);
 
-  // 5. Graceful error state when conversation has no exportable content
+  // 6. Graceful error state keeps modal open so user can read the error
+  p.context.lHc('conv-282', {}).find(item => item.id === 'agy-native-export-md').onClick();
+  assert.equal(exportModalMounted, true);
+  modalTree = renderSlot('export-modal', exportModalEl);
+  const closeTimersBeforeError = scheduledTimers.filter(item => item.ms === 450).length;
   exportReplyMode = 'empty';
-  findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-download')[0].props.onClick();
+  findAll(modalTree, n => n.props?.['data-testid'] === 'agy-export-md-download')[0].props.onClick();
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
-  statsTree = renderSlot('stats-282', statsDetailsEl);
-  const errEl = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-error')[0];
+  modalTree = renderSlot('export-modal', exportModalEl);
+  const errEl = findAll(modalTree, n => n.props?.['data-testid'] === 'agy-export-md-error')[0];
   assert.ok(errEl);
   assert.equal(collectText(errEl), '当前会话暂无可导出的内容');
+  assert.equal(exportModalMounted, true);
+  assert.equal(scheduledTimers.filter(item => item.ms === 450).length, closeTimersBeforeError);
 
-  // 6. English localization & close button
+  // 7. English localization & close button, backdrop click, Escape key, and dispose cleanup
   await envRef.change({ language: 'en' });
   await new Promise(r => setImmediate(r));
-  exportReplyMode = 'empty';
-  statsTree = renderSlot('stats-282', statsDetailsEl);
-  const enPanel = findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-panel')[0];
+  assert.equal(p.context.lHc('conv-282', {}).find(item => item.id === 'agy-native-export-md').label, 'Export Markdown');
+  modalTree = renderSlot('export-modal', exportModalEl);
+  const enPanel = findAll(modalTree, n => n.props?.['data-testid'] === 'agy-export-md-panel')[0];
   const enPanelText = collectText(enPanel);
+  assert.ok(enPanelText.includes('Export Markdown'));
   assert.ok(enPanelText.includes('Include tool summaries & turn stats'));
   assert.ok(enPanelText.includes('Include thinking process'));
   assert.ok(enPanelText.includes('Download .md'));
   assert.ok(enPanelText.includes('Copy Markdown'));
   assert.equal(forbiddenDot.test(enPanelText), false);
-  findAll(enPanel, n => n.props?.['data-testid'] === 'agy-export-md-close')[0].props.onClick();
-  statsTree = renderSlot('stats-282', statsDetailsEl);
-  assert.equal(findAll(statsTree, n => n.props?.['data-testid'] === 'agy-export-md-panel').length, 0);
 
+  // Close via close button
+  findAll(enPanel, n => n.props?.['data-testid'] === 'agy-export-md-close')[0].props.onClick();
+  assert.equal(exportModalMounted, false);
+  assert.equal(keyListeners.size, 0);
+
+  // Re-open and close via backdrop click
+  p.context.lHc('conv-282', {}).find(item => item.id === 'agy-native-export-md').onClick();
+  assert.equal(exportModalMounted, true);
+  modalTree = renderSlot('export-modal', exportModalEl);
+  const backdrop = findAll(modalTree, n => n.props?.['data-testid'] === 'agy-export-md-backdrop')[0];
+  backdrop.props.onClick({ target: backdrop, currentTarget: backdrop });
+  assert.equal(exportModalMounted, false);
+
+  // Re-open and close via Escape key
+  p.context.lHc('conv-282', {}).find(item => item.id === 'agy-native-export-md').onClick();
+  assert.equal(exportModalMounted, true);
+  renderSlot('export-modal', exportModalEl);
+  assert.equal(keyListeners.size, 1);
+  for (const fn of [...keyListeners]) fn({ key: 'Escape', preventDefault() {}, stopPropagation() {} });
+  assert.equal(exportModalMounted, false);
+  assert.equal(keyListeners.size, 0);
+
+  // Dispose unmounts open modal cleanly
+  p.context.lHc('conv-282', {}).find(item => item.id === 'agy-native-export-md').onClick();
+  assert.equal(exportModalMounted, true);
+  const unmountsBeforeDispose = exportModalUnmounts;
   p.context.__agyPowertools.dispose();
+  assert.equal(exportModalMounted, false);
+  assert.equal(exportModalUnmounts, unmountsBeforeDispose + 1);
 });

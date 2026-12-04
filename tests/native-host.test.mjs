@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { renameSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -395,6 +395,13 @@ test('Issue #282: session.exportMarkdown RPC validates conversationId, exports l
   assert.ok(fullRes.markdown.includes('`read_file`'));
   assert.ok(fullRes.markdown.includes('<details><summary>Thinking</summary>\n\nInspect package scripts first.\n\n</details>'));
 
+  const pathFor = conversationId => rpc('session.conversationPath', undefined, { conversationId });
+  assert.equal((await pathFor(cid)).path, join(logs, 'transcript.jsonl'));
+  renameSync(join(logs, 'transcript.jsonl'), join(logs, 'transcript_full.jsonl'));
+  assert.equal((await pathFor(cid)).path, join(logs, 'transcript_full.jsonl'));
+  assert.equal((await pathFor('missing-transcript')).path, join(appDataDir, 'brain', 'missing-transcript', '.system_generated', 'logs'));
+  assert.equal((await pathFor('../escape')).errorCode, 'INVALID_CONVERSATION_ID');
+
   // Never writes any exported file into brain/scratch on disk
   assert.deepEqual(readdirSync(brainDir), ['.system_generated']);
 
@@ -417,6 +424,10 @@ test('Issue #282: session.exportMarkdown RPC validates conversationId, exports l
     options: {
       remoteTelemetry: {
         resolveConnection: host => ({ host, configFile: '' }),
+        async conversationPath(host, { conversationId }) {
+          assert.equal(host.host, 'prod-box');
+          return { ok: true, path: `/home/test/brain/${conversationId}/transcript_full.jsonl` };
+        },
         async exportMarkdown(host, params) {
           remoteCalls.push({ host, params });
           return { ok: true, filename: 'remote-20260503-0907.md', markdown: '# Remote\n\n## User\n\nHi\n', turnCount: 1 };
@@ -433,6 +444,8 @@ test('Issue #282: session.exportMarkdown RPC validates conversationId, exports l
   });
   assert.equal(remoteRes.ok, true);
   assert.equal(remoteRes.filename, 'remote-20260503-0907.md');
+  const remotePath = await sshHostState.rpc('session.conversationPath', undefined, { conversationId: 'remote-conv-1' });
+  assert.equal(remotePath.path, '/home/test/brain/remote-conv-1/transcript_full.jsonl');
   assert.equal(remoteCalls.length, 1);
   assert.equal(remoteCalls[0].host.host, 'prod-box');
   assert.deepEqual(remoteCalls[0].params, {

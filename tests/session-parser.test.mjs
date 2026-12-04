@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from 'node:fs';
+import fs, { copyFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -614,4 +615,63 @@ test('Issue #282: formatConversationMarkdown and exportConversationMarkdown hand
   const legacy = exportTranscript('conv-282', 1, { appDataDir: root });
   assert.equal(legacy.turnNumber, 1);
   assert.ok(legacy.markdownTranscript.includes('# 会话上下文'));
+});
+
+test('Markdown export falls back to a full transcript when the compact file is missing or corrupt', t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-export-full-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const logs = join(root, 'brain', 'export-fixture', '.system_generated', 'logs');
+  mkdirSync(logs, { recursive: true });
+  const full = join(logs, 'transcript_full.jsonl');
+  const compact = join(logs, 'transcript.jsonl');
+  const lines = [
+    { step_index: 0, type: 'USER_INPUT', content: 'A full transcript' },
+    { step_index: 1, type: 'PLANNER_RESPONSE', content: 'Recovered Markdown' }
+  ].map(step => JSON.stringify(step)).join('\n');
+  writeFileSync(full, lines);
+  const exportMd = () => exportConversationMarkdown('export-fixture', { appDataDir: root });
+  assert.match(exportMd().markdown, /Recovered Markdown/);
+  writeFileSync(compact, 'invalid json\n{"type":"USER_INPUT","content":{}}');
+  assert.match(exportMd().markdown, /Recovered Markdown/);
+  fs.unlinkSync(full);
+  fs.truncateSync(compact, 32 * 1024 * 1024 + 1);
+  assert.throws(exportMd, { code: 'TRANSCRIPT_TOO_LARGE' });
+});
+
+test('Markdown export refuses transcript symlinks and rejects growth past the read cap', t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-export-cap-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const logs = join(root, 'brain', 'export-cap', '.system_generated', 'logs');
+  mkdirSync(logs, { recursive: true });
+  const compact = join(logs, 'transcript.jsonl');
+  const outside = join(root, 'outside.jsonl');
+  const input = '{"step_index":0,"type":"USER_INPUT","content":"Hello"}\n';
+  const exportMd = () => exportConversationMarkdown('export-cap', { appDataDir: root });
+  writeFileSync(outside, input);
+  try {
+    fs.symlinkSync(outside, compact, 'file');
+  } catch (error) {
+    if (!['EPERM', 'EACCES'].includes(error.code)) throw error;
+    t.diagnostic('File symlinks unavailable on this host');
+  }
+  if (fs.existsSync(compact)) {
+    assert.throws(exportMd, { code: 'EMPTY_CONVERSATION' });
+    fs.unlinkSync(compact);
+  }
+  writeFileSync(compact, input);
+  const read = fs.readSync;
+  let requested = 0;
+  const spy = t.mock.method(fs, 'readSync', (...args) => {
+    requested += args[3];
+    fs.truncateSync(compact, 32 * 1024 * 1024 + 1);
+    return Reflect.apply(read, fs, args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.throws(exportMd, { code: 'TRANSCRIPT_TOO_LARGE' });
+    assert.equal(requested, Buffer.byteLength(input));
+  } finally {
+    spy.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
