@@ -2488,3 +2488,182 @@ test('Issue #282 conversation Markdown export strings localize cleanly across al
     }
   }
 });
+
+test('native labels added for versions 2.37 and 2.38 have entries in all thirteen languages', () => {
+  const source = readFileSync('lib/native-i18n.js', 'utf8').replace(
+    '  pairs.push(...linkMenuPairs, ...recentNativePairs, ...v238Pairs);',
+    '  globalThis.releasePairs = [recentNativePairs, [...v238Pairs, ...linkMenuPairs.filter(([key]) => key === "Side Panel Preview (Default)")]];\n  pairs.push(...linkMenuPairs, ...recentNativePairs, ...v238Pairs);'
+  );
+  const context = vm.createContext({
+    document: { nodeType: 9, createTreeWalker: () => ({ nextNode: () => null }), querySelectorAll: () => [] },
+    NodeFilter: { SHOW_TEXT: 4 }, __agyToZhTw: toZhTw,
+    MutationObserver: class { observe() {} disconnect() {} }
+  });
+  vm.runInContext(source, context);
+  const { t, uiText } = context.__agyI18n;
+  assert.deepEqual(Array.from(context.releasePairs, pairs => pairs.length), [222, 21]);
+  for (const language of SUPPORTED_LANGUAGES) {
+    const pack = getLocalePack(language);
+    context.__agyLocalePack = pack;
+    for (const [key, zh] of context.releasePairs.flat()) {
+      const expected = pack ? pack.entries[key] : language === 'zh-CN' ? zh : language === 'zh-TW' ? toZhTw(zh) : key;
+      assert.ok(expected, `${language}: missing ${key}`);
+      assert.equal(t(key, language), expected, `${language}: ${key}`);
+    }
+    for (const dynamic of ['Select Sidebar Item 3', 'Move to Group: Backend', 'All changes since main', '4 tasks running']) {
+      if (language !== 'en') assert.notEqual(t(dynamic, language), dynamic, `${language}: ${dynamic}`);
+    }
+    const pathLabel = uiText('\u590d\u5236\u5bf9\u8bdd\u8def\u5f84', 'Copy conversation path', language);
+    if (pack) assert.equal(pathLabel, pack.uiEntries['Copy conversation path']);
+    if (language === 'zh-TW') assert.equal(pathLabel, '\u8907\u88fd\u5c0d\u8a71\u8def\u5f91');
+  }
+});
+
+test('a reused native text node restores its original title when moved into a sidebar conversation link', () => {
+  let conversationLink = false;
+  let observe;
+  const link = { closest: selector => selector.includes('[role="navigation"]') ? {} : null };
+  const label = { closest: selector => conversationLink && selector === 'a[href^="/c/"]' ? link : null };
+  const original = 'Move to Group: Backend';
+  const text = { nodeType: 3, nodeValue: original, parentElement: label, isConnected: true };
+  const context = vm.createContext({
+    document: {
+      nodeType: 9,
+      createTreeWalker() { let next = text; return { nextNode() { const current = next; next = null; return current; } }; },
+      querySelectorAll: () => []
+    },
+    NodeFilter: { SHOW_TEXT: 4 },
+    MutationObserver: class { constructor(callback) { observe = callback; } observe() {} disconnect() {} }
+  });
+  vm.runInContext(readFileSync('lib/native-i18n.js', 'utf8'), context);
+  assert.notEqual(text.nodeValue, original);
+  conversationLink = true;
+  observe([{ type: 'childList', target: label, addedNodes: [text] }]);
+  assert.equal(text.nodeValue, original);
+  conversationLink = false;
+  observe([{ type: 'childList', target: label, addedNodes: [text] }]);
+  assert.notEqual(text.nodeValue, original);
+  conversationLink = true;
+  text.nodeValue = 'New user title';
+  observe([{ type: 'childList', target: label, addedNodes: [text] }]);
+  assert.equal(text.nodeValue, 'New user title');
+});
+
+test('TreeWalker with SHOW_ELEMENT translates nested input placeholders while skipping Powertools root mutations with zero scan cost', () => {
+  const makeInput = placeholder => {
+    const attrs = new Map([['placeholder', placeholder]]);
+    return {
+      nodeType: 1,
+      tagName: 'INPUT',
+      isConnected: true,
+      matches: sel => sel.split(',').some(s => s.trim() === 'input' || s.trim() === '[placeholder]'),
+      closest: sel => sel.split(',').some(s => s.trim() === 'input') ? {} : null,
+      getAttribute: k => attrs.has(k) ? attrs.get(k) : null,
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      hasAttribute: k => attrs.has(k),
+      removeAttribute: k => attrs.delete(k)
+    };
+  };
+  const searchSettings = makeInput('Search settings');
+  const searchShortcuts = makeInput('Search shortcuts...');
+  const enterApiKey = makeInput('Enter API key');
+  const ptChild = {
+    nodeType: 1,
+    tagName: 'DIV',
+    isConnected: true,
+    closest: sel => sel.includes('[data-agy-powertools-root]') ? {} : null,
+    contains: () => { throw new Error('must never call contains() on Powertools root mutations'); },
+    matches: () => false,
+    getAttribute: () => null
+  };
+  const modalNodes = [searchSettings, searchShortcuts, enterApiKey];
+  let observerCb = null;
+  let walkCount = 0;
+  const document = {
+    nodeType: 9,
+    body: { nodeType: 1, closest: () => null, getAttribute: () => null, matches: () => false },
+    createTreeWalker: (_root, _mask, filter) => {
+      walkCount += 1;
+      const accepted = modalNodes.filter(n => !filter?.acceptNode || filter.acceptNode(n) === 1);
+      let idx = 0;
+      return { nextNode: () => accepted[idx++] || null };
+    }
+  };
+  const ctx = vm.createContext({
+    document,
+    NodeFilter: { SHOW_ELEMENT: 1, SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2 },
+    MutationObserver: class { constructor(cb) { observerCb = cb; } observe() {} disconnect() {} },
+    __agyToZhTw: toZhTw,
+    __agyInitialSettings: { language: 'zh-CN' }
+  });
+  vm.runInContext(readFileSync('lib/native-i18n.js', 'utf8'), ctx);
+  assert.equal(searchSettings.getAttribute('placeholder'), '搜索设置');
+  assert.equal(searchShortcuts.getAttribute('placeholder'), '搜索快捷键...');
+  assert.equal(enterApiKey.getAttribute('placeholder'), '输入 API 密钥');
+
+  // Mutations inside [data-agy-powertools-root] must be skipped completely without walking or scanning.
+  const walksBefore = walkCount;
+  observerCb([
+    { type: 'childList', target: ptChild, addedNodes: [ptChild], removedNodes: [] },
+    { type: 'attributes', target: ptChild, attributeName: 'data-testid' },
+    { type: 'characterData', target: { nodeType: 3, parentElement: ptChild, nodeValue: 'Settings' } }
+  ]);
+  assert.equal(walkCount, walksBefore, 'Powertools root mutations must incur zero TreeWalker scans');
+  ctx.__agyLocalization.dispose();
+});
+
+test('Antigravity 2.38.0 Settings additions localize across all 13 languages without forbidden dots', () => {
+  const ctx = vm.createContext({
+    document: { nodeType: 9, createTreeWalker: () => ({ nextNode: () => null }), querySelectorAll: () => [] },
+    NodeFilter: { SHOW_TEXT: 4 },
+    __agyToZhTw: toZhTw,
+    MutationObserver: class { observe() {} disconnect() {} }
+  });
+  vm.runInContext(readFileSync('lib/native-i18n.js', 'utf8'), ctx);
+  const { t } = ctx.__agyI18n;
+  const keys = [
+    'Configure what the agent can do in local and cloud conversations.',
+    'Cloud',
+    'Controls permissions for cloud conversations.',
+    'Seasonal touches',
+    'Small holiday details through Jan 1',
+    'You can upgrade to a higher Google AI Ultra plan to receive the highest rate limits.',
+    'API Keys',
+    'your Google AI Studio API key',
+    'to use Gemini models at API pricing for chats in Antigravity.',
+    'Gemini API Key',
+    'Enter API key',
+    'Configure global network secrets and environment variables for your cloud environments.',
+    'Network secrets',
+    'Never exposed inside your environment. Injected by the proxy only on requests to allowed hosts.',
+    'Add secret',
+    '+ Add secret',
+    'No global network secrets saved yet.',
+    'Environment variables',
+    'Available directly inside your environment. Code running in the environment can read these values.',
+    'Add variable',
+    '+ Add variable',
+    'No global environment variables saved yet.'
+  ];
+  const forbidden = /[\u00b7\u2022\u2027\u30fb]/u;
+  for (const lang of SUPPORTED_LANGUAGES) {
+    const pack = getLocalePack(lang);
+    ctx.__agyLocalePack = pack;
+    for (const key of keys) {
+      const rendered = t(key, lang);
+      assert.ok(rendered && rendered.trim(), `${lang}: empty translation for ${key}`);
+      assert.doesNotMatch(rendered, forbidden, `${lang}: forbidden dot in ${key}`);
+      if (lang !== 'en' && key !== 'Cloud') {
+        assert.notEqual(rendered, key, `${lang}: untranslated ${key}`);
+      }
+    }
+    const dynamicUpgrade = t('You can upgrade to a higher Google AI Ultra Max plan to receive the highest rate limits.', lang);
+    const dynamicApi = t('to use Gemini models at API pricing for chats in Antigravity Desktop.', lang);
+    assert.doesNotMatch(dynamicUpgrade, forbidden);
+    assert.doesNotMatch(dynamicApi, forbidden);
+    if (lang !== 'en') {
+      assert.notEqual(dynamicUpgrade, 'You can upgrade to a higher Google AI Ultra Max plan to receive the highest rate limits.', `${lang}: dynamicUpgrade`);
+      assert.notEqual(dynamicApi, 'to use Gemini models at API pricing for chats in Antigravity Desktop.', `${lang}: dynamicApi`);
+    }
+  }
+});

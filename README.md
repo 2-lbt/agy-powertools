@@ -160,6 +160,8 @@ sh ./install.sh
 
 覆盖安装会保留已有设置，不会强制关闭客户端。完成当前任务后重启 Antigravity，左侧栏出现 **Powertools** 即可使用。macOS 正常打开原版 Antigravity 时若未检测到调试端口，插件会自动带参数重启一次生效（亦可在设置页生成 `~/Applications` 一次直启图标或改为手动重启）。
 
+`~/Applications/Antigravity (Powertools).app` 是直启启动器，使用 `LSUIElement` 隐藏自身运行时的 Dock 图标。把启动器固定到 Dock 后，启动的原版 `Antigravity.app` 会另占一个运行图标，因为 macOS 按 Bundle ID 关联 Dock 图标，而原版签名应用保留自己的 Bundle ID。可在「设置」的「系统与维护」中选择「删除启动图标」，也可在 Finder 中显示启动器后将其拖到废纸篓。
+
 ### 更新与卸载
 
 > [!IMPORTANT]

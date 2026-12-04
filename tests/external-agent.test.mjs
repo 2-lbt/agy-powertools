@@ -385,6 +385,7 @@ test('Direct-API worker gates disabled setting, executes parallel read-only tool
       externalSubagents: false,
       externalWorkerTarget: '',
       externalPermission: 'read-only',
+      externalWorkerEffort: '',
       externalCodexEffort: '',
       externalCodexServiceTier: ''
     });
@@ -3843,4 +3844,36 @@ test('Codex grants full access only with opt-in, rechecks the resume ceiling, an
     assert.equal(JSON.parse(readFileSync(sessionPath, 'utf8')).serviceTier, '');
     writeFileSync(settingsPath, JSON.stringify(settings), 'utf8');
   }
+});
+
+test('direct API workers calibrate saved Gemini 4 Hydrogen none before sending requests', async t => {
+  const { dir } = makeTempDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const target = 'hydrogen::gemini-4-hydrogen';
+  writeFileSync(join(dir, 'settings.json'), JSON.stringify({
+    externalSubagents: true, externalWorkerTarget: target, externalWorkerEffort: 'none'
+  }));
+  const bodies = [];
+  const service = createExternalAgentService({
+    dataDir: dir,
+    providerStore: {
+      list: () => [],
+      resolveModel: () => ({ ok: true, protocol: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-4-hydrogen', apiKey: 'test-key' })
+    },
+    fetcher: async (_url, init) => {
+      bodies.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Done' }] }, finishReason: 'STOP' }] }));
+    }
+  });
+  const legacy = await service.ask({ prompt: 'Check Hydrogen', enableProviderWebSearch: false });
+  assert.equal(legacy.ok, true, legacy.error);
+  assert.equal(legacy.reasoningEffort, undefined);
+  assert.equal(bodies[0].generationConfig?.thinkingConfig, undefined);
+  const worker = await service.runWorker({ prompt: 'Check Hydrogen', cwd: dir, enableProviderWebSearch: false });
+  assert.equal(worker.ok, true, worker.error);
+  assert.equal(worker.reasoningEffort, undefined);
+  assert.equal(bodies[1].generationConfig?.thinkingConfig, undefined);
+  const explicit = await service.ask({ prompt: 'Check Hydrogen', reasoningEffort: 'xhigh', enableProviderWebSearch: false });
+  assert.equal(explicit.ok, true, explicit.error);
+  assert.deepEqual(bodies[2].generationConfig.thinkingConfig, { thinkingLevel: 'XHIGH' });
 });

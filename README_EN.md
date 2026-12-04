@@ -160,6 +160,8 @@ sh ./install.sh
 
 Reinstalling keeps your saved settings and does not force-close Antigravity. Restart Antigravity once you finish your current task; **Powertools** will appear in the left sidebar. On macOS, opening the original `Antigravity.app` automatically relaunches once with the debug flag when needed (or create a direct-launch app in `~/Applications` from Settings).
 
+The direct launch app at `~/Applications/Antigravity (Powertools).app` uses `LSUIElement` to hide its own running Dock icon. If you pin the launcher, the original `Antigravity.app` appears as a separate running tile because macOS matches Dock tiles by bundle ID and the signed app retains its own bundle ID. To remove the launcher, choose **Delete launcher app** under **System** in **Settings**, or reveal it in Finder and drag it to the Trash.
+
 ### Updates and uninstall
 
 > [!IMPORTANT]
