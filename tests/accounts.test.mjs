@@ -5529,7 +5529,7 @@ test('OverviewExternalWorkers, DockedSubagentPane, and Settings isolate subagent
 
   const workerA = { sessionId: 'sub_a1', parentConversationId: 'conv-a', role: 'Alpha Worker', backend: 'api', model: 'gpt-test', status: 'running', usage: { inputTokens: 1000, outputTokens: 200, totalTokens: 1200 } };
   const workerC = { sessionId: 'sub_c1', parentConversationId: 'conv-c', role: 'Gamma Worker', backend: 'codex', model: 'gpt-5.4', status: 'completed', usage: { inputTokens: 2000, outputTokens: 400, totalTokens: 2400 } };
-  const workerLegacy = { sessionId: 'sub_legacy', role: 'Legacy Unscoped', backend: 'api', model: 'gpt-test', status: 'completed', usage: { inputTokens: 500, outputTokens: 100, totalTokens: 600 } };
+  const workerLegacy = { sessionId: 'sub_legacy', role: 'Legacy Unscoped', backend: 'api', model: 'gpt-test', status: 'running', usage: { inputTokens: 500, outputTokens: 100, totalTokens: 600 } };
   const allWorkers = [workerA, workerC, workerLegacy];
 
   const scopedResponse = opts => {
@@ -5553,7 +5553,7 @@ test('OverviewExternalWorkers, DockedSubagentPane, and Settings isolate subagent
     {
       state: () => ({ conversationId: currentConvId, contextWindow: { maxTokens: 200000 } }),
       useEffect: fn => runEffects.push(fn),
-      externalWorkers: () => ({ active: [workerA], recent: [workerC, workerLegacy], totalActiveCount: 1, totalRecentCount: 2 }),
+      externalWorkers: () => ({ active: [workerA, workerLegacy], recent: [workerC], totalActiveCount: 2, totalRecentCount: 1 }),
       externalWorkerDetail: id => allWorkers.find(w => w.sessionId === id) || null,
       getExternalWorkerStatus: async opts => {
         statusRequests.push(opts || {});
@@ -5581,7 +5581,7 @@ test('OverviewExternalWorkers, DockedSubagentPane, and Settings isolate subagent
   // 2. Switching to conv-b keeps only the unattributed worker visible.
   currentConvId = 'conv-b';
   ovTree = ui.renderOverviewExternalWorkers();
-  assert.ok(ui.find(ovTree, 'agy-external-worker-row-sub_legacy'));
+  assert.ok(ui.find(ui.find(ovTree, 'agy-external-overview-unattributed'), 'agy-external-worker-row-sub_legacy'));
   assert.equal(ui.find(ovTree, 'agy-external-worker-row-sub_a1'), null);
 
   // 3. Conv-c shows its own worker and the unattributed group.

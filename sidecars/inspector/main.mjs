@@ -145,8 +145,8 @@ if (isDirectRun) {
   const closeWebUi = await startSidecarWebUi({
     version,
     getStatus: async () => {
-      const current = settings.get();
       const health = await stop.health();
+      const current = settings.get();
       return {
         healthy: health.healthy,
         compatibilityError: health.compatibilityError || '',

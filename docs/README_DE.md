@@ -224,6 +224,20 @@ Alle Einstellungen greifen sofort unter **Powertools -> Einstellungen** und werd
 
 ## Changelog
 
+### v2.19.15
+
+**Dringende Kompatibilität und Fehlerbehebungen**
+- `compat` Antigravity v2.38.0 Seitenleisten-Wrapper `group/plugin-row` angepasst, damit Powertools und die Gruppe Laufend wieder vertikal gestapelt werden (#338, #341, #360, PR #340 / #355).
+- `sidecar` Schaltfläche zum erneuten Aktivieren auf der Pausenkarte hinzugefügt, um Neustart-Blockaden zu beheben (#351).
+- `accounts` `Marshal.Copy` in die C#-Klasse `AgyWinCred` verschoben, um stille Windows-Anmeldefehler unter Electron Node zu beheben (#369).
+- `lifecycle` Während der Installation neu gestartete alte Sidecars vor dem Reaktivieren gestoppt und `bootBundle` beim Start eingefroren.
+- `composer` Überlappung von Absichtsvorhersage und nativen Vorschlägen oder `@`-Menüs behoben (#366).
+- `editor` Inline-Bearbeitung während laufender oder wartender Züge geschützt und Wiederherstellung des Eingabefelds gehärtet (#326).
+- `subagents` Begrenztes Lesen von `transcript_full.jsonl` (max. 512 KiB) bei gekürzten Tool-Aufrufen ergänzt (#325).
+- `ui` Halo-SVG-Stauchung (PR #330) und obere Kante bei getönten Nutzerblasen (PR #328) behoben; Zeitspalte auf 164px verbreitert (PR #347).
+- `updater` GitLens-Metadaten bei In-App-Updates toleriert (PR #339).
+- `i18n` Startseiten-Begrüßung und 4 Vorschläge in allen 13 Sprachen lokalisiert, Benutzernamen in zh-TW unverändert beibehalten (PR #333).
+
 ### v2.19.14
 
 **Fehlerbehebungen und Verbesserungen**

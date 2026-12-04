@@ -224,6 +224,20 @@ Cada opção entra em vigor imediatamente em **Powertools -> Configurações** e
 
 ## Registro de alterações
 
+### v2.19.15
+
+**Compatibilidade urgente e correções**
+- `compat` Ajuste ao contêiner horizontal `group/plugin-row` do Antigravity v2.38.0 para empilhar Powertools e o grupo Em andamento na vertical (#338, #341, #360, PR #340 / #355).
+- `sidecar` Botão para reativar o Powertools adicionado ao cartão de pausa, corrigindo bloqueio após reiniciar (#351).
+- `accounts` `Marshal.Copy` movido para a classe C# `AgyWinCred` para corrigir falhas silenciosas ao adicionar contas no Windows (#369).
+- `lifecycle` Encerra sidecars antigos reiniciados durante a instalação e congela o snapshot `bootBundle` na inicialização.
+- `composer` A previsão de intenção cede exibição e `Tab` quando sugestões nativas ou menus `@` estão visíveis (#366).
+- `editor` Edição em linha protegida durante turnos ativos ou aguardando aprovação e recuperação da caixa de entrada reforçada (#326).
+- `subagents` Leitura limitada (512 KiB) de `transcript_full.jsonl` quando `transcript.jsonl` trunca chamadas de ferramentas (#325).
+- `ui` Corrigido encolhimento horizontal do SVG de halo (PR #330) e destaque superior em balões coloridos (PR #328); coluna de hora ampliada para 164px (PR #347).
+- `updater` Metadados do GitLens tolerados durante atualizações internas (PR #339).
+- `i18n` Saudação inicial e 4 sugestões localizadas nos 13 idiomas preservando nomes de usuário em zh-TW (PR #333).
+
 ### v2.19.14
 
 **Correções e melhorias**

@@ -229,6 +229,20 @@ Mọi thiết lập áp dụng trực tiếp trong **Powertools -> Cài đặt**
 <a id="lich-su-phien-ban"></a>
 ## Lịch sử phiên bản
 
+### v2.19.15
+
+**Tương thích khẩn cấp và sửa lỗi**
+- `compat` Hỗ trợ khung bọc ngang `group/plugin-row` của Antigravity v2.38.0 để Powertools và nhóm Đang chạy xếp dọc trở lại (#338, #341, #360, PR #340 / #355).
+- `sidecar` Thêm nút bật lại Powertools ngay trên thẻ tạm dừng để tránh kẹt sau khi khởi động lại (#351).
+- `accounts` Đưa `Marshal.Copy` vào lớp C# `AgyWinCred` để sửa lỗi thêm tài khoản thất bại âm thầm trên Windows Electron Node (#369).
+- `lifecycle` Dừng sidecar cũ khởi chạy xen ngang khi cài đè và đóng băng bản chụp `bootBundle` lúc khởi động.
+- `composer` Nhường lớp phủ dự đoán ý định và phím `Tab` khi gợi ý gốc hoặc menu `@` đang hiển thị (#366).
+- `editor` Chặn sửa tin nhắn tại chỗ khi lượt đang chạy hoặc chờ duyệt và tăng cường khôi phục khung nhập (#326).
+- `subagents` Đọc giới hạn cuối tệp `transcript_full.jsonl` (tối đa 512 KiB) khi `transcript.jsonl` cắt ngắn lời gọi công cụ (#325).
+- `ui` Sửa co ngang SVG vòng sáng (PR #330), viền sáng đỉnh bong bóng người dùng tô màu (PR #328) và mở rộng cột giờ lên 164px (PR #347).
+- `updater` Chấp nhận siêu dữ liệu GitLens khi xác minh cập nhật trong ứng dụng (PR #339).
+- `i18n` Bản địa hóa lời chào trang chủ và 4 gợi ý gốc trên đủ 13 ngôn ngữ, giữ nguyên tên người dùng ở zh-TW (PR #333).
+
 ### v2.19.14
 
 **Sửa lỗi và cải tiến**

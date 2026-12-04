@@ -274,6 +274,20 @@ The extensions listed below are maintained and distributed independently by comm
 
 ## Changelog
 
+### v2.19.15
+
+**Urgent Compatibility & Bug Fixes**
+- `compat` Resolve Antigravity v2.38.0 horizontal `group/plugin-row` sidebar wrapper so the Powertools entry and Running group stack vertically (#338, #341, #360, PR #340 / #355).
+- `sidecar` Add a **Re-enable Powertools** button on the paused Sidecar card to fix restart recovery deadlock (#351).
+- `accounts` Move Windows credential `Marshal.Copy` inside the `AgyWinCred` C# helper to fix silent add-account failures under Electron Node (#369).
+- `lifecycle` Stop any stale sidecar respawned mid-install before re-enabling and freeze the `bootBundle` snapshot at boot.
+- `composer` Yield intent prediction overlay and `Tab` when native suggestions or `@` mention menus are visible (#366).
+- `editor` Guard in-place message edit by target conversation busy/approval state without cancelling active turns, and harden composer recovery (#326).
+- `subagents` Tail-read `transcript_full.jsonl` (up to 512 KiB) when `transcript.jsonl` truncates tool calls to restore parent attribution (#325).
+- `ui` Set `preserveAspectRatio="none"` on halo SVGs (PR #330), remove top inset highlight on tinted user bubbles (PR #328), and widen Requests time column to 164px (PR #347).
+- `updater` Tolerate GitLens metadata during in-app update verification (PR #339).
+- `i18n` Localize home greeting and 4 native suggestions across all 13 languages while preserving usernames verbatim in zh-TW (PR #333).
+
 ### v2.19.14
 
 **Bug Fixes & Improvements**

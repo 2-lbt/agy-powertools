@@ -651,6 +651,16 @@ import { getLocalePack, SUPPORTED_LANGUAGES } from '../lib/locales/index.mjs';
 import { nativeSource, swarmI18nSource } from '../lib/native-host.mjs';
 
 const packLanguages = SUPPORTED_LANGUAGES.filter(language => getLocalePack(language));
+
+test('paused recovery label is localized across all supported languages', () => {
+  for (const language of SUPPORTED_LANGUAGES) {
+    const pack = getLocalePack(language);
+    const html = renderAuxPaneHtml({ language });
+    const action = pack?.sidecar.reenable ?? { 'zh-CN': '重新启用 Powertools', 'zh-TW': '重新啟用 Powertools', en: 'Re-enable Powertools' }[language];
+    assert.ok(action && html.includes(action), language);
+    assert.doesNotMatch(action, /[\u00b7\u2022\u2027\u30fb]/u);
+  }
+});
 const menuLabels = ['Sort Conversations','Sort Projects','Auto Pin','Archived Only','Subtitles','Decorations','Project'];
 
 test('every pack covers the native catalog, static UI calls, and sidebar menus', () => {
@@ -2382,4 +2392,36 @@ test('project and link menus localize across all packs without changing response
   assert.equal(linkItems[0].textContent, 'Copier le lien');
   context.__agyLocalization.dispose();
   assert.equal(linkItems[0].textContent, 'Copy Link');
+});
+
+
+test('Issue #326 edit feedback resolves in all 13 languages', () => {
+  const context = vm.createContext({
+    document: { querySelectorAll: () => [] },
+    MutationObserver: class { observe() {} disconnect() {} },
+    __agyToZhTw: toZhTw
+  });
+  vm.runInContext(readFileSync('lib/native-i18n.js', 'utf8'), context);
+  const { uiText } = context.__agyI18n;
+  const client = readFileSync('lib/native-client.js', 'utf8');
+  const messages = [
+    ['请等待当前轮次结束后再编辑消息。', '請等待目前輪次結束後再編輯訊息。', 'Wait for the current turn to finish before editing this message.'],
+    ['暂时无法编辑此消息。', '暫時無法編輯此訊息。', 'This message cannot be edited right now.'],
+    ['无法回退到此消息。你的修改已保留。', '無法回退到此訊息。你的修改已保留。', 'Could not revert to this message. Your edit was kept.'],
+    ['无法发送编辑后的消息。你的修改已保留。', '無法傳送編輯後的訊息。你的修改已保留。', 'Could not send the edited message. Your edit was kept.']
+  ];
+  assert.equal(SUPPORTED_LANGUAGES.length, 13);
+  for (const [zh, tw, en] of messages) {
+    assert.ok(client.includes(`editText('${zh}', '${en}')`));
+    assert.equal(uiText(zh, en, 'zh-CN'), zh);
+    assert.equal(uiText(zh, en, 'zh-TW'), tw);
+    assert.equal(uiText(zh, en, 'en'), en);
+    for (const lang of packLanguages) {
+      const pack = getLocalePack(lang);
+      context.__agyLocalePack = pack;
+      assert.ok(pack.uiEntries[en], `${lang}: ${en}`);
+      assert.notEqual(pack.uiEntries[en], en);
+      assert.equal(uiText(zh, en, lang), pack.uiEntries[en]);
+    }
+  }
 });

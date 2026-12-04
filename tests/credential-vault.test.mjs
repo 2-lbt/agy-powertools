@@ -185,6 +185,47 @@ test('credential vault extracts id_token_email and blocks mismatched writes acro
   assert.equal(winEnvs[1].AGY_CRED_EXPECTED_EMAIL, 'beta@example.com');
 });
 
+test('Windows credential copy and write keep managed-array copying inside AgyWinCred', () => {
+  let script;
+  const vault = createCredentialVault({ platform: 'win32', runSpawn(_cmd, args) {
+    script = args[args.indexOf('-Command') + 1];
+    return { status: 0, stdout: '{"ok":true,"exists":false}', stderr: '' };
+  } });
+  vault.probe({ force: true });
+  const [csharp, powershell] = script.split(/^"@/m);
+  assert.match(csharp, /class AgyWinCred[\s\S]*CopyToCredentialBlob[\s\S]*Marshal\.Copy\(bytes, 0, destination, size\)/);
+  assert.doesNotMatch(powershell, /Marshal\]::Copy\(\$bytes,/);
+  for (const op of ['copy', 'write']) {
+    const branch = powershell.split("$op -eq '" + op + "'")[1].split('} elseif')[0];
+    assert.match(branch, /\[AgyWinCred\]::CopyToCredentialBlob\(\$bytes, \$blobCopy, \$size\)/);
+  }
+});
+
+test('Windows Credential Manager writes and copies nonzero bytes between isolated test targets', { skip: process.platform !== 'win32' }, () => {
+  const from = randomUUID();
+  const to = randomUUID();
+  const value = JSON.stringify({ id_token_email: 'vault-test@example.com', sample: 'X'.repeat(600) });
+  let script;
+  const vault = createCredentialVault({ platform: 'win32', runSpawn(cmd, args, opts) {
+    script = args;
+    return spawnSync(cmd, args, opts);
+  } });
+  try {
+    const written = vault.writeSecret(from, value);
+    assert.equal(written.ok, true, written.error);
+    const copied = spawnSync('powershell.exe', script, {
+      encoding: 'utf8', windowsHide: true, timeout: 12000,
+      env: { ...process.env, AGY_CRED_OP: 'copy', AGY_CRED_SRC: secretTargetFor(from), AGY_CRED_DST: secretTargetFor(to), AGY_CRED_USER: 'agy-test', AGY_CRED_EXPECTED_EMAIL: 'vault-test@example.com', AGY_CRED_EXPECTED_HASH: '' }
+    });
+    assert.equal(copied.status, 0, copied.stderr);
+    assert.equal(JSON.parse(copied.stdout).ok, true, copied.stdout);
+    assert.equal(vault.readSecret(to).value, value);
+  } finally {
+    vault.deleteSecret(from);
+    vault.deleteSecret(to);
+  }
+});
+
 test('Windows PowerShell WIN32_SCRIPT compiles Add-Type and extracts id_token_email across direct JSON, decoy keys, and WSL envelopes', { skip: process.platform !== 'win32' }, () => {
   let capturedScript = '';
   const probeVault = createCredentialVault({

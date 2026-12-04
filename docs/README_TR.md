@@ -215,6 +215,20 @@ Her ayar **Powertools -> Ayarlar** altında canlı olarak uygulanır ve otomatik
 <a id="surum-notlari"></a>
 ## Sürüm Notları
 
+### v2.19.15
+
+**Acil uyumluluk ve hata düzeltmeleri**
+- `compat` Antigravity v2.38.0 yatay `group/plugin-row` sarmalayıcısına uyum sağlandı; Powertools ve Çalışan grubu yeniden dikey sıralanır (#338, #341, #360, PR #340 / #355).
+- `sidecar` Duraklatma kartına Powertools’u yeniden etkinleştirme düğmesi eklenerek yeniden başlatma kilitlenmesi giderildi (#351).
+- `accounts` Windows kimlik bilgisi `Marshal.Copy` işlemi `AgyWinCred` C# sınıfına taşınarak Electron Node hesap ekleme hatası düzeltildi (#369).
+- `lifecycle` Kurulum sırasında yeniden başlayan eski sidecar durdurulur ve `bootBundle` başlangıçta dondurulur.
+- `composer` Yerel öneriler veya `@` menüsü görünürken niyet tahmini katmanı ve `Tab` geri çekilir (#366).
+- `editor` Çalışan veya onay bekleyen turlarda satır içi düzenleme engellendi ve giriş kutusu kurtarması güçlendirildi (#326).
+- `subagents` `transcript.jsonl` araç çağrılarını kestiğinde `transcript_full.jsonl` sonundan en fazla 512 KiB okunur (#325).
+- `ui` Hale SVG yatay daralması (PR #330) ve renkli kullanıcı balonu üst parlaması (PR #328) giderildi; saat sütunu 164px oldu (PR #347).
+- `updater` Uygulama içi güncelleme doğrulamasında GitLens üst verileri tolere edildi (PR #339).
+- `i18n` Ana sayfa karşılaması ve 4 yerel öneri 13 dilde yerelleştirildi, zh-TW kullanıcı adı aynen korundu (PR #333).
+
 ### v2.19.14
 
 **Hata düzeltmeleri ve iyileştirmeler**

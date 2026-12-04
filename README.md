@@ -274,6 +274,20 @@ sh ./install.sh
 
 ## 更新日志
 
+### v2.19.15
+
+**紧急兼容与问题修复**
+- `compat` 适配 Antigravity v2.38.0 侧栏插件行容器（`group/plugin-row`），恢复 Powertools 导航入口与「进行中」监控分组纵向排布（#338、#341、#360，PR #340 / #355）。
+- `sidecar` 在暂停状态卡片新增「重新启用 Powertools」按钮，解决暂停后无调试端口冷启动的恢复死锁（#351）。
+- `accounts` 将 Windows 凭据写入与复制的 `Marshal.Copy` 移入 `AgyWinCred` C# 类，修复 Electron Node 宿主下添加账号静默失败（#369）。
+- `lifecycle` 修复原地覆盖安装时中途复活旧 sidecar 导致的宿主/界面版本错位，并在启动时冻结 `bootBundle` 内存快照。
+- `composer` 修复意图预测推荐语与原生提示或 `@` 提及列表重叠的问题（#366）。
+- `editor` 运行或等待审批时拦截消息原位编辑并消费提交（不中止任务），加固底部输入框与草稿恢复（#326）。
+- `subagents` 当 `transcript.jsonl` 截断长工具调用时惰性尾读 `transcript_full.jsonl`（上限 512 KiB）补齐父对话归属（#325）。
+- `ui` 修复带边框主题下光环 SVG 横向收缩（PR #330）、着色用户气泡顶部亮线（PR #328），并将请求事件时间列加宽至 164px（PR #347）。
+- `updater` 兼容 GitLens 元数据，避免应用内更新误拦截（PR #339）。
+- `i18n` 补齐首页欢迎语与 4 条原生建议的 13 语种本地化，繁体模式保留用户名原文（PR #333）。
+
 ### v2.19.14
 
 **问题修复与功能改进**

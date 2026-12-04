@@ -1010,7 +1010,7 @@ test('Composer ghost text triggers only on running -> idle when empty, hides nat
     language: 'zh-CN',
     betaComposerPredict: true
   });
-  const { h, document, api, env, computedStyles, requests, flushMicrotasks } = harness;
+  const { h, document, api, env, computedStyles, requests, flushMicrotasks, moInstances } = harness;
 
   const placeholder = h('div', { className: 'lexical-placeholder' }, 'Ask anything...');
   const editor = h('div', { contenteditable: 'true', role: 'textbox' }, '\u200b'); // Lexical empty zero-width space
@@ -1108,6 +1108,30 @@ test('Composer ghost text triggers only on running -> idle when empty, hides nat
   document.dispatchEvent(tabComposing);
   assert.equal(tabComposing.defaultPrevented, false);
   assert.ok(editorContainer.querySelector('[data-testid="agy-composer-ghost-text"]'));
+
+  const nativeSuggestion = h('span', { 'data-testid': 'composer-inline-suggestion', 'aria-hidden': 'true' }, 'Native continuation');
+  inputBox.appendChild(nativeSuggestion);
+  const nativeTab = { type: 'keydown', key: 'Tab', target: editor };
+  document.dispatchEvent(nativeTab);
+  assert.equal(nativeTab.defaultPrevented, false);
+  assert.equal(nativeTab.propagationStopped, false);
+  assert.equal(editorContainer.querySelector('[data-testid="agy-composer-ghost-text"]'), null);
+  assert.equal(editorContainer.hasAttribute('data-agy-ghost-active'), false);
+  assert.equal(placeholder.textContent, 'Ask anything...');
+  controller.sync();
+  assert.equal(editorContainer.querySelector('[data-testid="agy-composer-ghost-text"]'), null);
+
+  nativeSuggestion.style.display = 'none';
+  controller.sync();
+  assert.equal(editorContainer.getAttribute('data-agy-ghost-active'), 'true');
+  const mentions = h('div', { role: 'listbox' }, h('div', { role: 'option' }, 'File'));
+  inputBox.appendChild(mentions);
+  moInstances[0].trigger([{ type: 'childList', target: inputBox, addedNodes: [mentions] }]);
+  assert.equal(editorContainer.hasAttribute('data-agy-ghost-active'), false);
+  mentions.remove();
+  controller.sync();
+  assert.equal(editorContainer.getAttribute('data-agy-ghost-active'), 'true');
+  assert.equal(requests.filter(r => r.method === 'beta.predictIntent').length, 1);
 
   // Verify Shift+Tab is ignored
   const shiftTab = { type: 'keydown', key: 'Tab', shiftKey: true, ctrlKey: false, altKey: false, metaKey: false, isComposing: false, target: editor };
@@ -1874,7 +1898,9 @@ test('Loading placeholder waits 160ms grace, hides Tab badge, rotates every 2200
 
   // At 160ms: loading overlay appears with phase="loading" and NO <kbd>Tab</kbd>
   timers.advance(1);
-  assert.equal(editorWrap.getAttribute('data-agy-ghost-active'), 'true');
+  assert.equal(editorWrap.hasAttribute('data-agy-ghost-active'), false);
+  const styleCss = document.head.querySelector('style[data-agy-beta-ai-style]')?.textContent || '';
+  assert.match(styleCss, /\[data-agy-ghost-phase="loading"\]\{position:static/);
   let overlay = editorWrap.querySelector('[data-testid="agy-composer-ghost-text"]');
   assert.ok(overlay);
   assert.equal(overlay.getAttribute('data-agy-ghost-phase'), 'loading');

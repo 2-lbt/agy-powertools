@@ -649,6 +649,155 @@ test('suspendEdit preserves edited text and media across session switch without 
   assert.deepEqual(JSON.parse(JSON.stringify(attachments2)), [{ uri: 'normal.png' }]);
 });
 
+test('Issue #326 gates edit entry, attachment hydration, resume, and every busy submit path', async () => {
+  const calls = [];
+  const feedback = [];
+  const waitMessage = /Wait for the current turn to finish/;
+  let status = 2, waitingSteps = [], releaseFetch;
+  const document = { querySelector: () => null, querySelectorAll: () => mounted, createElement: makeNode };
+  const context = vm.createContext({
+    document, location: { pathname: '/c/other-conversation' },
+    HU: metadata => metadata.index,
+    LN: items => JSON.stringify(items), IJ: (_, json) => makeState(JSON.parse(json)),
+    fetch: () => new Promise(resolve => { releaseFetch = resolve; }),
+    I: { CascadeConfigSchema: {} }, tc: (_, v) => structuredClone(v), Wb: (_, v) => v
+  });
+  const makeState = items => ({ toJSON: () => items, items });
+  const makeText = value => [{ chunk: { case: 'text', value } }];
+  function makeNode() {
+    return {
+      dataset: {}, isConnected: true, children: [], listeners: new Map(), parentNode: null,
+      append(...nodes) { for (const node of nodes) this.insertBefore(node, null); },
+      insertBefore(node, ref) {
+        node.remove();
+        const index = this.children.indexOf(ref);
+        this.children.splice(index < 0 ? this.children.length : index, 0, node);
+        node.parentNode = this;
+      },
+      prepend(node) { this.insertBefore(node, this.children[0]); },
+      addEventListener(type, handler) { this.listeners.set(type, handler); },
+      remove() {
+        if (this.parentNode) this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1);
+        this.parentNode = null;
+      }
+    };
+  }
+  const cascadeId = 'conv-326';
+  const service = {
+    forkConversation() {},
+    async cancelCascadeInvocation() { calls.push('cancel'); },
+    async sendUserCascadeMessage() { calls.push('fallback'); if (failure === 'fallback') throw new Error(failure); }
+  };
+  let failure;
+  const stepHandler = {
+    resolveArtifactUrl: uri => uri,
+    async revertToIndex() { calls.push('revert'); if (failure === 'revert') throw new Error(failure); }
+  };
+  function mountComposer(id, draft, media) {
+    const dock = makeNode(), input = makeNode(), element = makeNode();
+    dock.append(input);
+    const editor = {
+      getEditorState: () => draft,
+      setEditorState: next => { draft = next; }
+    };
+    const box = {
+      lexicalRef: { current: editor }, getMediaAttachments: () => media,
+      setMediaAttachments: next => { media = next; }
+    };
+    const values = [
+      { stepHandler, async sendMessage() { calls.push('send'); if (failure === 'send') throw new Error(failure); } },
+      { cascadeId: id, inputBoxRef: { current: box }, getLexicalEditor: () => editor },
+      { cascadeContext: { state: { agentStateProvider: { getState: () => ({ conversationId: id, status: id === cascadeId ? status : 2, waitingSteps }) } } } },
+      service
+    ];
+    input.__reactFiber$fixture = values.reduceRight((rest, value) => ({ tag: 10, memoizedProps: { value }, return: rest }), null);
+    input.closest = selector => selector === '[data-agy-editor-slot]' && input.parentNode?.dataset.agyEditorSlot === '' ? input.parentNode : null;
+    input.querySelector = () => ({ textContent: draft.items[0]?.chunk?.value });
+    const step = { items: makeText('original sent prompt'), media: [] };
+    element.__reactFiber$fixture = { memoizedProps: { cascadeId: id, metadata: { index: 4 }, step }, return: input.__reactFiber$fixture };
+    element.closest = () => ({ querySelector: () => input });
+    return { dock, input, element, editor, box, step, text: () => draft.items[0]?.chunk?.value };
+  }
+  const original = mountComposer(cascadeId, makeState(makeText('bottom draft')), [{ uri: 'bottom.png' }]);
+  const unrelated = mountComposer('other-conversation', makeState(makeText('unrelated')), []);
+  let mounted = [original.input, unrelated.input];
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const adapter = context.__agyNativeAdapter;
+  const begin = fixture => adapter.beginEdit(fixture.element, { onFeedback: message => feedback.push(message) });
+
+  await assert.rejects(begin(original), waitMessage);
+  status = 1;
+  waitingSteps = [{}];
+  await assert.rejects(begin(original), waitMessage);
+  waitingSteps = [];
+  original.step.media = [{ uri: 'https://local.test/attachment' }];
+  const loading = begin(original);
+  assert.equal(original.text(), 'bottom draft');
+  status = 2;
+  releaseFetch({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) });
+  await assert.rejects(loading, waitMessage);
+  assert.equal(original.input.parentNode, original.dock);
+  assert.equal(original.box.getMediaAttachments()[0].uri, 'bottom.png');
+  original.step.media = [];
+
+  status = 1;
+  const edit = await begin(original);
+  original.editor.setEditorState(makeState(makeText('edited text')));
+  original.box.setMediaAttachments([{ uri: 'edited.png' }]);
+  status = 4;
+  for (const [type, selector] of [['click', 'send-button'], ['keydown', 'contenteditable']]) {
+    let prevented = false, stopped = false;
+    edit.inlineHost.listeners.get(type)({
+      key: 'Enter', target: { closest: value => value.includes(selector) ? {} : null },
+      preventDefault() { prevented = true; }, stopPropagation() { stopped = true; }
+    });
+    assert.ok(prevented && stopped, type);
+  }
+  await service.sendUserCascadeMessage({ cascadeId, items: makeText('edited text') });
+  assert.equal(feedback.length, 3);
+  assert.ok(feedback.every(message => waitMessage.test(message)));
+  assert.deepEqual(calls, []);
+  assert.equal(adapter.pendingEdit, edit);
+
+  original.dock.isConnected = false;
+  adapter.suspendEdit();
+  assert.equal(original.input.parentNode, edit.inlineHost);
+  assert.equal(edit.inlineHost.parentNode, original.element);
+  adapter.retryComposerRecoveries();
+  assert.equal(original.input.parentNode, edit.inlineHost);
+  assert.equal(unrelated.text(), 'unrelated');
+  const remounted = mountComposer(cascadeId, makeState(makeText('')), []);
+  mounted = [unrelated.input, remounted.input, original.input];
+  adapter.retryComposerRecoveries();
+  assert.equal(edit.inlineHost.parentNode, null);
+  assert.equal(remounted.text(), 'bottom draft');
+  assert.equal(remounted.box.getMediaAttachments()[0].uri, 'bottom.png');
+  assert.equal(adapter.resumeEdit(remounted.element), null);
+  status = 1;
+  assert.ok(adapter.resumeEdit(remounted.element));
+  assert.equal(remounted.text(), 'edited text');
+  assert.equal(remounted.box.getMediaAttachments()[0].uri, 'edited.png');
+
+  failure = 'revert';
+  const payload = { cascadeId, items: makeText('edited text'), media: [{ uri: 'edited.png' }] };
+  await assert.rejects(service.sendUserCascadeMessage(payload), /revert/);
+  assert.deepEqual(calls, ['revert']);
+  assert.match(feedback.at(-1), /Could not revert/);
+  assert.equal(remounted.text(), 'bottom draft');
+  assert.ok(adapter.resumeEdit(remounted.element));
+  failure = 'send';
+  adapter.pendingEdit.inlineHost.listeners.get('click')({
+    target: { closest: selector => selector.includes('send-button') ? {} : null },
+    preventDefault() {}, stopPropagation() {}
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(calls, ['revert', 'revert', 'send']);
+  assert.match(feedback.at(-1), /Could not send/);
+  assert.equal(remounted.input.parentNode, remounted.dock);
+  assert.equal(remounted.text(), 'edited text');
+  assert.equal(remounted.box.getMediaAttachments()[0].uri, 'edited.png');
+});
+
 test('context override reaches the native config resolver and restores the default without mutating base config', () => {
   const service={forkConversation(){},sendUserCascadeMessage(payload){return payload;}};
   const element={'__reactFiber$fixture':{tag:10,type:{},memoizedProps:{value:service},return:null}};
@@ -1247,7 +1396,6 @@ test('inline edit capture-phase Enter and Send click revert and resend directly 
   assert.equal(removedAttr, 'data-agy-editing-target');
   assert.equal(inputBox.parentNode, bottomDock);
   assert.deepEqual(JSON.parse(JSON.stringify(events)), [
-    ['cancel', 'conv-initial-58'],
     ['revert', 'conv-initial-58', 1, { conversationOnly: true }],
     ['sendMessage', 'conv-initial-58', 'edited initial prompt', 'edit']
   ]);
@@ -1269,7 +1417,6 @@ test('inline edit capture-phase Enter and Send click revert and resend directly 
   await new Promise(r => setImmediate(r));
   assert.equal(adapter.pendingEdit, null);
   assert.deepEqual(JSON.parse(JSON.stringify(events)), [
-    ['cancel', 'conv-initial-58'],
     ['revert', 'conv-initial-58', 1, { conversationOnly: true }],
     ['sendMessage', 'conv-initial-58', 'second click edit', 'edit']
   ]);
@@ -1291,7 +1438,6 @@ test('inline edit capture-phase Enter and Send click revert and resend directly 
   await new Promise(r => setImmediate(r));
   assert.equal(adapter.pendingEdit, null);
   assert.deepEqual(JSON.parse(JSON.stringify(events)), [
-    ['cancel', 'conv-initial-58'],
     ['revert', 'conv-initial-58', 1, { conversationOnly: true }],
     ['sendMessage', 'conv-initial-58', 'cmd enter edit', 'edit']
   ]);
@@ -1325,7 +1471,7 @@ test('inline edit capture-phase Enter and Send click revert and resend directly 
   assert.equal(plainPrevented, false, 'plain Enter must pass through for newline when sendWithModEnter is true');
   assert.ok(adapter.pendingEdit, 'inline edit must stay active after plain Enter in mod-enter mode');
 
-  // External run auto-cancel restores original draft & attachments
+  // Canceling the edit restores the original draft and attachments
   currentMedia = [{ name: 'edited-msg.png' }];
   adapter.cancelEdit({ restoreDraft: true });
   assert.equal(adapter.pendingEdit, null);
@@ -1351,7 +1497,6 @@ test('inline edit capture-phase Enter and Send click revert and resend directly 
   assert.equal(ctrlPrevented, true);
   assert.equal(adapter.pendingEdit, null);
   assert.deepEqual(JSON.parse(JSON.stringify(events)), [
-    ['cancel', 'conv-initial-58'],
     ['revert', 'conv-initial-58', 1, { conversationOnly: true }],
     ['sendMessage', 'conv-initial-58', 'ctrl enter in mod mode', 'edit']
   ]);

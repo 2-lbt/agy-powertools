@@ -224,6 +224,20 @@ sh ./install.sh
 
 ## 변경 이력
 
+### v2.19.15
+
+**긴급 호환성 및 버그 수정**
+- `compat` Antigravity v2.38.0 사이드바 `group/plugin-row` 래퍼에 대응해 Powertools와 실행 중 그룹을 세로로 정렬 (#338, #341, #360, PR #340 / #355).
+- `sidecar` 일시 중지 카드에 Powertools 다시 활성화 버튼을 추가해 재시작 복구 교착 해결 (#351).
+- `accounts` Windows 자격 증명 `Marshal.Copy`를 `AgyWinCred` C# 클래스로 이동해 Electron Node 계정 추가 실패 수정 (#369).
+- `lifecycle` 덮어쓰기 설치 도중 재실행된 구 sidecar를 중지하고 시작 시 `bootBundle` 스냅샷을 고정.
+- `composer` 기본 제안이나 `@` 멘션 메뉴가 보일 때 의도 예측 오버레이와 `Tab`을 양보하도록 수정 (#366).
+- `editor` 실행 중 또는 승인 대기 상태에서 인라인 편집을 차단하고 입력창 및 초안 복구 강화 (#326).
+- `subagents` `transcript.jsonl`에서 도구 호출이 잘린 경우 `transcript_full.jsonl` 끝부분(최대 512 KiB)을 읽어 상위 대화 매칭 복원 (#325).
+- `ui` 후광 SVG 가로 축소(PR #330)와 색상 말풍선 상단 하이라이트(PR #328) 수정, 요청 시간 열 너비 164px 확대(PR #347).
+- `updater` 인앱 업데이트 검증 시 GitLens 메타데이터 허용 (PR #339).
+- `i18n` 홈 인사말과 기본 제안 4개를 13개 언어로 현지화하며 zh-TW 사용자 이름 원문 유지 (PR #333).
+
 ### v2.19.14
 
 **버그 수정 및 개선**
