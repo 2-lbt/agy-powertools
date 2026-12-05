@@ -812,7 +812,13 @@ test('Windows update launches static cmd via Explorer with Node fallback and wai
 test('Windows Explorer worker runs outside the launching process Job Object', { skip: process.platform !== 'win32' }, async t => {
   const { home, planPath, job, paths, plan } = workerFixture(t);
   const managerUrl = new URL('../lib/update-manager.mjs', import.meta.url).href;
-  const worker = join(job, 'job-smoke-worker.mjs');
+  const bootstrapScripts = join(job, 'bootstrap', 'scripts');
+  mkdirSync(bootstrapScripts, { recursive: true });
+  const worker = join(bootstrapScripts, 'update-worker.mjs');
+  writeFileSync(
+    join(bootstrapScripts, 'run-update-worker.cmd'),
+    readFileSync(new URL('../scripts/run-update-worker.cmd', import.meta.url), 'utf8')
+  );
   const launcher = join(job, 'job-smoke-launcher.mjs');
   const harness = join(job, 'job-smoke.ps1');
   writeFileSync(worker, `

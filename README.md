@@ -270,6 +270,18 @@ sh ./install.sh
 
 ## 更新日志
 
+### v2.19.17
+
+**可靠性与问题修复**
+- `updater` 移除 Windows 在线更新中的 `Shell.Application` / `FindWindowSW` 与 PowerShell Base64 代理启动链路，改用纯文本静态批处理 [run-update-worker.cmd](scripts/run-update-worker.cmd) 经 `explorer.exe` + Node 直启回退，彻底消除杀毒软件误报（#382、#396）。
+- `uninstall` Windows 卸载前自动切出脚本当前工作目录（完全兼容 ConstrainedLanguage Mode），先注销 `config.json` 与 `hooks.json` 再清理插件目录，遇句柄占用时尽力清理并明确列出残留路径，修复卸载 `EPERM` 半残问题。
+- `launcher` 修复 Windows「打开方式」调用 VS Code 等 Electron 编辑器静默失败的问题（#394），统一通过 `cleanGuiEnv` 剥离 `ELECTRON_RUN_AS_NODE`、`NODE_OPTIONS` 与 `ANTIGRAVITY_CSRF_TOKEN`。
+- `performance` 修复开启侧栏标题自动翻译时每 4 秒轮询 `ListConversations` 导致 `language_server` 空载 CPU 飙升至 140% 到 240% 的问题（#388），改为目录监听 + 活跃会话事件驱动，空闲期 0 次 RPC；吸收 PR #386，新增 4 MB CDP 响应分块传输与 `knownDataVersion` 未变跳过机制，彻底解决超大历史数据下统计页卡骨架屏（#387）。
+- `outline` 修复窄窗或右侧概览展开时原生对话大纲悬停提示失效的问题（#390），零重绘纯原生补挂悬停提示并在宽窗恢复原生卡片时自动清理。
+
+**新功能与体验优化**
+- `quota` 侧栏快捷切号弹层在每条额度进度条下方显示紧凑重置倒计时，并将离线账号的「更新于」时间移至邮箱行右侧齐平（#393）；新增「隐藏 Claude / GPT 额度条」设置与一键官方 Gemini 图标开关，开启后多账号视图自动用两个槽位同时展示 Gemini 5H 与周额度，无需来回切换。
+
 ### v2.19.16
 
 **默认配置与重要说明**

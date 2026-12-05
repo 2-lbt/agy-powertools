@@ -7587,16 +7587,17 @@ test('Issue #393 & hideClaudeQuota: sidebar switcher shows compact reset countdo
   const dualRowAResets = ui.findAll(dualRowA, n => n.props?.['data-testid'] === 'agy-acct-mini-reset').map(n => ui.collectText(n).trim());
   assert.deepEqual(dualRowAResets, ['3h 12m', '5d 18h'], 'Both 5h and weekly reset countdowns visible simultaneously');
 
-  // 3. Quotas list view: hides top Claude card, hides Claude row chips, shows Gemini 5h + Weekly stacked chips with burn-curve triggers
+  // 3. Quotas list view: hides top Claude card, hides Claude row chips, shows Gemini 5h + Weekly stacked chips
   const listQuotas = ui.renderQuotas();
   const listText = ui.collectText(listQuotas);
   assert.equal(listText.includes('Claude and GPT'), false);
   assert.ok(ui.find(listQuotas, 'agy-account-dual-window-tag'));
   assert.equal(ui.find(listQuotas, 'agy-account-window-tabs'), null);
   assert.equal(ui.find(listQuotas, 'agy-hide-claude-quota-toggle').props['aria-pressed'], true);
-  assert.ok(ui.find(listQuotas, 'agy-quota-burn-trigger-list-acct-a-gemini-5h'));
-  assert.ok(ui.find(listQuotas, 'agy-quota-burn-trigger-list-acct-a-gemini-weekly'));
-  const listRowAText = ui.collectText(ui.find(listQuotas, 'agy-account-row-acct-a'));
+  const listRowA = ui.find(listQuotas, 'agy-account-row-acct-a');
+  const listRowAChips = ui.findAll(listRowA, n => n.props?.className === 'pt-acct-quota-chip');
+  assert.equal(listRowAChips.length, 2, 'Dual-window Gemini mode renders both 5h and weekly quota chips');
+  const listRowAText = ui.collectText(listRowA);
   assert.ok(listRowAText.includes('82%') && listRowAText.includes('46%'));
   assert.ok(listRowAText.includes('3h 12m') && listRowAText.includes('5d 18h'));
   assert.equal(/[\u00b7\u2022\u2027\u30fb]/u.test(listText), false);

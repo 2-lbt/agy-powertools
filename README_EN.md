@@ -270,6 +270,18 @@ The extensions listed below are maintained and distributed independently by comm
 
 ## Changelog
 
+### v2.19.17
+
+**Reliability & Fixes**
+- `updater` Replace the Windows PowerShell `FindWindowSW` / `-EncodedCommand` update broker with a plain-text static batch script (`scripts/run-update-worker.cmd`) launched via `explorer.exe` with direct Node fallback, eliminating antivirus false positives (#382, #396).
+- `uninstall` Move PowerShell out of the plugin working directory before uninstalling (ConstrainedLanguage-safe), deregister `config.json` and `hooks.json` before directory cleanup, and gracefully prune unlocked files with clear guidance when a handle locks the folder on Windows.
+- `launcher` Apply `cleanGuiEnv` to `openLocalFile` and `openFileWithApp` so Electron editors such as VS Code no longer inherit `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS`, or `ANTIGRAVITY_CSRF_TOKEN` (#394).
+- `performance` Replace unconditional 4-second `ListConversations` polling in sidebar title auto-translation with `conversations/` watch + active-session event triggers for zero idle RPCs (#388); absorb PR #386 adding 4 MB surrogate-safe CDP reply chunking and `knownDataVersion` skip to fix skeleton hangs on very large histories (#387).
+- `outline` Restore hover tooltips on Antigravity's native `[data-testid="conversation-navigator"]` when narrow layouts disable native triggers without redrawing the rail, cleaning up automatically once native tooltips resume (#390).
+
+**Features & UX Polish**
+- `quota` Show compact reset countdowns beneath each progress bar in the sidebar Quick Account Switcher and right-align offline "Updated" timestamps on the email row (#393); add the portable **Hide Claude / GPT quota** toggle (with a native Gemini star icon toggle in the switcher and Quotas toolbar) that expands Gemini 5H and weekly quotas side by side across multi-account views.
+
 ### v2.19.16
 
 **Defaults & Important Changes**
