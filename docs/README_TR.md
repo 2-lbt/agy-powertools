@@ -2,7 +2,7 @@
   <img src="../assets/logo.svg" width="72" height="72" alt="Agy Powertools Logo" />
   <h1>Agy Powertools</h1>
   <p><strong>Antigravity 2.0 için yerel geliştirme eklentisi</strong></p>
-  <p>13 arayüz dili, bağlam ve kullanım istatistikleri, çoklu hesap geçişi, TUN'suz proxy, çoklu cihaz eşitlemesi, SSH ve WSL2 desteği</p>
+  <p>13 arayüz dili, bağlam ve kullanım istatistikleri, çoklu hesap geçişi, kota tahmini, TUN'suz proxy, çoklu cihaz eşitlemesi, SSH ve WSL2 desteği, üçüncü taraf model alt ajanları</p>
   <!-- plugin-badges:start -->
   <p>
     <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
@@ -316,6 +316,15 @@ Aşağıdaki uzantılar topluluk yazarları tarafından bağımsız olarak geli�
 
 ## Sürüm Notları
 
+### v2.19.18
+
+**Yerelleştirme ve Menü Netliği**
+- Antigravity v2.38 yerel dallandırma alt menü öğeleri (`Fork in Current Folder`, `Fork in New Git Worktree` ve ipuçları) tüm 13 arayüz diline çevrildi.
+- Yerel dallandırma seçeneklerinden ayırt etmek için kenar çubuğu bağlam menüsündeki ve yanıt alt bilgisindeki Powertools dallandırma eylemleri **Sohbeti dallandır (Powertools)** ve **Yeni sohbete dallandır (Powertools)** olarak etiketlendi; Ayarlar açıklaması alt ajan oturumu uyumluluğu ve otomatik numaralı dal başlıklarını belirtecek şekilde güncellendi.
+
+**Belgeler ve Uygulama İçi Sürüm Notları**
+- **Ayarlar -> Hakkında** bölümüne Tayca (`docs/README_TH.md`) yerelleştirilmiş sürüm notları desteği eklendi, tüm 13 dil rehberindeki gerçek istemci ekran görüntüleri yenilendi ve Kararlı ve Beta rehberiyle birlikte Tamamlayıcı Eklenti Geliştirme Rehberi bağlantısı eklendi.
+
 ### v2.19.17
 
 **Güvenilirlik ve Düzeltmeler**
@@ -341,17 +350,10 @@ Aşağıdaki uzantılar topluluk yazarları tarafından bağımsız olarak geli�
 - Sembolik bağlantı güvenli kurulum/yükseltme geri alması eklendi (#336), büyük dosya yapıştırma/bırakma ve dikte izinleri düzeltildi (PR #343), giriş ekranında elle hesap kurtarma eklendi (#367) ve SSH uzak hız/bağlam istatistikleri düzeltildi (#373).
 - Fiyatlandırma bölümü kullanılabilir modellere göre dinamik olarak filtrelendi ve süresi dolan promosyon anahtarları gizlendi, yerel arama giriş stili birleştirildi ve Genel Bakış'ta bitmiş atanmamış alt ajanlar gizlendi.
 
-### v2.19.15
-
-**Uyumluluk ve Düzeltmeler**
-- Powertools gezinmesinin ve Çalışanlar grubunun dikey hizalı kalması için Antigravity v2.38.0 kenar çubuğu düzen değişikliklerine uyum sağlandı (#338, #341, #360).
-- Powertools duraklatıldığında yeniden başlatma kilitlenmelerini temizlemek için Sidecar kurtarma düğmesi eklendi (#351) ve yerinde yükseltmelerde sürüm kayması önlendi.
-- Windows hesap ekleme uyumluluğu (#369), kesilmiş araç çağrıları için tam günlük okuma (#325), niyet tahmini çakışması (#366) ve meşgulken satır içi düzenleme korumaları (#326) düzeltildi.
-- Ana sayfa selamlamaları ve önerileri 13 dilin tamamına yerelleştirildi (PR #333), hale daralması ve renklendirilmiş balon vurguları düzeltildi (PR #328, #330) ve GitLens güncelleyici üst verileri desteklendi (PR #339).
-
 <details>
-<summary>Önceki Kararlı sürümler (v2.19.0 - v2.19.14)</summary>
+<summary>Önceki Kararlı sürümler (v2.19.0 - v2.19.15)</summary>
 
+- **v2.19.15**: Antigravity v2.38.0 kenar çubuğu düzen değişikliklerine uyum sağlandı (#338, #341, #360), Sidecar kurtarma düğmesi eklendi (#351), Windows hesap ekleme (#369), kesilmiş araç günlükleri (#325), niyet tahmini çakışması (#366) ve meşgulken satır içi düzenleme korumaları (#326) düzeltildi; 13 dilde ana sayfa selamlaması yerelleştirildi (PR #333) ve tema ile GitLens uyumluluğu düzeltildi (PR #328, #330, #339).
 - **v2.19.12 - v2.19.14**: Otomatik geri almalı Windows canlı güncelleme süreç yalıtımı iyileştirildi (#319); Windows kimlik bilgisi yoklamaları ana iş parçacığı dışına alındı (#318) ve boşta SSH eşitleme trafiği azaltıldı (#324); etkin hesap doğrulaması, çıkışa ertelenen macOS geçişi ve uyuşmazlık uyarıları güçlendirildi (PR #296, #300); salt okunur akış durması algılaması ve 90 saniyelik sessizlik bildirimleri eklendi (#297); Linux X11 açılır pencere kırpılması düzeltildi (PR #236); Genel Bakış'a isteğe bağlı Codex kota rozetleri (#316) ve kenar çubuğu izleme grubuna yerel bağlam menüleri eklendi (PR #302).
 - **v2.19.9 - v2.19.11**: Dar pencerelerde yerel sohbet taslağı korundu (#280); harici alt ajanlar için Codex hız kademeleri eklendi (PR #295); yazım kutusu bağlam ve hız açılır panelleri genişletildi (#264) ve Genel Bakış çapraz filtreleme ile ayrıntı bağlantıları eklendi (#275); proxy yönlendirmesi ve güncelleme dosyası denetimleri iyileştirildi (#283, #291).
 - **v2.19.6 - v2.19.8**: 1-32 MiB büyük pano metni yapıştırma dönüştürmesi eklendi (PR #265); otomatik geçiş için kota grubu hedeflemesi eklendi (#250); Genel Bakış'a Ort. TTFT sütunu (PR #234) ve isteğe bağlı paylaşılan kota havuzu anahtarı (#237) eklendi; büyük geçmiş performansı ve arka plan `/btw` takibi iyileştirildi.

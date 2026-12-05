@@ -2,7 +2,7 @@
   <img src="../assets/logo.svg" width="72" height="72" alt="Logo Agy Powertools" />
   <h1>Agy Powertools</h1>
   <p><strong>Plugin d'amélioration local pour Antigravity 2.0</strong></p>
-  <p>13 langues d'interface, statistiques de contexte et d'utilisation, changement multi-compte, proxy sans TUN, synchronisation multi-appareils, prise en charge SSH et WSL2</p>
+  <p>13 langues d'interface, statistiques de contexte et d'utilisation, changement multi-compte, estimation de quota, proxy sans TUN, synchronisation multi-appareils, prise en charge SSH et WSL2, sous-agents sur modèles tiers</p>
   <!-- plugin-badges:start -->
   <p>
     <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
@@ -316,6 +316,15 @@ Les extensions ci-dessous sont maintenues et publiées indépendamment par des a
 
 ## Historique des versions
 
+### v2.19.18
+
+**Localisation et distinction des menus**
+- Traduction dans les 13 langues d'interface du sous-menu natif de branchement d'Antigravity v2.38 (`Fork in Current Folder`, `Fork in New Git Worktree` et infobulles).
+- Renommage des entrées de branchement propres à Powertools dans le menu contextuel de la barre latérale et le pied de réponse en **Créer une branche (Powertools)** et **Créer un nouveau chat branché (Powertools)** pour les distinguer des entrées natives, avec mise à jour de la description dans les Paramètres pour préciser la compatibilité avec les sessions contenant des sous-agents et la numérotation automatique des titres.
+
+**Documentation et notes de version intégrées**
+- Ajout de la prise en charge des notes de version en thaï (`docs/README_TH.md`) dans **Paramètres -> À propos**, actualisation des captures d'écran réelles dans les 13 guides linguistiques et ajout d'un guide Stable vs Bêta ainsi que d'un lien vers le guide de création d'extensions compagnes.
+
 ### v2.19.17
 
 **Fiabilité et correctifs**
@@ -341,17 +350,10 @@ Les extensions ci-dessous sont maintenues et publiées indépendamment par des a
 - Ajout d'une restauration sûre face aux liens symboliques lors de l'installation et des mises à jour (#336), correction du collage/dépôt de fichiers volumineux et des permissions de dictée (PR #343), ajout de la récupération manuelle de compte sur l'écran de connexion (#367) et correction des statistiques de vitesse/contexte en SSH distant (#373).
 - Filtrage dynamique de l'onglet Tarifs selon les modèles disponibles avec masquage des options promotionnelles expirées, unification du style des champs de recherche natifs et masquage des sous-agents terminés non attribués dans Aperçu.
 
-### v2.19.15
-
-**Compatibilité et correctifs**
-- Adaptation aux changements de mise en page de la barre latérale d'Antigravity v2.38.0 afin de garder la navigation Powertools et le groupe En cours alignés verticalement (#338, #341, #360).
-- Ajout d'un bouton de récupération Sidecar pour lever les blocages de redémarrage lorsque Powertools est en pause (#351) et prévention de la dérive de version lors des mises à niveau sur place.
-- Correction de la compatibilité d'ajout de compte sous Windows (#369), lecture complète des journaux pour les appels d'outils tronqués (#325), correction du chevauchement de la prédiction d'intention (#366) et protection contre l'édition sur place pendant le traitement (#326).
-- Localisation des messages d'accueil et suggestions dans les 13 langues (PR #333), correction du rétrécissement du halo et du reflet des bulles teintées (PR #328, #330) et tolérance des métadonnées de mise à jour de GitLens (PR #339).
-
 <details>
-<summary>Versions Stables précédentes (v2.19.0 - v2.19.14)</summary>
+<summary>Versions Stables précédentes (v2.19.0 - v2.19.15)</summary>
 
+- **v2.19.15** : adaptation aux changements de barre latérale d'Antigravity v2.38.0 (#338, #341, #360), ajout d'un bouton de récupération Sidecar (#351), correction de l'ajout de compte sous Windows (#369), des journaux d'outils tronqués (#325), du chevauchement de prédiction d'intention (#366) et de l'édition sur place pendant le traitement (#326) ; localisation de l'accueil dans les 13 langues (PR #333) et correction des thèmes et de la compatibilité GitLens (PR #328, #330, #339).
 - **v2.19.12 - v2.19.14** : amélioration de l'isolation du processus de mise à jour à chaud sous Windows avec restauration automatique (#319) ; déplacement des sondes d'identifiants Windows hors du thread principal (#318) et réduction du trafic SSH inactif (#324) ; renforcement de la vérification du compte actif, report du changement sous macOS et alertes de divergence (PR #296, #300) ; ajout de la détection en lecture seule des blocages de flux et d'avis après 90 secondes de silence (#297) ; correction du rognage des fenêtres flottantes sous Linux X11 (PR #236) ; ajout de badges optionnels de quota Codex dans Aperçu (#316) et de menus contextuels natifs dans le groupe de suivi de la barre latérale (PR #302).
 - **v2.19.9 - v2.19.11** : préservation du plan de conversation natif sur fenêtres étroites (#280) ; ajout des niveaux de vitesse Codex pour les sous-agents externes (PR #295) ; enrichissement des fenêtres de contexte et de vitesse de la zone de saisie (#264) et ajout du filtrage croisé et des liens d'exploration dans Aperçu (#275) ; amélioration du routage proxy et de la vérification des fichiers de mise à jour (#283, #291).
 - **v2.19.6 - v2.19.8** : ajout de la conversion des gros collages texte du presse-papiers de 1 à 32 Mio (PR #265) ; ajout du ciblage par groupe de quota pour la bascule automatique (#250) ; ajout de la colonne TTFT moy. dans Aperçu (PR #234) et d'une option de pool de quota partagé (#237) ; amélioration des performances sur grands historiques et du suivi `/btw` en arrière-plan.

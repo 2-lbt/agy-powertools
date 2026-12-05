@@ -2,7 +2,7 @@
   <img src="assets/logo.svg" width="72" height="72" alt="Agy Powertools Logo" />
   <h1>Agy Powertools</h1>
   <p><strong>Local enhancement plugin for Antigravity 2.0</strong></p>
-  <p>13 UI languages, context and usage stats, multi-account switching, no-TUN proxy, multi-device sync, SSH and WSL2 support</p>
+  <p>13 UI languages, context and usage stats, multi-account switching, quota estimation, no-TUN proxy, multi-device sync, SSH and WSL2 support, third-party model subagents</p>
   <!-- plugin-badges:start -->
   <p>
     <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
@@ -316,6 +316,15 @@ The extensions below are maintained and published independently by community aut
 
 ## Changelog
 
+### v2.19.18
+
+**Localization & Menu Clarity**
+- Localized Antigravity v2.38 native Fork submenu items (`Fork in Current Folder`, `Fork in New Git Worktree`, and tooltips) across all 13 interface languages.
+- Labeled Powertools' own fork actions in the sidebar context menu and reply footer as **Fork conversation (Powertools)** and **Branch to new chat (Powertools)** to distinguish them from native Fork items, and updated the Settings description to note subagent-session compatibility and auto-numbered fork titles.
+
+**Docs & In-App Release Notes**
+- Added Thai (`docs/README_TH.md`) localized release notes support in **Settings -> About**, refreshed real-client screenshots across all 13 language guides, and added Stable vs Beta guidance along with a Companion Plugin Authoring Guide link.
+
 ### v2.19.17
 
 **Reliability & Fixes**
@@ -341,17 +350,10 @@ The extensions below are maintained and published independently by community aut
 - Added symlink-safe install/upgrade rollback (#336), fixed large-file paste/drop and dictation permissions (PR #343), added login-screen manual account recovery (#367), and fixed SSH remote speed/context stats (#373).
 - Filtered Pricing dynamically by available models and hid expired promo toggles, unified native search input styling, and hid finished unattributed subagents in Overview.
 
-### v2.19.15
-
-**Compatibility & Fixes**
-- Adapted to Antigravity v2.38.0 sidebar layout changes to keep Powertools navigation and the Running group aligned vertically (#338, #341, #360).
-- Added a Sidecar recovery button to clear restart deadlocks when Powertools is paused (#351) and prevented version drift during in-place upgrades.
-- Fixed Windows account-add compatibility (#369), full-log reading for truncated tool calls (#325), intent prediction overlap (#366), and inline edit guards while busy (#326).
-- Localized home greetings and suggestions across all 13 languages (PR #333), fixed halo shrinkage and tinted bubble highlights (PR #328, #330), and tolerated GitLens updater metadata (PR #339).
-
 <details>
-<summary>Earlier Stable releases (v2.19.0 - v2.19.14)</summary>
+<summary>Earlier Stable releases (v2.19.0 - v2.19.15)</summary>
 
+- **v2.19.15**: Adapted to Antigravity v2.38.0 sidebar layout changes (#338, #341, #360), added a Sidecar recovery button (#351), fixed Windows account-add (#369), truncated tool logs (#325), intent overlap (#366), and busy-state inline edits (#326); localized 13-language home greetings (PR #333) and fixed theme and GitLens compatibility (PR #328, #330, #339).
 - **v2.19.12 - v2.19.14**: Improved Windows hot-update process isolation with automatic rollback (#319); moved Windows credential probes off the main thread (#318) and reduced idle SSH sync traffic (#324); hardened active-account verification, deferred macOS switching, and mismatch warnings (PR #296, #300); added read-only stream-stall detection and 90-second silence notices (#297); fixed Linux X11 popover clipping (PR #236); added optional Codex quota badges in Overview (#316) and native context menus in the sidebar monitoring group (PR #302).
 - **v2.19.9 - v2.19.11**: Preserved the native conversation outline on narrow windows (#280); added Codex speed tiers for external subagents (PR #295); expanded composer context and speed popovers (#264) and added Overview cross-filtering and drill-down links (#275); improved proxy routing and update asset checks (#283, #291).
 - **v2.19.6 - v2.19.8**: Added 1-32 MiB large clipboard text paste conversion (PR #265); added quota-group targeting for auto-switch (#250); added the Avg TTFT column in Overview (PR #234) and an optional shared quota pool toggle (#237); improved large-history performance and background `/btw` tracking.

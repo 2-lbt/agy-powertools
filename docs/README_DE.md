@@ -2,7 +2,7 @@
   <img src="../assets/logo.svg" width="72" height="72" alt="Agy Powertools Logo" />
   <h1>Agy Powertools</h1>
   <p><strong>Lokales Erweiterungs-Plugin für Antigravity 2.0</strong></p>
-  <p>13 Oberflächensprachen, Kontext- und Nutzungsstatistiken, Multi-Konto-Wechsel, Proxy ohne TUN, geräteübergreifende Synchronisierung, SSH- und WSL2-Unterstützung</p>
+  <p>13 Oberflächensprachen, Kontext- und Nutzungsstatistiken, Multi-Konto-Wechsel, Kontingentschätzung, Proxy ohne TUN, geräteübergreifende Synchronisierung, SSH- und WSL2-Unterstützung, Subagenten mit Drittanbietermodellen</p>
   <!-- plugin-badges:start -->
   <p>
     <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
@@ -316,6 +316,15 @@ Die folgenden Erweiterungen werden unabhängig von Community-Autoren gepflegt un
 
 ## Changelog
 
+### v2.19.18
+
+**Lokalisierung & Menüunterscheidung**
+- Native Verzweigen-Untermenüeinträge aus Antigravity v2.38 (`Fork in Current Folder`, `Fork in New Git Worktree` sowie Tooltips) in allen 13 Oberflächensprachen lokalisiert.
+- Eigene Verzweigen-Aktionen von Powertools im Kontextmenü der Seitenleiste und in der Antwort-Fußzeile als **Unterhaltung verzweigen (Powertools)** und **In neuen Chat verzweigen (Powertools)** gekennzeichnet, um sie von nativen Einträgen zu unterscheiden, und die Einstellungsbeschreibung um Hinweise zur Subagenten-Kompatibilität und automatischen Titelnummerierung ergänzt.
+
+**Dokumentation & In-App-Hinweise**
+- Lokalisierte Update-Hinweise auf Thailändisch (`docs/README_TH.md`) unter **Einstellungen -> Über** ergänzt, echte Client-Screenshots in allen 13 Sprachversionen aktualisiert sowie Hinweise zu Stabil vs. Beta und einen Link zum Leitfaden für Begleit-Plugins hinzugefügt.
+
 ### v2.19.17
 
 **Zuverlässigkeit & Korrekturen**
@@ -341,17 +350,10 @@ Die folgenden Erweiterungen werden unabhängig von Community-Autoren gepflegt un
 - Symlink-sicheres Install-/Upgrade-Rollback ergänzt (#336), Einfügen/Ziehen großer Dateien und Diktatberechtigungen korrigiert (PR #343), manuelle Kontowiederherstellung auf dem Anmeldebildschirm ergänzt (#367) und Geschwindigkeits-/Kontextstatistiken über Remote-SSH korrigiert (#373).
 - Preistabelle dynamisch nach verfügbaren Modellen gefiltert und abgelaufene Aktionsschalter ausgeblendet, Darstellung nativer Suchfelder vereinheitlicht sowie abgeschlossene nicht zugeordnete Subagenten in der Übersicht ausgeblendet.
 
-### v2.19.15
-
-**Kompatibilität & Korrekturen**
-- An die geänderte Seitenleistenstruktur von Antigravity v2.38.0 angepasst, damit Powertools-Navigation und die Gruppe laufender Sitzungen vertikal ausgerichtet bleiben (#338, #341, #360).
-- Sidecar-Wiederherstellungsschaltfläche zum Auflösen von Neustart-Blockaden bei pausierten Powertools ergänzt (#351) und Versionsabweichungen bei direkten Upgrades verhindert.
-- Kompatibilität beim Hinzufügen von Konten unter Windows (#369), vollständiges Lesen von Protokollen bei gekürzten Tool-Aufrufen (#325), Überlappung der Absichtsvorhersage (#366) und Schutz vor direkter Bearbeitung während laufender Aktivität (#326) behoben.
-- Startseitenbegrüßung und Vorschläge in allen 13 Sprachen lokalisiert (PR #333), Schrumpfen des Halos und Hervorhebungen getönter Blasen korrigiert (PR #328, #330) sowie Metadaten des GitLens-Updaters toleriert (PR #339).
-
 <details>
-<summary>Frühere stabile Versionen (v2.19.0 - v2.19.14)</summary>
+<summary>Frühere stabile Versionen (v2.19.0 - v2.19.15)</summary>
 
+- **v2.19.15**: An die geänderte Seitenleistenstruktur von Antigravity v2.38.0 angepasst (#338, #341, #360), Sidecar-Wiederherstellungsschaltfläche ergänzt (#351), Windows-Kontoanlage (#369), gekürzte Tool-Protokolle (#325), Überlappung der Absichtsvorhersage (#366) und direkte Bearbeitung während Aktivität (#326) behoben; Startseitenbegrüßung in 13 Sprachen lokalisiert (PR #333) sowie Theme- und GitLens-Kompatibilität korrigiert (PR #328, #330, #339).
 - **v2.19.12 - v2.19.14**: Prozessisolation beim Windows-Hot-Update mit automatischem Rollback verbessert (#319); Windows-Anmeldedatenprüfungen vom Hauptthread verlagert (#318) und Leerlauf-SSH-Sync-Verkehr reduziert (#324); Prüfung des aktiven Kontos gehärtet, macOS-Wechsel verzögert und Abweichungswarnungen ergänzt (PR #296, #300); schreibgeschützte Stream-Stillstandserkennung und 90-Sekunden-Stillehinweise ergänzt (#297); Abschneiden von Popovers unter Linux X11 behoben (PR #236); optionale Codex-Kontingent-Badges in der Übersicht (#316) und native Kontextmenüs in der Seitenleisten-Überwachungsgruppe ergänzt (PR #302).
 - **v2.19.9 - v2.19.11**: Native Gesprächsgliederung in schmalen Fenstern erhalten (#280); Codex-Geschwindigkeitsstufen für externe Subagenten ergänzt (PR #295); Kontext- und Geschwindigkeits-Popovers am Eingabefeld erweitert (#264) sowie Kreuzfilterung und Drilldown-Links in der Übersicht ergänzt (#275); Proxy-Routing und Prüfungen von Update-Paketen verbessert (#283, #291).
 - **v2.19.6 - v2.19.8**: Umwandlung großer Zwischenablage-Texte (1-32 MiB) beim Einfügen ergänzt (PR #265); Kontingentgruppen-Auswahl für automatischen Wechsel ergänzt (#250); Spalte Ø TTFT in der Übersicht (PR #234) und optionalen Schalter für gemeinsamen Kontingentpool (#237) ergänzt; Leistung bei großen Verläufen und Hintergrund-`/btw`-Verfolgung verbessert.

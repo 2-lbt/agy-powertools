@@ -2,7 +2,7 @@
   <img src="../assets/logo.svg" width="72" height="72" alt="Agy Powertools Logo" />
   <h1>Agy Powertools</h1>
   <p><strong>Plugin mở rộng cục bộ cho Antigravity 2.0</strong></p>
-  <p>13 ngôn ngữ giao diện, thống kê ngữ cảnh và mức sử dụng, chuyển đổi nhiều tài khoản, proxy không cần TUN, đồng bộ đa thiết bị, hỗ trợ SSH và WSL2</p>
+  <p>13 ngôn ngữ giao diện, thống kê ngữ cảnh và mức sử dụng, chuyển đổi nhiều tài khoản, ước tính hạn mức, proxy không cần TUN, đồng bộ đa thiết bị, hỗ trợ SSH và WSL2, tác nhân phụ mô hình bên thứ ba</p>
   <!-- plugin-badges:start -->
   <p>
     <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
@@ -316,6 +316,15 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 
 ## Lịch sử phiên bản
 
+### v2.19.18
+
+**Bản địa hóa và phân biệt menu**
+- Bản địa hóa các mục menu con Fork gốc của Antigravity v2.38 (`Fork in Current Folder`, `Fork in New Git Worktree` và chú giải) trên cả 13 ngôn ngữ giao diện.
+- Gắn nhãn các thao tác phân nhánh riêng của Powertools trong menu chuột phải thanh bên và cuối mỗi phản hồi thành **Fork hội thoại (Powertools)** và **Tạo Branch sang hội thoại mới (Powertools)** để phân biệt với mục Fork gốc, đồng thời cập nhật mô tả trong Cài đặt về khả năng hỗ trợ hội thoại có tác nhân phụ và tự động đánh số tiêu đề nhánh.
+
+**Tài liệu và ghi chú phát hành trong ứng dụng**
+- Bổ sung hỗ trợ ghi chú phát hành tiếng Thái (`docs/README_TH.md`) trong **Cài đặt -> Giới thiệu**, làm mới ảnh chụp màn hình thực tế trên cả 13 hướng dẫn ngôn ngữ, đồng thời bổ sung hướng dẫn Stable và Beta cùng liên kết Hướng dẫn phát triển plugin đồng hành.
+
 ### v2.19.17
 
 **Độ tin cậy và sửa lỗi**
@@ -341,17 +350,10 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 - Hỗ trợ cài đặt, nâng cấp và hoàn tác an toàn với liên kết tượng trưng (#336), sửa lỗi dán/kéo thả tệp lớn và quyền đọc chính tả (PR #343), thêm lối vào khôi phục tài khoản thủ công trên màn hình đăng nhập (#367) và sửa thống kê tốc độ/ngữ cảnh qua SSH từ xa (#373).
 - Lọc động Bảng giá theo các mô hình hiện có và ẩn các nút khuyến mãi đã hết hạn, đồng bộ kiểu ô tìm kiếm gốc và ẩn các tác nhân phụ chưa gán đã hoàn tất trong bảng Tổng quan.
 
-### v2.19.15
-
-**Tương thích và sửa lỗi**
-- Thích ứng với thay đổi bố cục thanh bên trên Antigravity v2.38.0 để giữ mục điều hướng Powertools và nhóm Đang chạy xếp dọc thẳng hàng (#338, #341, #360).
-- Thêm nút khôi phục trong bảng Sidecar để gỡ tình trạng kẹt khởi động lại khi Powertools đang tạm dừng (#351) và ngăn lệch phiên bản trong lúc nâng cấp tại chỗ.
-- Sửa lỗi tương thích khi thêm tài khoản trên Windows (#369), đọc toàn bộ nhật ký khi lệnh gọi công cụ bị cắt ngắn (#325), lỗi chồng lấp dự đoán ý định (#366) và bảo vệ thao tác sửa tại chỗ khi đang xử lý (#326).
-- Bản địa hóa lời chào và gợi ý trên trang chủ cho cả 13 ngôn ngữ (PR #333), sửa lỗi co quầng sáng và điểm sáng của bong bóng tin nhắn tô màu (PR #328, #330), đồng thời tương thích với siêu dữ liệu trình cập nhật GitLens (PR #339).
-
 <details>
-<summary>Các bản Stable trước đó (v2.19.0 - v2.19.14)</summary>
+<summary>Các bản Stable trước đó (v2.19.0 - v2.19.15)</summary>
 
+- **v2.19.15**: Thích ứng với thay đổi bố cục thanh bên Antigravity v2.38.0 (#338, #341, #360), thêm nút khôi phục Sidecar (#351), sửa lỗi thêm tài khoản trên Windows (#369), cắt ngắn nhật ký gọi công cụ (#325), chồng lấp dự đoán ý định (#366) và sửa tại chỗ khi đang xử lý (#326); bản địa hóa lời chào trang chủ 13 ngôn ngữ (PR #333), sửa lỗi chủ đề và tương thích GitLens (PR #328, #330, #339).
 - **v2.19.12 - v2.19.14**: Cải thiện cô lập tiến trình cập nhật nóng trên Windows kèm tự động hoàn tác (#319); chuyển truy vấn chứng thực Windows khỏi luồng chính (#318) và giảm lưu lượng đồng bộ SSH khi rảnh (#324); gia cố xác minh tài khoản đang hoạt động, trì hoãn chuyển tài khoản trên macOS và cảnh báo lệch chứng thực (PR #296, #300); thêm phát hiện đứt luồng chỉ đọc và thông báo im lặng 90 giây (#297); sửa lỗi cắt xén cửa sổ nổi trên Linux X11 (PR #236); thêm huy hiệu hạn mức Codex tùy chọn trong Tổng quan (#316) và menu chuột phải gốc cho nhóm theo dõi thanh bên (PR #302).
 - **v2.19.9 - v2.19.11**: Giữ nguyên mục lục hội thoại gốc trên cửa sổ hẹp (#280); thêm mức tốc độ Codex cho tác nhân phụ bên ngoài (PR #295); mở rộng cửa sổ bật lên ngữ cảnh và tốc độ ở khung nhập (#264), thêm lọc chéo và liên kết đi sâu ở Tổng quan (#275); cải thiện định tuyến proxy và kiểm tra tệp cập nhật (#283, #291).
 - **v2.19.6 - v2.19.8**: Thêm chuyển đổi văn bản dán từ bảng tạm cỡ lớn 1-32 MiB (PR #265); thêm chọn nhóm hạn mức kích hoạt tự chuyển tài khoản (#250); thêm cột Avg TTFT trong Tổng quan (PR #234) và tùy chọn nhóm hạn mức dùng chung (#237); cải thiện hiệu năng với lịch sử lớn và theo dõi `/btw` nền.

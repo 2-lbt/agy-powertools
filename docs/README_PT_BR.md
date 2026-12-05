@@ -2,7 +2,7 @@
   <img src="../assets/logo.svg" width="72" height="72" alt="Agy Powertools Logo" />
   <h1>Agy Powertools</h1>
   <p><strong>Plugin local de aprimoramento para o Antigravity 2.0</strong></p>
-  <p>13 idiomas de interface, estatísticas de contexto e uso, troca entre múltiplas contas, proxy sem TUN, sincronização entre dispositivos e suporte a SSH e WSL2</p>
+  <p>13 idiomas de interface, estatísticas de contexto e uso, troca entre múltiplas contas, estimativa de cotas, proxy sem TUN, sincronização entre dispositivos, suporte a SSH e WSL2, subagentes com modelos de terceiros</p>
   <!-- plugin-badges:start -->
   <p>
     <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
@@ -316,6 +316,15 @@ As extensões abaixo são mantidas e publicadas de forma independente por autore
 
 ## Registro de alterações
 
+### v2.19.18
+
+**Localização e clareza dos menus**
+- Traduzidos nos 13 idiomas de interface os itens nativos do submenu de ramificação do Antigravity v2.38 (`Fork in Current Folder`, `Fork in New Git Worktree` e dicas).
+- Identificadas as ações próprias de ramificação do Powertools no menu de contexto da barra lateral e no rodapé das respostas como **Ramificar conversa (Powertools)** e **Ramificar em um novo chat (Powertools)** para distingui-las das opções nativas, e atualizada a descrição nas Configurações para mencionar compatibilidade com sessões de subagentes e numeração automática de títulos.
+
+**Documentação e notas de versão no aplicativo**
+- Adicionado suporte às notas de versão localizadas em tailandês (`docs/README_TH.md`) em **Configurações -> Sobre**, atualizadas as capturas de tela reais nos guias de todos os 13 idiomas e adicionadas orientações de Estável vs Beta junto ao link para o Guia de criação de plugins complementares.
+
 ### v2.19.17
 
 **Confiabilidade e correções**
@@ -341,17 +350,10 @@ As extensões abaixo são mantidas e publicadas de forma independente por autore
 - Adicionada reversão segura de instalação/atualização compatível com links simbólicos (#336), corrigidos colagem/soltura de arquivos grandes e permissões de ditado (PR #343), adicionada recuperação manual de conta na tela de login (#367) e corrigidas estatísticas remotas de velocidade/contexto via SSH (#373).
 - Filtrada dinamicamente a tabela de Preços pelos modelos disponíveis e ocultados alternadores promocionais expirados, unificado o estilo do campo de busca nativo e ocultados subagentes não atribuídos concluídos na Visão geral.
 
-### v2.19.15
-
-**Compatibilidade e correções**
-- Adaptação às mudanças de layout da barra lateral do Antigravity v2.38.0 para manter a navegação do Powertools e o grupo Em execução alinhados verticalmente (#338, #341, #360).
-- Adicionado um botão de recuperação do Sidecar para destravar reinicializações quando o Powertools estiver pausado (#351) e evitado o desvio de versão durante atualizações no local.
-- Corrigidos compatibilidade ao adicionar contas no Windows (#369), leitura completa de registros em chamadas de ferramentas truncadas (#325), sobreposição da previsão de intenção (#366) e bloqueios de edição no local enquanto ocupado (#326).
-- Localizadas a saudação inicial e as sugestões nos 13 idiomas (PR #333), corrigidos o encolhimento do halo e os destaques dos balões coloridos (PR #328, #330) e adicionada tolerância aos metadados do atualizador do GitLens (PR #339).
-
 <details>
-<summary>Lançamentos Estáveis anteriores (v2.19.0 - v2.19.14)</summary>
+<summary>Lançamentos Estáveis anteriores (v2.19.0 - v2.19.15)</summary>
 
+- **v2.19.15**: Adaptação às mudanças de layout da barra lateral do Antigravity v2.38.0 (#338, #341, #360), botão de recuperação do Sidecar (#351), correções ao adicionar contas no Windows (#369), registros truncados de ferramentas (#325), sobreposição da previsão de intenção (#366) e bloqueios de edição no local enquanto ocupado (#326); saudações iniciais localizadas nos 13 idiomas (PR #333) e correções de compatibilidade de temas e GitLens (PR #328, #330, #339).
 - **v2.19.12 - v2.19.14**: Melhorado o isolamento do processo de atualização a quente no Windows com reversão automática (#319); sondagens de credenciais no Windows movidas para fora da thread principal (#318) e reduzido o tráfego ocioso de sincronização SSH (#324); reforçados a verificação da conta ativa, o adiamento da troca no macOS e os avisos de divergência (PR #296, #300); adicionados detecção somente leitura de travamento de stream e avisos de 90 segundos de silêncio (#297); corrigido o recorte de popovers no Linux X11 (PR #236); adicionados selos opcionais de cota do Codex na Visão geral (#316) e menus de contexto nativos no grupo de monitoramento da barra lateral (PR #302).
 - **v2.19.9 - v2.19.11**: Preservada a estrutura nativa da conversa em janelas estreitas (#280); adicionadas camadas de velocidade do Codex para subagentes externos (PR #295); expandidos os popovers de contexto e velocidade do editor (#264) e adicionados filtragem cruzada e links de detalhamento na Visão geral (#275); melhorados o roteamento de proxy e as verificações de ativos de atualização (#283, #291).
 - **v2.19.6 - v2.19.8**: Adicionada conversão de colagem de texto grande da área de transferência de 1-32 MiB (PR #265); adicionado filtro de grupo de cota para troca automática (#250); adicionadas a coluna TTFT médio na Visão geral (PR #234) e a opção de pool compartilhado de cota (#237); melhorados o desempenho em históricos grandes e o acompanhamento em segundo plano de `/btw`.

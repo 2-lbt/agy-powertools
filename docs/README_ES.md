@@ -2,7 +2,7 @@
   <img src="../assets/logo.svg" width="72" height="72" alt="Logo de Agy Powertools" />
   <h1>Agy Powertools</h1>
   <p><strong>Plugin local de mejoras para Antigravity 2.0</strong></p>
-  <p>13 idiomas de interfaz, estadísticas de contexto y uso, cambio entre varias cuentas, proxy sin TUN, sincronización multidispositivo, soporte para SSH y WSL2</p>
+  <p>13 idiomas de interfaz, estadísticas de contexto y uso, cambio entre varias cuentas, estimación de cuotas, proxy sin TUN, sincronización multidispositivo, soporte para SSH y WSL2, subagentes con modelos de terceros</p>
   <!-- plugin-badges:start -->
   <p>
     <a href="https://github.com/WhiteBr1ck/agy-powertools/releases"><img src="https://img.shields.io/github/v/release/WhiteBr1ck/agy-powertools?label=Release&color=2563eb" height="20" alt="Release" /></a>
@@ -316,6 +316,15 @@ Las extensiones siguientes son mantenidas y publicadas de forma independiente po
 
 ## Registro de cambios
 
+### v2.19.18
+
+**Localización y distinción de menús**
+- Se tradujeron en los 13 idiomas de interfaz los elementos del submenú nativo de bifurcación de Antigravity v2.38 (`Fork in Current Folder`, `Fork in New Git Worktree` y sus textos emergentes).
+- Se etiquetaron las acciones de bifurcación propias de Powertools en el menú contextual de la barra lateral y el pie de respuesta como **Bifurcar conversación (Powertools)** y **Bifurcar a nuevo chat (Powertools)** para distinguirlas de las opciones nativas, y se actualizó la descripción en Configuración para señalar la compatibilidad con sesiones con subagentes y la numeración automática de títulos.
+
+**Documentación y notas integradas**
+- Se añadió soporte de notas de versión en tailandés (`docs/README_TH.md`) en **Configuración -> Acerca de**, se renovaron las capturas reales del cliente en las 13 guías de idioma y se añadieron la guía Estable frente a Beta y un enlace a la guía de creación de plugins complementarios.
+
 ### v2.19.17
 
 **Fiabilidad y correcciones**
@@ -341,17 +350,10 @@ Las extensiones siguientes son mantenidas y publicadas de forma independiente po
 - Se añadió reversión segura con enlaces simbólicos al instalar o actualizar (#336), se corrigió el pegado/arrastre de archivos grandes y permisos de dictado (PR #343), se añadió recuperación manual de cuentas en la pantalla de inicio de sesión (#367) y se corrigieron las estadísticas de velocidad y contexto en SSH remoto (#373).
 - Se filtró dinámicamente la tabla de Precios por modelos disponibles ocultando opciones promocionales vencidas, se unificó el estilo de los campos de búsqueda nativos y se ocultaron los subagentes finalizados sin atribuir en Resumen.
 
-### v2.19.15
-
-**Compatibilidad y correcciones**
-- Se adaptó a los cambios de diseño de la barra lateral de Antigravity v2.38.0 para mantener alineados verticalmente la navegación de Powertools y el grupo En ejecución (#338, #341, #360).
-- Se añadió un botón de recuperación de Sidecar para resolver bloqueos de reinicio cuando Powertools está en pausa (#351) y se evitó la desviación de versión durante actualizaciones en el sitio.
-- Se corrigieron la compatibilidad al añadir cuentas en Windows (#369), la lectura completa de registros para llamadas a herramientas truncadas (#325), la superposición de la predicción de intención (#366) y la protección de edición en línea durante actividad (#326).
-- Se localizaron los saludos y sugerencias de inicio en los 13 idiomas (PR #333), se corrigieron el estrechamiento del halo y los realces de burbujas teñidas (PR #328, #330) y se toleraron los metadatos del actualizador de GitLens (PR #339).
-
 <details>
-<summary>Versiones Estables anteriores (v2.19.0 - v2.19.14)</summary>
+<summary>Versiones Estables anteriores (v2.19.0 - v2.19.15)</summary>
 
+- **v2.19.15**: Se adaptó el diseño de la barra lateral de Antigravity v2.38.0 (#338, #341, #360), se añadió un botón de recuperación de Sidecar (#351), se corrigieron la adición de cuentas en Windows (#369), los registros de herramientas truncados (#325), la superposición de predicción de intención (#366) y la edición en línea durante actividad (#326); se localizaron los saludos iniciales en 13 idiomas (PR #333) y se corrigió la compatibilidad de temas y GitLens (PR #328, #330, #339).
 - **v2.19.12 - v2.19.14**: Se mejoró el aislamiento de procesos de la actualización en caliente en Windows con reversión automática (#319); se movieron las comprobaciones de credenciales de Windows fuera del hilo principal (#318) y se redujo el tráfico SSH en reposo (#324); se reforzaron la verificación de la cuenta activa, el cambio diferido en macOS y los avisos de discrepancia (PR #296, #300); se añadió detección en solo lectura de bloqueos de flujo y avisos tras 90 segundos de silencio (#297); se corrigió el recorte de ventanas emergentes en Linux X11 (PR #236); se añadieron insignias opcionales de cuota de Codex en Resumen (#316) y menús contextuales nativos en el grupo de seguimiento de la barra lateral (PR #302).
 - **v2.19.9 - v2.19.11**: Se conservó el esquema nativo de conversación en ventanas estrechas (#280); se añadieron niveles de velocidad de Codex para subagentes externos (PR #295); se ampliaron los paneles emergentes de contexto y velocidad del compositor (#264) y se añadieron filtrado cruzado y enlaces de detalle en Resumen (#275); se mejoraron el enrutamiento de proxy y las comprobaciones de archivos de actualización (#283, #291).
 - **v2.19.6 - v2.19.8**: Se añadió la conversión al pegar texto grande del portapapeles de 1 a 32 MiB (PR #265); se añadió la selección de grupo de cuota para el cambio automático (#250); se añadió la columna TTFT prom. en Resumen (PR #234) y una opción de grupo de cuota compartido (#237); se mejoraron el rendimiento en historiales grandes y el seguimiento de `/btw` en segundo plano.
