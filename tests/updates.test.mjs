@@ -913,6 +913,13 @@ test('worker waits for a matching grant and checks that it owns the lock before 
   await assert.rejects(awaitUpdateWorkerGrant(plan, planPath), /任务已失效/);
   atomicJson(join(paths.data, 'update.lock'), { pid: process.pid, nonce: plan.lockNonce });
   await awaitUpdateWorkerGrant(plan, planPath);
+  if (process.platform === 'win32') {
+    const shortRes = spawnSync('cmd.exe', ['/d', '/c', `for %I in ("${planPath}") do @echo %~sI`], {
+      encoding: 'utf8', windowsHide: true, windowsVerbatimArguments: true
+    });
+    const shortPlanPath = shortRes.status === 0 ? shortRes.stdout.trim() : '';
+    if (shortPlanPath) await awaitUpdateWorkerGrant(plan, shortPlanPath);
+  }
 });
 
 test('failed Windows handoff leaves the registration enabled and releases the update lock', { skip: process.platform !== 'win32' }, async t => {

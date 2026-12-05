@@ -724,4 +724,8 @@ test('intent transcript tail supersedes stale virtualized turns and falls back s
   mkdirSync(join(tailOnly, 'brain'), { recursive: true });
   symlinkSync(join(root, 'brain', 'intent'), join(tailOnly, 'brain', 'intent'), process.platform === 'win32' ? 'junction' : 'dir');
   assert.strictEqual(await resolveIntentTurns('intent', dom, tailOnly), dom);
+  // Ancestor symlinks above appDataDir (e.g. macOS /var -> /private/var) remain valid while inner symlinks stay blocked.
+  const linkedRoot = join(root, 'linked-root');
+  symlinkSync(root, linkedRoot, process.platform === 'win32' ? 'junction' : 'dir');
+  assert.deepEqual((await resolveIntentTurns('intent', dom, linkedRoot)).at(-1), { user: 'Newest prompt', assistant: '', stepIndex: 5 });
 });

@@ -4,9 +4,9 @@ title Agy Powertools - Updating Plugin
 echo Updating Agy Powertools...
 set "WORKER=%~dp0update-worker.mjs"
 set "PLAN=%~1"
-if "%PLAN%"=="" set "PLAN=%~dp0..\..\plan.json"
+if "%PLAN%"=="" for %%I in ("%~dp0..\..\plan.json") do set "PLAN=%%~fI"
 if not exist "%PLAN%" exit /b 2
-set "LOG=%~dp0..\..\..\..\update-worker.log"
+for %%I in ("%~dp0..\..\..\..\update-worker.log") do set "LOG=%%~fI"
 set "NODE_OPTIONS="
 set "ELECTRON_RUN_AS_NODE=1"
 set "NODE_USE_ENV_PROXY=0"
