@@ -7507,3 +7507,129 @@ test('Linux account switch preserves the active credential when dictation cleanu
   assert.equal(vault.slots.get(active), 'token-B');
   assert.equal(store.list().activeId, beta);
 });
+
+test('Issue #393 & hideClaudeQuota: sidebar switcher shows compact reset countdowns and dual-window Gemini mode hides Claude/GPT across views', () => {
+  const now = Date.now();
+  const makeGroups = (g5, gw, c5, cw, { resetInPast = false, untouchedClaude = false } = {}) => ([
+    {
+      displayName: 'Gemini Models',
+      buckets: [
+        { bucketId: 'gemini-5h', window: '5h', remainingFraction: g5, resetTimeMs: resetInPast ? now - 60_000 : now + 3 * 3600_000 + 12 * 60_000 },
+        { bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: gw, resetTimeMs: now + (5 * 86400_000 + 18 * 3600_000) }
+      ]
+    },
+    {
+      displayName: 'Claude and GPT Models',
+      buckets: [
+        { bucketId: 'claude-5h', window: '5h', remainingFraction: c5, resetTimeMs: untouchedClaude ? null : now + 2 * 3600_000, description: untouchedClaude ? '' : 'active' },
+        { bucketId: 'claude-weekly', window: 'weekly', remainingFraction: cw, resetTimeMs: untouchedClaude ? null : now + 6 * 86400_000, description: untouchedClaude ? '' : 'active' }
+      ]
+    }
+  ]);
+
+  const accounts = [
+    {
+      id: 'acct-a', email: 'alice@example.com', name: 'Alice',
+      tier: { id: 'g1-pro-tier', name: 'Google AI Pro' },
+      syncedAtMs: now - 30_000,
+      groups: makeGroups(0.82, 0.46, 1.0, 1.0, { untouchedClaude: true })
+    },
+    {
+      id: 'acct-b', email: 'bob@example.com', name: 'Bob',
+      tier: { id: 'g1-pro-tier', name: 'Google AI Pro' },
+      syncedAtMs: now - 4 * 3600_000,
+      groups: makeGroups(0.20, 0.65, 0.50, 0.80, { resetInPast: true })
+    }
+  ];
+
+  // 1. Default mode (hideClaudeQuota: false): AccountSwitcher displays compact reset countdown under ticking bars and "已重置" for offline reset bars (#393)
+  const ui = createPanelHarness(
+    { activeId: 'acct-a', accounts },
+    { multiAccount: true, accountViewMode: 'list', accountQuotaWindow: '5h', hideClaudeQuota: false, overviewQuota: true, language: 'zh-CN' },
+    { account: { groups: accounts[0].groups }, capabilities: { email: 'alice@example.com', name: 'Alice', planId: 'g1-pro-tier', plan: 'Google AI Pro' } }
+  );
+  let swTree = ui.renderSwitcher();
+  ui.find(swTree, 'agy-account-switcher-trigger').props.onClick();
+  swTree = ui.renderSwitcher();
+  assert.ok(ui.find(swTree, 'agy-popover-window-tabs'));
+  assert.equal(ui.find(swTree, 'agy-popover-dual-window-tag'), null);
+
+  const rowA = ui.find(swTree, 'agy-account-row-acct-a');
+  const rowAResets = ui.findAll(rowA, n => n.props?.['data-testid'] === 'agy-acct-mini-reset').map(n => ui.collectText(n).trim());
+  assert.deepEqual(rowAResets, ['3h 12m'], 'Ticking Gemini 5h shows compact countdown while untouched 100% Claude stays clean');
+  assert.ok(ui.collectText(rowA).includes('Claude/GPT'));
+
+  const rowB = ui.find(swTree, 'agy-account-row-acct-b');
+  const rowBResets = ui.findAll(rowB, n => n.props?.['data-testid'] === 'agy-acct-mini-reset').map(n => ui.collectText(n).trim());
+  assert.deepEqual(rowBResets, ['2h'], 'Offline bucket past reset omits countdown (shows ≈100% instead of claiming confirmed reset), while ticking Claude shows 2h');
+  assert.ok(ui.collectText(rowB).includes('≈100%'));
+
+  // 2. Toggle hideClaudeQuota on from popover: hides Claude/GPT and expands Gemini into 5h + Weekly dual columns with both countdowns!
+  const popToggle = ui.find(swTree, 'agy-popover-hide-claude-toggle');
+  assert.ok(popToggle);
+  assert.equal(popToggle.props['aria-pressed'], false);
+  popToggle.props.onClick();
+
+  swTree = ui.renderSwitcher();
+  assert.equal(ui.find(swTree, 'agy-popover-window-tabs'), null, 'Redundant 5H|W tabs replaced by dual-window tag');
+  assert.ok(ui.find(swTree, 'agy-popover-dual-window-tag'));
+  assert.equal(ui.find(swTree, 'agy-popover-hide-claude-toggle').props['aria-pressed'], true);
+
+  const dualRowA = ui.find(swTree, 'agy-account-row-acct-a');
+  const dualRowAText = ui.collectText(dualRowA);
+  assert.equal(dualRowAText.includes('Claude'), false, 'Claude/GPT hidden in switcher');
+  assert.ok(dualRowAText.includes('82%'), 'Gemini 5h % shown');
+  assert.ok(dualRowAText.includes('46%'), 'Gemini weekly % shown simultaneously');
+  const dualRowAResets = ui.findAll(dualRowA, n => n.props?.['data-testid'] === 'agy-acct-mini-reset').map(n => ui.collectText(n).trim());
+  assert.deepEqual(dualRowAResets, ['3h 12m', '5d 18h'], 'Both 5h and weekly reset countdowns visible simultaneously');
+
+  // 3. Quotas list view: hides top Claude card, hides Claude row chips, shows Gemini 5h + Weekly stacked chips with burn-curve triggers
+  const listQuotas = ui.renderQuotas();
+  const listText = ui.collectText(listQuotas);
+  assert.equal(listText.includes('Claude and GPT'), false);
+  assert.ok(ui.find(listQuotas, 'agy-account-dual-window-tag'));
+  assert.equal(ui.find(listQuotas, 'agy-account-window-tabs'), null);
+  assert.equal(ui.find(listQuotas, 'agy-hide-claude-quota-toggle').props['aria-pressed'], true);
+  assert.ok(ui.find(listQuotas, 'agy-quota-burn-trigger-list-acct-a-gemini-5h'));
+  assert.ok(ui.find(listQuotas, 'agy-quota-burn-trigger-list-acct-a-gemini-weekly'));
+  const listRowAText = ui.collectText(ui.find(listQuotas, 'agy-account-row-acct-a'));
+  assert.ok(listRowAText.includes('82%') && listRowAText.includes('46%'));
+  assert.ok(listRowAText.includes('3h 12m') && listRowAText.includes('5d 18h'));
+  assert.equal(/[\u00b7\u2022\u2027\u30fb]/u.test(listText), false);
+
+  // 4. Quotas card view: hides Claude box and collapses grid to data-cols="1"
+  const cardUi = createPanelHarness(
+    { activeId: 'acct-a', accounts },
+    { multiAccount: true, accountViewMode: 'card', hideClaudeQuota: true, overviewQuota: true, language: 'zh-CN' },
+    { account: { groups: accounts[0].groups }, capabilities: { email: 'alice@example.com', name: 'Alice', planId: 'g1-pro-tier', plan: 'Google AI Pro' } }
+  );
+  const cardQuotas = cardUi.renderQuotas();
+  const cardA = cardUi.find(cardQuotas, 'agy-account-card-acct-a');
+  assert.equal(cardUi.collectText(cardA).includes('Claude'), false);
+  const cardQuotaGrid = cardUi.findAll(cardA, n => n.props?.className === 'pt-acct-card-quotas')[0];
+  assert.equal(cardQuotaGrid?.props?.['data-cols'], '1');
+
+  // 5. OverviewQuota hides Claude/GPT row cleanly
+  const ovTree = cardUi.renderOverviewQuota();
+  const ovText = cardUi.collectText(ovTree);
+  assert.ok(ovText.includes('Gemini'));
+  assert.equal(ovText.includes('Claude'), false);
+
+  // 6. All 13 locales translate the new keys without middle dots
+  const newKeys = [
+    'Gemini only',
+    'Hide Claude / GPT quota',
+    'Hide Claude / GPT quota bars across quota panels and account views; multi-account views use the freed slot to show Gemini 5H and weekly quotas side by side.',
+    'Hide Claude / GPT quota and show Gemini 5H + weekly together',
+    '5H + 7d'
+  ];
+  for (const lang of SUPPORTED_LANGUAGES) {
+    if (lang === 'en' || lang === 'zh-CN' || lang === 'zh-TW') continue;
+    const pack = getLocalePack(lang);
+    for (const key of newKeys) {
+      const val = pack?.uiEntries?.[key];
+      assert.ok(typeof val === 'string' && val.trim().length > 0, `Missing ${lang} translation for ${key}`);
+      assert.equal(/[\u00b7\u2022\u2027\u30fb]/.test(val), false, `Forbidden middle dot in ${lang}: ${val}`);
+    }
+  }
+});
