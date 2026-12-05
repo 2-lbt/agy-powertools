@@ -150,7 +150,7 @@ Powertools は **安定版 (Stable)** と **ベータ版 (Beta)** の 2 つの�
 
 ---
 
-## 視覚効果（任意、既定オフ）
+## 実用的ではないけれど面白い機能
 
 <p align="center">
   <img src="./images/card-border-beam.webp" alt="作業中の入力欄ボーダービームプレビュー" width="100%" />
@@ -160,8 +160,13 @@ Powertools は **安定版 (Stable)** と **ベータ版 (Beta)** の 2 つの�
   <img src="./images/card-sidebar-beam.webp" alt="サイドバー実行中ボーダービームプレビュー" width="100%" />
 </p>
 
-- **作業中の入力欄ボーダービーム**: 軽量な WebGL シェーダーを用いてエージェントの作業中に入力欄の周囲をアニメーション表示し、待機状態になると描画を停止します。6 種類のカラーパレットと `0.25x - 2.0x` の速度調整に対応します。
-- **サイドバー実行中ボーダービーム**: サイドバーで実行中の会話を **ボトムスイープ**、**内側パルス**、**外側パルス** のいずれかのスタイルで強調表示し、承認待ちのときはアンバー色に変わります。
+<p align="center">
+  <img src="./images/card-progress-orb.webp" alt="3D タスク進捗パーティクルオーブプレビュー" width="100%" />
+</p>
+
+- **作業中の入力欄ボーダービーム（既定オフ）**: 軽量な WebGL シェーダーを用いてエージェントの作業中に入力欄の周囲をアニメーション表示し、待機状態になると描画を停止します。6 種類のカラーパレットと `0.25x - 2.0x` の速度調整に対応します。
+- **サイドバー実行中ボーダービーム（既定オフ）**: サイドバーで実行中の会話を **ボトムスイープ**、**内側パルス**、**外側パルス** のいずれかのスタイルで強調表示し、承認待ちのときはアンバー色に変わります。
+- **3D タスク進捗オーブ（個別に切り替え可能）**: 右側の概要パネルのタスク進捗カード内に 3D パーティクルオーブを描画し、5 つのリアルタイム状態（推論中、検索中、ツール実行中、回答を作成中、接続中）に応じて形状を変化させます。ウィンドウが非フォーカスまたは非表示のときは自動で一時停止します。**設定 -> 統計とチャット** から個別にオフにして、チェックリストとドット進捗バーのみを表示することもできます。
 
 ---
 
@@ -304,6 +309,8 @@ sh ./install.sh
 
 - **[agy-supplier-models](https://github.com/holoiallo/agy-supplier-models)**（作者 [`@holoiallo`](https://github.com/holoiallo)、[Releases](https://github.com/holoiallo/agy-supplier-models/releases)）: Powertools のカスタムプロバイダー設定を再利用し、メインチャットとツール呼び出し向けに標準モデルセレクターへサードパーティモデルを表示します。
 - **[agy-colab-panel](https://github.com/cyscjl/agy-colab-panel)**（作者 [`@cyscjl`](https://github.com/cyscjl)、[Releases](https://github.com/cyscjl/agy-colab-panel/releases)）: Antigravity 内で Google Colab の CU 残高と RAM / GPU 使用状況を表示し、キープアライブと自動キューに対応します。
+
+**コンパニオン拡張機能を作成する**: 詳細は [コンパニオンプラグイン作成ガイド](COMPANION_PLUGINS.md) を参照してください。新しい拡張機能はディレクトリ名および ID に `agy-powertools-mods-<slug>` の命名規則を採用し、Powertools 本体のファイルを変更せずに `~/.gemini/config/plugins/` 配下へ並べてインストールし、挿入する DOM ルートに `data-agy-ext-root` を付与したうえで、共有テーマの CSS 変数とプロバイダーのメタデータを読み取り専用で参照してください。設定のディレクトリへ掲載するには、`plugins/registry.json` にエントリを追加する Pull Request を提出してください。
 
 ---
 

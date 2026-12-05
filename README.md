@@ -150,7 +150,7 @@ Powertools 提供 **稳定版（Stable）** 与 **测试版（Beta）** 两条�
 
 ---
 
-## 视觉动效（可选，默认关闭）
+## 没什么用的功能（但很帅）
 
 <p align="center">
   <img src="docs/images/card-border-beam.webp" alt="工作时输入框流光预览" width="100%" />
@@ -160,8 +160,13 @@ Powertools 提供 **稳定版（Stable）** 与 **测试版（Beta）** 两条�
   <img src="docs/images/card-sidebar-beam.webp" alt="侧栏运行中会话流光预览" width="100%" />
 </p>
 
-- **工作时输入框流光**：基于轻量 WebGL 着色器，在 Agent 执行任务时沿输入框边框旋转显示，空闲后自动淡出并停止渲染；提供 6 套配色与 `0.25x - 2.0x` 速度调节。
-- **侧栏运行中会话流光**：围绕侧栏正在运行的会话显示边框动效，支持「底部扫光」「内发光脉冲」「外光晕脉冲」3 种样式，等待审批时切换为琥珀色。
+<p align="center">
+  <img src="docs/images/card-progress-orb.webp" alt="右侧任务进度 3D 粒子球形态预览" width="100%" />
+</p>
+
+- **工作时输入框流光（默认关闭）**：基于轻量 WebGL 着色器，在 Agent 执行任务时沿输入框边框旋转显示，空闲后自动淡出并停止渲染；提供 6 套配色与 `0.25x - 2.0x` 速度调节。
+- **侧栏运行中会话流光（默认关闭）**：围绕侧栏正在运行的会话显示边框动效，支持「底部扫光」「内发光脉冲」「外光晕脉冲」3 种样式，等待审批时切换为琥珀色。
+- **3D 任务进度粒子球（可单独关闭）**：在右侧概览「任务进度」中按执行阶段实时变形切换 5 种 3D 粒子形态（思考推演、检索查阅、工具执行、生成回复、协作连接），窗口失焦或隐藏时自动暂停以减少资源占用；可在设置页「统计与增强」单独关闭 3D 状态球，仅保留文字清单与点阵进度条。
 
 ---
 
@@ -304,6 +309,8 @@ sh ./install.sh
 
 - **[agy-supplier-models](https://github.com/holoiallo/agy-supplier-models)**（作者 [`@holoiallo`](https://github.com/holoiallo)，[Releases](https://github.com/holoiallo/agy-supplier-models/releases)）：复用 Powertools 自定义供应商配置，将第三方模型接入原生模型选择器，用于主对话直连、工具调用及与原生模型混用。
 - **[agy-colab-panel](https://github.com/cyscjl/agy-colab-panel)**（作者 [`@cyscjl`](https://github.com/cyscjl)，[Releases](https://github.com/cyscjl/agy-colab-panel/releases)）：在原生插件窗口或右侧概览查看 Google Colab 剩余 CU 余额、监控实例 RAM / GPU 占用，支持后台保活与自动排队。
+
+**开发自己的伴生扩展**：详见 [社区伴生插件开发指南](docs/COMPANION_PLUGINS.md)。新插件需遵循 `agy-powertools-mods-<slug>` 目录与 ID 命名规范，与 `agy-powertools` 平级并排安装在 `~/.gemini/config/plugins/` 下（不修改本体文件），为自定义注入根节点添加 `data-agy-ext-root` 标记并只读复用主题 CSS 变量与供应商元数据；完成后可通过 Pull Request 在 `plugins/registry.json` 提交收录申请。
 
 ---
 

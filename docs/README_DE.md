@@ -150,7 +150,7 @@ Die folgenden Funktionen sind aktuell in `v2.20.0-beta.x` enthalten und wechseln
 
 ---
 
-## Visuelle Effekte (Optional, standardmäßig aus)
+## Nutzlose Funktionen (aber cool)
 
 <p align="center">
   <img src="./images/card-border-beam.webp" alt="Vorschau des aktiven Eingabefeld-Leuchtrahmens" width="100%" />
@@ -160,8 +160,13 @@ Die folgenden Funktionen sind aktuell in `v2.20.0-beta.x` enthalten und wechseln
   <img src="./images/card-sidebar-beam.webp" alt="Vorschau des Seitenleisten-Leuchtrahmens für aktive Unterhaltungen" width="100%" />
 </p>
 
-- **Aktiver Eingabefeld-Leuchtrahmen**: Nutzt einen schlanken WebGL-Shader zur Animation rund um das Eingabefeld während der Arbeit des Agenten und stoppt das Rendering im Leerlauf, mit 6 Farbpaletten und Geschwindigkeitsregler von `0.25x - 2.0x`.
-- **Seitenleisten-Leuchtrahmen für aktive Chats**: Hebt aktive Unterhaltungen in der Seitenleiste mit den Stilen **Unterer Lichtlauf**, **Innenpuls** oder **Außenpuls** hervor und wechselt beim Warten auf eine Freigabe zu Bernstein.
+<p align="center">
+  <img src="./images/card-progress-orb.webp" alt="Vorschau der 3D-Partikelkugel für den Aufgabenfortschritt" width="100%" />
+</p>
+
+- **Aktiver Eingabefeld-Leuchtrahmen (standardmäßig aus)**: Nutzt einen schlanken WebGL-Shader zur Animation rund um das Eingabefeld während der Arbeit des Agenten und stoppt das Rendering im Leerlauf, mit 6 Farbpaletten und Geschwindigkeitsregler von `0.25x - 2.0x`.
+- **Seitenleisten-Leuchtrahmen für aktive Chats (standardmäßig aus)**: Hebt aktive Unterhaltungen in der Seitenleiste mit den Stilen **Unterer Lichtlauf**, **Innenpuls** oder **Außenpuls** hervor und wechselt beim Warten auf eine Freigabe zu Bernstein.
+- **3D-Aufgabenfortschrittskugel (einzeln umschaltbar)**: Zeichnet eine 3D-Partikelkugel in der Karte Aufgabenfortschritt im rechten Übersichtspanel, die zwischen 5 Live-Zuständen wechselt (Analysiert, Sucht, Arbeitet, Verfasst Antwort und Verbindet) und automatisch pausiert, wenn das Fenster nicht fokussiert oder ausgeblendet ist; lässt sich unter **Einstellungen -> Statistik & Chat** separat deaktivieren, um nur Checkliste und Punktebalken zu behalten.
 
 ---
 
@@ -304,6 +309,8 @@ Die folgenden Erweiterungen werden unabhängig von Community-Autoren gepflegt un
 
 - **[agy-supplier-models](https://github.com/holoiallo/agy-supplier-models)** (von [`@holoiallo`](https://github.com/holoiallo), [Releases](https://github.com/holoiallo/agy-supplier-models/releases)): Nutzt benutzerdefinierte Powertools-Anbietereinstellungen weiter, um Drittanbietermodelle in der nativen Modellauswahl für Hauptchat und Tool-Aufrufe bereitzustellen.
 - **[agy-colab-panel](https://github.com/cyscjl/agy-colab-panel)** (von [`@cyscjl`](https://github.com/cyscjl), [Releases](https://github.com/cyscjl/agy-colab-panel/releases)): Zeigt Google-Colab-CU-Guthaben sowie RAM-/GPU-Auslastung in Antigravity mit Keep-Alive und automatischer Warteschlange an.
+
+**Begleiterweiterung erstellen**: Siehe den [Leitfaden zur Entwicklung von Begleit-Plugins](COMPANION_PLUGINS.md). Neue Erweiterungen sollten der Verzeichnis- und ID-Namenskonvention `agy-powertools-mods-<slug>` folgen, sich parallel unter `~/.gemini/config/plugins/` installieren ohne Powertools-Dateien zu verändern, eingefügte DOM-Wurzeln mit `data-agy-ext-root` kennzeichnen sowie gemeinsame Theme-CSS-Variablen und Anbietermetadaten schreibgeschützt lesen. Erstellen Sie eine Pull Request mit Ihrem Eintrag in `plugins/registry.json`, um im Verzeichnis in den Einstellungen zu erscheinen.
 
 ---
 

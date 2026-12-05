@@ -150,7 +150,7 @@ Những tính năng sau hiện có trong `v2.20.0-beta.x` và sẽ được đư
 
 ---
 
-## Hiệu ứng hiển thị (Tùy chọn, mặc định tắt)
+## Tính năng vui (Nhưng đẹp mắt)
 
 <p align="center">
   <img src="./images/card-border-beam.webp" alt="Xem trước viền sáng khung nhập khi đang làm việc" width="100%" />
@@ -160,8 +160,13 @@ Những tính năng sau hiện có trong `v2.20.0-beta.x` và sẽ được đư
   <img src="./images/card-sidebar-beam.webp" alt="Xem trước viền sáng hội thoại đang chạy ở thanh bên" width="100%" />
 </p>
 
-- **Viền sáng khung nhập khi đang làm việc**: Sử dụng shader WebGL nhẹ chạy dọc viền khung nhập trong lúc agent xử lý và ngừng kết xuất khi rảnh, đi kèm 6 bảng màu và thanh chỉnh tốc độ `0.25x - 2.0x`.
-- **Viền sáng hội thoại đang chạy ở thanh bên**: Làm nổi bật các cuộc trò chuyện đang chạy ở thanh bên với 3 kiểu **Quét đáy**, **Xung sáng bên trong** hoặc **Hào quang bên ngoài**, chuyển sang màu hổ phách khi chờ phê duyệt.
+<p align="center">
+  <img src="./images/card-progress-orb.webp" alt="Xem trước quả cầu hạt 3D tiến độ tác vụ" width="100%" />
+</p>
+
+- **Viền sáng khung nhập khi đang làm việc (mặc định tắt)**: Sử dụng shader WebGL nhẹ chạy dọc viền khung nhập trong lúc agent xử lý và ngừng kết xuất khi rảnh, đi kèm 6 bảng màu và thanh chỉnh tốc độ `0.25x - 2.0x`.
+- **Viền sáng hội thoại đang chạy ở thanh bên (mặc định tắt)**: Làm nổi bật các cuộc trò chuyện đang chạy ở thanh bên với 3 kiểu **Quét đáy**, **Xung sáng bên trong** hoặc **Hào quang bên ngoài**, chuyển sang màu hổ phách khi chờ phê duyệt.
+- **Quả cầu tiến độ tác vụ 3D (có thể tắt riêng)**: Hiển thị quả cầu hạt 3D trong thẻ Tiến độ tác vụ ở bảng Tổng quan bên phải, biến đổi theo 5 trạng thái trực tiếp (Đang suy luận, Đang tìm kiếm, Đang xử lý, Đang soạn phản hồi và Đang kết nối) và tự tạm dừng khi cửa sổ mất tiêu điểm hoặc bị ẩn; có thể tắt riêng trong **Cài đặt -> Thống kê & Hội thoại** để chỉ giữ lại danh sách bước và thanh chấm tiến độ.
 
 ---
 
@@ -304,6 +309,8 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 
 - **[agy-supplier-models](https://github.com/holoiallo/agy-supplier-models)** (bởi [`@holoiallo`](https://github.com/holoiallo), [Releases](https://github.com/holoiallo/agy-supplier-models/releases)): Tái sử dụng cấu hình nhà cung cấp tùy chỉnh của Powertools để đưa mô hình bên thứ ba vào bộ chọn mô hình gốc cho hội thoại chính và gọi công cụ.
 - **[agy-colab-panel](https://github.com/cyscjl/agy-colab-panel)** (bởi [`@cyscjl`](https://github.com/cyscjl), [Releases](https://github.com/cyscjl/agy-colab-panel/releases)): Hiển thị số dư CU của Google Colab và mức dùng RAM/GPU ngay trong Antigravity, hỗ trợ giữ kết nối nền và tự động xếp hàng.
+
+**Phát triển tiện ích đồng hành**: Xem chi tiết tại [Hướng dẫn phát triển plugin đồng hành](COMPANION_PLUGINS.md). Tiện ích mới cần tuân theo quy ước đặt tên thư mục và ID `agy-powertools-mods-<slug>`, cài song song trong `~/.gemini/config/plugins/` mà không sửa tệp của Powertools, gắn thuộc tính `data-agy-ext-root` cho nút DOM gốc được chèn vào và chỉ đọc các biến CSS chủ đề cùng siêu dữ liệu nhà cung cấp dùng chung. Sau khi hoàn tất, bạn có thể mở pull request thêm mục vào `plugins/registry.json` để xuất hiện trong danh mục Cài đặt.
 
 ---
 

@@ -150,7 +150,7 @@ Les fonctionnalités suivantes sont actuellement disponibles dans `v2.20.0-beta.
 
 ---
 
-## Effets visuels (Optionnel, désactivé par défaut)
+## Fonctionnalités inutiles (mais sympas)
 
 <p align="center">
   <img src="./images/card-border-beam.webp" alt="Aperçu du faisceau lumineux autour de la zone de saisie active" width="100%" />
@@ -160,8 +160,13 @@ Les fonctionnalités suivantes sont actuellement disponibles dans `v2.20.0-beta.
   <img src="./images/card-sidebar-beam.webp" alt="Aperçu du faisceau lumineux des conversations actives dans la barre latérale" width="100%" />
 </p>
 
-- **Faisceau lumineux autour de la saisie active** : utilise un shader WebGL léger pour animer le contour de la zone de saisie pendant le travail de l'agent et arrête le rendu au repos, avec 6 palettes de couleurs et un réglage de vitesse de `0.25x - 2.0x`.
-- **Faisceau animé dans la barre latérale** : met en évidence les conversations actives dans la barre latérale avec les styles **Balayage inférieur**, **Impulsion interne** ou **Halo externe**, passant en ambre lorsqu'une approbation est attendue.
+<p align="center">
+  <img src="./images/card-progress-orb.webp" alt="Aperçu de la sphère 3D de particules de progression des tâches" width="100%" />
+</p>
+
+- **Faisceau lumineux autour de la saisie active (désactivé par défaut)** : utilise un shader WebGL léger pour animer le contour de la zone de saisie pendant le travail de l'agent et arrête le rendu au repos, avec 6 palettes de couleurs et un réglage de vitesse de `0.25x - 2.0x`.
+- **Faisceau animé dans la barre latérale (désactivé par défaut)** : met en évidence les conversations actives dans la barre latérale avec les styles **Balayage inférieur**, **Impulsion interne** ou **Halo externe**, passant en ambre lorsqu'une approbation est attendue.
+- **Sphère 3D de progression des tâches (désactivable séparément)** : affiche une sphère 3D de particules dans la carte Progression des tâches du panneau Aperçu à droite qui évolue selon 5 états en direct (Résolution, Recherche, En cours, Rédaction et Connexion), en se mettant automatiquement en pause lorsque la fenêtre est masquée ou sans focus ; peut être désactivée indépendamment dans **Paramètres -> Stats et chat** pour ne conserver que la liste de tâches et la barre de points.
 
 ---
 
@@ -304,6 +309,8 @@ Les extensions ci-dessous sont maintenues et publiées indépendamment par des a
 
 - **[agy-supplier-models](https://github.com/holoiallo/agy-supplier-models)** (par [`@holoiallo`](https://github.com/holoiallo), [Releases](https://github.com/holoiallo/agy-supplier-models/releases)) : réutilise les paramètres de fournisseurs personnalisés de Powertools pour exposer des modèles tiers dans le sélecteur de modèle natif pour la conversation principale et les appels d'outils.
 - **[agy-colab-panel](https://github.com/cyscjl/agy-colab-panel)** (par [`@cyscjl`](https://github.com/cyscjl), [Releases](https://github.com/cyscjl/agy-colab-panel/releases)) : affiche le solde CU Google Colab et l'utilisation RAM/GPU dans Antigravity avec maintien de session et mise en file automatique.
+
+**Créer une extension compagne** : consultez le [Guide de création d'extensions compagnes](COMPANION_PLUGINS.md). Les nouvelles extensions doivent suivre la convention de nommage de dossier et d'identifiant `agy-powertools-mods-<slug>`, s'installer côte à côte dans `~/.gemini/config/plugins/` sans modifier les fichiers de Powertools, marquer leurs racines DOM injectées avec `data-agy-ext-root` et lire en lecture seule les variables CSS de thème partagées ainsi que les métadonnées des fournisseurs. Ouvrez une pull request ajoutant votre entrée dans `plugins/registry.json` pour apparaître dans le répertoire des Paramètres.
 
 ---
 

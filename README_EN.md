@@ -150,7 +150,7 @@ The following features are currently available in `v2.20.0-beta.x` and will grad
 
 ---
 
-## Visual Effects (Optional, off by default)
+## Useless Features (But Cool)
 
 <p align="center">
   <img src="docs/images/card-border-beam.webp" alt="Working composer border beam preview" width="100%" />
@@ -160,8 +160,13 @@ The following features are currently available in `v2.20.0-beta.x` and will grad
   <img src="docs/images/card-sidebar-beam.webp" alt="Sidebar running border beam preview" width="100%" />
 </p>
 
-- **Working composer border beam**: Uses a lightweight WebGL shader to animate around the composer while the agent is working and stops rendering once idle, with 6 color palettes and a `0.25x - 2.0x` speed control.
-- **Sidebar running border beam**: Highlights active conversations in the sidebar with **Bottom sweep**, **Inner pulse**, or **Outer pulse** styles, switching to amber when waiting for approval.
+<p align="center">
+  <img src="docs/images/card-progress-orb.webp" alt="3D task progress particle orb preview" width="100%" />
+</p>
+
+- **Working composer border beam (off by default)**: Uses a lightweight WebGL shader to animate around the composer while the agent is working and stops rendering once idle, with 6 color palettes and a `0.25x - 2.0x` speed control.
+- **Sidebar running border beam (off by default)**: Highlights active conversations in the sidebar with **Bottom sweep**, **Inner pulse**, or **Outer pulse** styles, switching to amber when waiting for approval.
+- **3D task progress orb (individually toggleable)**: Renders a 3D particle orb in the right Overview Task Progress card that morphs across 5 live states (Solving, Searching, Working, Composing, and Connecting), pausing automatically when the window is unfocused or hidden; can be turned off independently under **Settings -> Stats & Chat** to keep only the checklist and dot bar.
 
 ---
 
@@ -304,6 +309,8 @@ The extensions below are maintained and published independently by community aut
 
 - **[agy-supplier-models](https://github.com/holoiallo/agy-supplier-models)** (by [`@holoiallo`](https://github.com/holoiallo), [Releases](https://github.com/holoiallo/agy-supplier-models/releases)): Reuses Powertools custom provider settings to expose third-party models inside the native model selector for main-chat use and tool calling.
 - **[agy-colab-panel](https://github.com/cyscjl/agy-colab-panel)** (by [`@cyscjl`](https://github.com/cyscjl), [Releases](https://github.com/cyscjl/agy-colab-panel/releases)): Displays Google Colab CU balance and RAM/GPU usage inside Antigravity with keep-alive and auto-queue support.
+
+**Build a companion extension**: See the [Companion Plugin Authoring Guide](docs/COMPANION_PLUGINS.md). New extensions should follow the `agy-powertools-mods-<slug>` directory and ID naming convention, install side by side under `~/.gemini/config/plugins/` without modifying Powertools files, mark injected DOM roots with `data-agy-ext-root`, and read shared theme CSS variables and provider metadata in read-only mode. Open a pull request adding your entry to `plugins/registry.json` to appear in the Settings directory.
 
 ---
 

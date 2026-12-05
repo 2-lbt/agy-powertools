@@ -150,7 +150,7 @@ Os recursos abaixo estão disponíveis atualmente em `v2.20.0-beta.x` e seguirã
 
 ---
 
-## Efeitos visuais (Opcional, desativado por padrão)
+## Recursos inúteis (mas legais)
 
 <p align="center">
   <img src="./images/card-border-beam.webp" alt="Prévia do feixe de luz na borda do editor ao trabalhar" width="100%" />
@@ -160,8 +160,13 @@ Os recursos abaixo estão disponíveis atualmente em `v2.20.0-beta.x` e seguirã
   <img src="./images/card-sidebar-beam.webp" alt="Prévia do feixe de luz nas conversas ativas da barra lateral" width="100%" />
 </p>
 
-- **Feixe de luz na borda do editor ao trabalhar**: Usa um shader WebGL leve para animar ao redor do editor enquanto o agente trabalha e interrompe a renderização ao ficar ocioso, com 6 paletas de cores e controle de velocidade de `0.25x - 2.0x`.
-- **Feixe de luz nas conversas ativas da barra lateral**: Destaca conversas em execução na barra lateral com os estilos **Varredura na borda inferior**, **Pulsação interna** ou **Pulsação externa**, mudando para âmbar quando aguarda aprovação.
+<p align="center">
+  <img src="./images/card-progress-orb.webp" alt="Prévia da esfera 3D de partículas de progresso da tarefa" width="100%" />
+</p>
+
+- **Feixe de luz na borda do editor ao trabalhar (desativado por padrão)**: Usa um shader WebGL leve para animar ao redor do editor enquanto o agente trabalha e interrompe a renderização ao ficar ocioso, com 6 paletas de cores e controle de velocidade de `0.25x - 2.0x`.
+- **Feixe de luz nas conversas ativas da barra lateral (desativado por padrão)**: Destaca conversas em execução na barra lateral com os estilos **Varredura na borda inferior**, **Pulsação interna** ou **Pulsação externa**, mudando para âmbar quando aguarda aprovação.
+- **Esfera 3D de progresso da tarefa (alternável individualmente)**: Renderiza uma esfera 3D de partículas no cartão Progresso da tarefa do painel direito Visão geral que alterna entre 5 estados ao vivo (Resolvendo, Pesquisando, Trabalhando, Redigindo e Conectando), pausando automaticamente quando a janela perde o foco ou fica oculta; pode ser desativada separadamente em **Configurações -> Estatísticas e chat** para manter apenas a lista de tarefas e a barra de pontos.
 
 ---
 
@@ -304,6 +309,8 @@ As extensões abaixo são mantidas e publicadas de forma independente por autore
 
 - **[agy-supplier-models](https://github.com/holoiallo/agy-supplier-models)** (por [`@holoiallo`](https://github.com/holoiallo), [Releases](https://github.com/holoiallo/agy-supplier-models/releases)): Reaproveita as configurações de provedores personalizados do Powertools para expor modelos de terceiros no seletor nativo de modelos para o chat principal e chamadas de ferramentas.
 - **[agy-colab-panel](https://github.com/cyscjl/agy-colab-panel)** (por [`@cyscjl`](https://github.com/cyscjl), [Releases](https://github.com/cyscjl/agy-colab-panel/releases)): Exibe o saldo de CU do Google Colab e o uso de RAM/GPU dentro do Antigravity com suporte a keep-alive e fila automática.
+
+**Criar uma extensão complementar**: Consulte o [Guia de criação de plugins complementares](COMPANION_PLUGINS.md). Novas extensões devem seguir a convenção de diretório e identificador `agy-powertools-mods-<slug>`, ser instaladas lado a lado em `~/.gemini/config/plugins/` sem modificar arquivos do Powertools, marcar raízes DOM injetadas com `data-agy-ext-root` e ler variáveis CSS de tema compartilhadas e metadados de provedores em modo somente leitura. Abra um pull request adicionando sua entrada em `plugins/registry.json` para aparecer no diretório das Configurações.
 
 ---
 

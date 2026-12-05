@@ -150,7 +150,7 @@ Las siguientes funciones están disponibles actualmente en `v2.20.0-beta.x` y pa
 
 ---
 
-## Efectos visuales (Opcional, desactivado por defecto)
+## Funciones inútiles (pero geniales)
 
 <p align="center">
   <img src="./images/card-border-beam.webp" alt="Vista previa del borde luminoso del compositor al trabajar" width="100%" />
@@ -160,8 +160,13 @@ Las siguientes funciones están disponibles actualmente en `v2.20.0-beta.x` y pa
   <img src="./images/card-sidebar-beam.webp" alt="Vista previa del borde luminoso de conversaciones activas en la barra lateral" width="100%" />
 </p>
 
-- **Borde luminoso del compositor al trabajar**: Usa un shader WebGL ligero para animar el borde del compositor mientras el agente trabaja y detiene el renderizado al quedar inactivo, con 6 paletas de colores y control de velocidad de `0.25x - 2.0x`.
-- **Borde luminoso en la barra lateral**: Destaca las conversaciones activas en la barra lateral con los estilos **Barrido inferior**, **Pulso interno** o **Pulso externo**, cambiando a ámbar cuando espera aprobación.
+<p align="center">
+  <img src="./images/card-progress-orb.webp" alt="Vista previa de la esfera 3D de partículas de progreso de tareas" width="100%" />
+</p>
+
+- **Borde luminoso del compositor al trabajar (desactivado por defecto)**: Usa un shader WebGL ligero para animar el borde del compositor mientras el agente trabaja y detiene el renderizado al quedar inactivo, con 6 paletas de colores y control de velocidad de `0.25x - 2.0x`.
+- **Borde luminoso en la barra lateral (desactivado por defecto)**: Destaca las conversaciones activas en la barra lateral con los estilos **Barrido inferior**, **Pulso interno** o **Pulso externo**, cambiando a ámbar cuando espera aprobación.
+- **Esfera 3D de progreso de tareas (alternable por separado)**: Renderiza una esfera 3D de partículas en la tarjeta Progreso de tareas del panel derecho de Resumen que cambia entre 5 estados en vivo (Resolviendo, Buscando, Trabajando, Redactando y Conectando), pausándose automáticamente cuando la ventana pierde el foco o queda oculta; puede desactivarse por separado en **Configuración -> Estadísticas y chat** para conservar solo la lista de tareas y la barra de puntos.
 
 ---
 
@@ -304,6 +309,8 @@ Las extensiones siguientes son mantenidas y publicadas de forma independiente po
 
 - **[agy-supplier-models](https://github.com/holoiallo/agy-supplier-models)** (por [`@holoiallo`](https://github.com/holoiallo), [Releases](https://github.com/holoiallo/agy-supplier-models/releases)): Reutiliza la configuración de proveedores personalizados de Powertools para exponer modelos de terceros en el selector nativo de modelos para el chat principal y llamadas a herramientas.
 - **[agy-colab-panel](https://github.com/cyscjl/agy-colab-panel)** (por [`@cyscjl`](https://github.com/cyscjl), [Releases](https://github.com/cyscjl/agy-colab-panel/releases)): Muestra el saldo de CU de Google Colab y el uso de RAM/GPU dentro de Antigravity con soporte de keep-alive y cola automática.
+
+**Crear una extensión complementaria**: Consulta la [Guía de creación de plugins complementarios](COMPANION_PLUGINS.md). Las nuevas extensiones deben seguir la convención de nombres de directorio e identificador `agy-powertools-mods-<slug>`, instalarse junto a Powertools en `~/.gemini/config/plugins/` sin modificar archivos de Powertools, marcar las raíces DOM inyectadas con `data-agy-ext-root` y leer en modo de solo lectura las variables CSS de tema compartidas y los metadatos de proveedores. Abre una pull request añadiendo tu entrada a `plugins/registry.json` para aparecer en el directorio de Configuración.
 
 ---
 

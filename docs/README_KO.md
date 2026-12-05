@@ -150,7 +150,7 @@ Powertools는 동일한 로컬 설정과 사용량 데이터를 공유하는 **�
 
 ---
 
-## 시각 효과 (선택 사항, 기본 꺼짐)
+## 쓸모는 없지만 멋진 기능
 
 <p align="center">
   <img src="./images/card-border-beam.webp" alt="작업 중 입력창 테두리 빔 미리보기" width="100%" />
@@ -160,8 +160,13 @@ Powertools는 동일한 로컬 설정과 사용량 데이터를 공유하는 **�
   <img src="./images/card-sidebar-beam.webp" alt="사이드바 실행 중 테두리 빔 미리보기" width="100%" />
 </p>
 
-- **작업 중 입력창 테두리 빔**: 경량 WebGL 셰이더를 사용해 에이전트가 작업하는 동안 입력창 둘레에 애니메이션을 표시하고 유휴 상태가 되면 렌더링을 중지합니다. 6가지 색상 팔레트와 `0.25x - 2.0x` 속도 조절을 지원합니다.
-- **사이드바 실행 중 테두리 빔**: 사이드바에서 활성 상태인 대화를 **하단 스윕**, **내부 펄스** 또는 **외부 펄스** 스타일로 강조 표시하며, 승인 대기 중에는 호박색으로 전환됩니다.
+<p align="center">
+  <img src="./images/card-progress-orb.webp" alt="3D 작업 진행 파티클 구체 미리보기" width="100%" />
+</p>
+
+- **작업 중 입력창 테두리 빔 (기본 꺼짐)**: 경량 WebGL 셰이더를 사용해 에이전트가 작업하는 동안 입력창 둘레에 애니메이션을 표시하고 유휴 상태가 되면 렌더링을 중지합니다. 6가지 색상 팔레트와 `0.25x - 2.0x` 속도 조절을 지원합니다.
+- **사이드바 실행 중 테두리 빔 (기본 꺼짐)**: 사이드바에서 활성 상태인 대화를 **하단 스윕**, **내부 펄스** 또는 **외부 펄스** 스타일로 강조 표시하며, 승인 대기 중에는 호박색으로 전환됩니다.
+- **3D 작업 진행 구체 (개별 전환 가능)**: 오른쪽 개요의 작업 진행 카드에 3D 파티클 구체를 렌더링해 5가지 실시간 상태(추론 중, 검색 중, 작업 중, 응답 작성 중, 연결 중)에 따라 형태가 변하며, 창이 포커스를 잃거나 숨겨지면 자동으로 일시 정지합니다. **설정 -> 통계 및 채팅**에서 개별적으로 꺼 체크리스트와 점 진행률 막대만 유지할 수 있습니다.
 
 ---
 
@@ -304,6 +309,8 @@ sh ./install.sh
 
 - **[agy-supplier-models](https://github.com/holoiallo/agy-supplier-models)** (작성자 [`@holoiallo`](https://github.com/holoiallo), [Releases](https://github.com/holoiallo/agy-supplier-models/releases)): Powertools 사용자 지정 공급자 설정을 재사용해 기본 대화 및 도구 호출용 네이티브 모델 선택기에 서드파티 모델을 노출합니다.
 - **[agy-colab-panel](https://github.com/cyscjl/agy-colab-panel)** (작성자 [`@cyscjl`](https://github.com/cyscjl), [Releases](https://github.com/cyscjl/agy-colab-panel/releases)): Antigravity 내부에 Google Colab CU 잔액과 RAM/GPU 사용량을 표시하며 연결 유지 및 자동 대기열을 지원합니다.
+
+**동반 확장 기능 만들기**: 자세한 내용은 [동반 플러그인 제작 가이드](COMPANION_PLUGINS.md)를 참고하세요. 새 확장 기능은 `agy-powertools-mods-<slug>` 디렉터리 및 ID 명명 규칙을 따르고, Powertools 파일을 수정하지 않고 `~/.gemini/config/plugins/` 아래에 나란히 설치하며, 주입한 DOM 루트에 `data-agy-ext-root` 마커를 표시하고 공유 테마 CSS 변수와 공급자 메타데이터를 읽기 전용 모드로 참조해야 합니다. 설정 디렉터리에 등록하려면 `plugins/registry.json`에 항목을 추가하는 Pull Request를 열어 주세요.
 
 ---
 
