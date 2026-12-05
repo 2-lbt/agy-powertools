@@ -7563,11 +7563,15 @@ test('Issue #393 & hideClaudeQuota: sidebar switcher shows compact reset countdo
   const rowBResets = ui.findAll(rowB, n => n.props?.['data-testid'] === 'agy-acct-mini-reset').map(n => ui.collectText(n).trim());
   assert.deepEqual(rowBResets, ['2h'], 'Offline bucket past reset omits countdown (shows ≈100% instead of claiming confirmed reset), while ticking Claude shows 2h');
   assert.ok(ui.collectText(rowB).includes('≈100%'));
+  assert.ok(ui.find(rowB, 'agy-popover-updated-acct-b'), 'Offline updated timestamp sits inline on the right of the email row');
+  assert.equal(ui.find(rowA, 'agy-popover-updated-acct-a'), null, 'Active account omits offline updated timestamp');
 
-  // 2. Toggle hideClaudeQuota on from popover: hides Claude/GPT and expands Gemini into 5h + Weekly dual columns with both countdowns!
+  // 2. Toggle hideClaudeQuota on from popover: icon-only Gemini button hides Claude/GPT and expands Gemini into 5h + Weekly dual columns with both countdowns!
   const popToggle = ui.find(swTree, 'agy-popover-hide-claude-toggle');
   assert.ok(popToggle);
   assert.equal(popToggle.props['aria-pressed'], false);
+  assert.equal(popToggle.props['aria-label'], '仅 Gemini');
+  assert.equal(ui.collectText(popToggle).trim(), '', 'Popover Gemini-only toggle renders as icon-only button');
   popToggle.props.onClick();
 
   swTree = ui.renderSwitcher();
@@ -7621,6 +7625,7 @@ test('Issue #393 & hideClaudeQuota: sidebar switcher shows compact reset countdo
     'Hide Claude / GPT quota',
     'Hide Claude / GPT quota bars across quota panels and account views; multi-account views use the freed slot to show Gemini 5H and weekly quotas side by side.',
     'Hide Claude / GPT quota and show Gemini 5H + weekly together',
+    'Gemini only active (click to show all quotas)',
     '5H + 7d'
   ];
   for (const lang of SUPPORTED_LANGUAGES) {
