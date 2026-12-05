@@ -274,16 +274,17 @@ test('worker bootstrap discovers the system proxy once for checksum and package 
   let queries = 0, launch;
   try {
     process.env = Object.fromEntries(Object.entries(parentEnv).filter(([key]) => !/^(https?|no|all)_proxy$/i.test(key)));
-    t.mock.method(childProcess, 'spawn', (_exe, args, opts) => {
+    t.mock.method(childProcess, 'spawn', (exe, args, opts) => {
       launch = { args, env: opts.env };
       if (process.platform === 'win32') {
-        const delegate = Buffer.from(args.at(-1), 'base64').toString('utf16le');
-        const encoded = delegate.match(/-EncodedCommand ([A-Za-z0-9+/=]+)/)[1];
-        const broker = Buffer.from(encoded, 'base64').toString('utf16le');
-        assert.match(broker, /\$env:NODE_USE_ENV_PROXY = '0'/);
-        assert.doesNotMatch(broker, /HTTPS_PROXY/i);
-        const script = broker.match(/\$script = '([^']+)'/)[1];
-        const planPath = broker.match(/\$plan = '([^']+)'/)[1];
+        assert.match(exe, /explorer\.exe$/i);
+        const cmdPath = args[0];
+        assert.ok(cmdPath.endsWith('run-update-worker.cmd'));
+        const cmdBody = readFileSync(cmdPath, 'utf8');
+        assert.match(cmdBody, /set "NODE_USE_ENV_PROXY=0"/);
+        assert.doesNotMatch(cmdBody, /HTTPS_PROXY/i);
+        const script = join(dirname(cmdPath), 'update-worker.mjs');
+        const planPath = resolve(dirname(cmdPath), '..', '..', 'plan.json');
         acknowledgeUpdate(planPath);
         launch = { args: [script, planPath], env: { ...opts.env, NODE_USE_ENV_PROXY: '0' } };
       }
@@ -1127,6 +1128,38 @@ test('installPlugin stops a stale sidecar respawned mid-install before re-enabli
     assert.equal(runtimeRecords(runtimeDir).length, 0);
   } finally {
     await closeStale?.().catch(() => {});
+    s.clean();
+  }
+});
+
+test('Windows uninstall deregisters plugin and hooks even when install dir is locked by a process CWD', { skip: process.platform !== 'win32' }, async () => {
+  const s = sandbox();
+  let child;
+  try {
+    await installPlugin({ bundle: original, home: s.home, stop });
+    const hooksPath = join(s.paths.root, 'config', 'hooks.json');
+    atomicJson(hooksPath, { 'agy-powertools-telemetry': { cmd: 'x' }, other: { keep: true } });
+    child = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], {
+      cwd: s.paths.installed, windowsHide: true, stdio: 'ignore'
+    });
+    await new Promise((resolveSpawn, rejectSpawn) => { child.once('spawn', resolveSpawn); child.once('error', rejectSpawn); });
+    const result = await uninstallPlugin({ home: s.home, stop });
+    assert.equal(result.unregistered, true);
+    assert.equal(result.removed, false);
+    assert.ok(result.lockedPaths.includes(s.paths.installed));
+    assert.equal(existsSync(join(s.paths.installed, 'plugin.json')), false, 'unlocked files inside locked folder should still be pruned');
+    const config = JSON.parse(readFileSync(s.paths.config, 'utf8'));
+    assert.equal(config.plugins['agy-powertools'], undefined);
+    assert.deepEqual(config.plugins.other, { enabled: true });
+    const hooks = JSON.parse(readFileSync(hooksPath, 'utf8'));
+    assert.equal(hooks['agy-powertools-telemetry'], undefined);
+    assert.deepEqual(hooks.other, { keep: true });
+  } finally {
+    if (child?.pid) {
+      const exited = new Promise(resolveExit => child.once('exit', resolveExit));
+      child.kill();
+      await exited;
+    }
     s.clean();
   }
 });

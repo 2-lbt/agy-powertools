@@ -719,7 +719,9 @@ test('openLocalFile dispatches platform commands and blocks runnable Windows fil
     writeFileSync(script, 'console.log(1)', 'utf8');
     const calls = [];
     const fakeSpawn = (cmd, args, opts) => {
-      calls.push({ cmd, args, opts });
+      assert.equal(opts.env?.ELECTRON_RUN_AS_NODE, undefined);
+      const { env: _env, ...restOpts } = opts;
+      calls.push({ cmd, args, opts: restOpts });
       return { unref() {} };
     };
 
@@ -2802,6 +2804,54 @@ test('Windows relaunch uses clean non-VBS explorer-cmd -> node-worker chain with
     assert.equal(blockedRes.reason, 'relaunch-blocked');
     assert.equal(blockedSpawns.length, 2);
     assert.equal(existsSync(blockedSched.jobPath), false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('openLocalFile and openFileWithApp sanitize Electron and Antigravity env vars (#394)', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-open-env-'));
+  try {
+    const file = join(root, 'notes.md');
+    const vsCodeDir = join(root, 'Programs', 'Microsoft VS Code');
+    mkdirSync(vsCodeDir, { recursive: true });
+    const editor = join(vsCodeDir, 'Code.exe');
+    writeFileSync(file, '# hello\n');
+    writeFileSync(editor, '');
+    const dirtyEnv = {
+      PATH: root,
+      USER_KEEP: '1',
+      ELECTRON_RUN_AS_NODE: '1',
+      NODE_OPTIONS: '--max-old-space-size=4096',
+      ANTIGRAVITY_CSRF_TOKEN: 'secret-token',
+      ANTIGRAVITY_SIDECAR_TOKEN: 'sidecar-secret',
+      AGY_POWERTOOLS_VERSION: '2.20.0'
+    };
+
+    const seen = [];
+    await openLocalFile(pathToFileURL(file).href, {
+      platform: 'win32',
+      env: dirtyEnv,
+      exists: p => p === file,
+      stat: () => ({ isDirectory: () => false }),
+      spawnProcess(cmd, args, opts) { seen.push({ cmd, args, env: opts.env }); }
+    });
+    await openFileWithApp(pathToFileURL(file).href, 'vscode', {
+      home: root,
+      platform: 'win32',
+      env: { ...dirtyEnv, LOCALAPPDATA: root },
+      exists: p => p === file || p === editor,
+      spawnProcess(cmd, args, opts) { seen.push({ cmd, args, env: opts.env }); }
+    });
+    assert.equal(seen.length, 2);
+    for (const call of seen) {
+      assert.equal(call.env.USER_KEEP, '1');
+      assert.equal(call.env.ELECTRON_RUN_AS_NODE, undefined);
+      assert.equal(call.env.NODE_OPTIONS, undefined);
+      assert.equal(call.env.ANTIGRAVITY_CSRF_TOKEN, undefined);
+      assert.equal(call.env.ANTIGRAVITY_SIDECAR_TOKEN, undefined);
+      assert.equal(call.env.AGY_POWERTOOLS_VERSION, undefined);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
