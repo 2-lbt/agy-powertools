@@ -316,6 +316,12 @@ As extensões abaixo são mantidas e publicadas de forma independente por autore
 
 ## Registro de alterações
 
+### v2.19.19
+
+**Correções**
+- **proxy** Corrigida a falha do proxy independente sem TUN no Windows após atualizar para o Antigravity v2.38 (#399)
+- **ssh** Corrigido o tráfego SSH elevado contínuo durante streaming em conversas longas e a janela incompleta de consulta de cotas remotas (#398, PR #407)
+
 ### v2.19.18
 
 **Localização e clareza dos menus**
@@ -337,22 +343,10 @@ As extensões abaixo são mantidas e publicadas de forma independente por autore
 **Recursos e melhorias**
 - Adicionadas contagens regressivas compactas de redefinição abaixo de cada barra no alternador rápido de contas da barra lateral e alinhados os horários offline à linha de e-mail (#393); adicionados o alternador **Ocultar cota de Claude / GPT** e um botão rápido para que a exibição de múltiplas contas mostre as cotas Gemini de 5 horas e semanal lado a lado.
 
-### v2.19.16
-
-**Alterações de padrão**
-- **Atualizações de etapa**, orientação de busca paralela e substituições da meta de contexto agora vêm desativadas por padrão em novas instalações e redefinições, mantendo inalteradas as configurações de usuários existentes; removido o arquivo legado de regras embutido.
-
-**Novos recursos**
-- Adicionadas as opções **Exportar como Markdown** (com resumos de ferramentas e blocos de pensamento opcionais, download ou cópia) e **Copiar caminho do arquivo** aos menus de contexto de conversas na barra lateral (#282, #361, PR #363).
-
-**Compatibilidade e correções**
-- Concluída a cobertura nos 13 idiomas para as atualizações de interface do Antigravity v2.37 e v2.38 e corrigidos placeholders sem tradução e lentidão nas Configurações (#349, #365, #384).
-- Adicionada reversão segura de instalação/atualização compatível com links simbólicos (#336), corrigidos colagem/soltura de arquivos grandes e permissões de ditado (PR #343), adicionada recuperação manual de conta na tela de login (#367) e corrigidas estatísticas remotas de velocidade/contexto via SSH (#373).
-- Filtrada dinamicamente a tabela de Preços pelos modelos disponíveis e ocultados alternadores promocionais expirados, unificado o estilo do campo de busca nativo e ocultados subagentes não atribuídos concluídos na Visão geral.
-
 <details>
-<summary>Lançamentos Estáveis anteriores (v2.19.0 - v2.19.15)</summary>
+<summary>Lançamentos Estáveis anteriores (v2.19.0 - v2.19.16)</summary>
 
+- **v2.19.16**: Relatórios de etapa, busca paralela e limite de contexto desativados por padrão em novas instalações; adicionados exportar para Markdown (#282, PR #363) e copiar caminho (#361), traduções em 13 idiomas v2.37/v2.38 e correções de atualização (#336, PR #343, #367, #373).
 - **v2.19.15**: Adaptação às mudanças de layout da barra lateral do Antigravity v2.38.0 (#338, #341, #360), botão de recuperação do Sidecar (#351), correções ao adicionar contas no Windows (#369), registros truncados de ferramentas (#325), sobreposição da previsão de intenção (#366) e bloqueios de edição no local enquanto ocupado (#326); saudações iniciais localizadas nos 13 idiomas (PR #333) e correções de compatibilidade de temas e GitLens (PR #328, #330, #339).
 - **v2.19.12 - v2.19.14**: Melhorado o isolamento do processo de atualização a quente no Windows com reversão automática (#319); sondagens de credenciais no Windows movidas para fora da thread principal (#318) e reduzido o tráfego ocioso de sincronização SSH (#324); reforçados a verificação da conta ativa, o adiamento da troca no macOS e os avisos de divergência (PR #296, #300); adicionados detecção somente leitura de travamento de stream e avisos de 90 segundos de silêncio (#297); corrigido o recorte de popovers no Linux X11 (PR #236); adicionados selos opcionais de cota do Codex na Visão geral (#316) e menus de contexto nativos no grupo de monitoramento da barra lateral (PR #302).
 - **v2.19.9 - v2.19.11**: Preservada a estrutura nativa da conversa em janelas estreitas (#280); adicionadas camadas de velocidade do Codex para subagentes externos (PR #295); expandidos os popovers de contexto e velocidade do editor (#264) e adicionados filtragem cruzada e links de detalhamento na Visão geral (#275); melhorados o roteamento de proxy e as verificações de ativos de atualização (#283, #291).

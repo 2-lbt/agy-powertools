@@ -316,6 +316,12 @@ Las extensiones siguientes son mantenidas y publicadas de forma independiente po
 
 ## Registro de cambios
 
+### v2.19.19
+
+**Correcciones**
+- **proxy** Se corrigió el fallo del proxy independiente sin TUN en Windows tras actualizar a Antigravity v2.38 (#399)
+- **ssh** Se redujo el tráfico SSH elevado durante el streaming de conversaciones largas y se corrigió la ventana de consulta de cuotas remotas (#398, PR #407)
+
 ### v2.19.18
 
 **Localización y distinción de menús**
@@ -337,22 +343,10 @@ Las extensiones siguientes son mantenidas y publicadas de forma independiente po
 **Funciones y mejoras**
 - Se añadieron cuentas regresivas compactas de reinicio debajo de cada barra en el selector rápido de cuentas de la barra lateral y se alinearon las marcas de tiempo sin conexión con la fila del correo (#393); se añadió el interruptor **Ocultar cuota de Claude / GPT** y un botón de icono rápido para mostrar las cuotas de 5 horas y semanal de Gemini una junto a la otra en vistas multicuenta.
 
-### v2.19.16
-
-**Cambios predeterminados**
-- **Actualizaciones por etapa**, la guía de búsqueda en paralelo y los cambios de objetivo de contexto quedan ahora desactivados por defecto en nuevas instalaciones y restablecimientos sin alterar las configuraciones existentes; se eliminó el antiguo archivo de reglas incluido.
-
-**Nuevas funciones**
-- Se añadieron **Exportar como Markdown** (con resúmenes de herramientas y bloques de pensamiento opcionales, descarga o copia) y **Copiar ruta del archivo** a los menús contextuales de conversación de la barra lateral (#282, #361, PR #363).
-
-**Compatibilidad y correcciones**
-- Se completó la cobertura en 13 idiomas para los cambios de interfaz de Antigravity v2.37 y v2.38, y se corrigieron textos de marcador sin traducir y lentitud en Configuración (#349, #365, #384).
-- Se añadió reversión segura con enlaces simbólicos al instalar o actualizar (#336), se corrigió el pegado/arrastre de archivos grandes y permisos de dictado (PR #343), se añadió recuperación manual de cuentas en la pantalla de inicio de sesión (#367) y se corrigieron las estadísticas de velocidad y contexto en SSH remoto (#373).
-- Se filtró dinámicamente la tabla de Precios por modelos disponibles ocultando opciones promocionales vencidas, se unificó el estilo de los campos de búsqueda nativos y se ocultaron los subagentes finalizados sin atribuir en Resumen.
-
 <details>
-<summary>Versiones Estables anteriores (v2.19.0 - v2.19.15)</summary>
+<summary>Versiones Estables anteriores (v2.19.0 - v2.19.16)</summary>
 
+- **v2.19.16**: Se desactivaron por defecto los informes de etapa, la búsqueda paralela y los límites de contexto en instalaciones nuevas; se añadieron exportación a Markdown (#282, PR #363) y copiar ruta (#361), cobertura de 13 idiomas v2.37/v2.38 y mejoras de actualización (#336, PR #343, #367, #373).
 - **v2.19.15**: Se adaptó el diseño de la barra lateral de Antigravity v2.38.0 (#338, #341, #360), se añadió un botón de recuperación de Sidecar (#351), se corrigieron la adición de cuentas en Windows (#369), los registros de herramientas truncados (#325), la superposición de predicción de intención (#366) y la edición en línea durante actividad (#326); se localizaron los saludos iniciales en 13 idiomas (PR #333) y se corrigió la compatibilidad de temas y GitLens (PR #328, #330, #339).
 - **v2.19.12 - v2.19.14**: Se mejoró el aislamiento de procesos de la actualización en caliente en Windows con reversión automática (#319); se movieron las comprobaciones de credenciales de Windows fuera del hilo principal (#318) y se redujo el tráfico SSH en reposo (#324); se reforzaron la verificación de la cuenta activa, el cambio diferido en macOS y los avisos de discrepancia (PR #296, #300); se añadió detección en solo lectura de bloqueos de flujo y avisos tras 90 segundos de silencio (#297); se corrigió el recorte de ventanas emergentes en Linux X11 (PR #236); se añadieron insignias opcionales de cuota de Codex en Resumen (#316) y menús contextuales nativos en el grupo de seguimiento de la barra lateral (PR #302).
 - **v2.19.9 - v2.19.11**: Se conservó el esquema nativo de conversación en ventanas estrechas (#280); se añadieron niveles de velocidad de Codex para subagentes externos (PR #295); se ampliaron los paneles emergentes de contexto y velocidad del compositor (#264) y se añadieron filtrado cruzado y enlaces de detalle en Resumen (#275); se mejoraron el enrutamiento de proxy y las comprobaciones de archivos de actualización (#283, #291).

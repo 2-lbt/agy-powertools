@@ -316,6 +316,12 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 
 ## Lịch sử phiên bản
 
+### v2.19.19
+
+**Sửa lỗi**
+- **proxy** Sửa lỗi proxy độc lập không cần TUN trên Windows ngừng hoạt động sau khi nâng cấp lên Antigravity v2.38 (#399)
+- **ssh** Sửa lỗi lưu lượng SSH tăng cao liên tục khi phát trực tuyến hội thoại dài và cửa sổ truy vấn hạn mức từ xa bị thiếu (#398, PR #407)
+
 ### v2.19.18
 
 **Bản địa hóa và phân biệt menu**
@@ -337,22 +343,10 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 **Tính năng và cải tiến**
 - Thêm bộ đếm ngược đặt lại gọn gàng bên dưới mỗi thanh hạn mức trong bộ chuyển tài khoản nhanh ở thanh bên và căn thời gian cập nhật của tài khoản ngoại tuyến ngang hàng email (#393); thêm tùy chọn **Ẩn hạn mức Claude / GPT** cùng nút biểu tượng nhanh để chế độ nhiều tài khoản hiển thị song song hạn mức Gemini 5 giờ và tuần.
 
-### v2.19.16
-
-**Thay đổi mặc định**
-- **Cập nhật theo giai đoạn**, gợi ý tìm kiếm song song và ghi đè mục tiêu ngữ cảnh hiện mặc định tắt với lượt cài mới và khi đặt lại, giữ nguyên cấu hình đã lưu của người dùng cũ; gỡ bỏ tệp quy tắc cũ đi kèm.
-
-**Tính năng mới**
-- Thêm **Xuất sang Markdown** (tùy chọn kèm tóm tắt công cụ và khối suy nghĩ, tải xuống hoặc sao chép) và **Sao chép đường dẫn file** vào menu ngữ cảnh hội thoại ở thanh bên (#282, #361, PR #363).
-
-**Tương thích và sửa lỗi**
-- Hoàn thiện bản dịch 13 ngôn ngữ cho các cập nhật giao diện của Antigravity v2.37 và v2.38, sửa lỗi sót bản dịch placeholder khung nhập và độ trễ trang Cài đặt (#349, #365, #384).
-- Hỗ trợ cài đặt, nâng cấp và hoàn tác an toàn với liên kết tượng trưng (#336), sửa lỗi dán/kéo thả tệp lớn và quyền đọc chính tả (PR #343), thêm lối vào khôi phục tài khoản thủ công trên màn hình đăng nhập (#367) và sửa thống kê tốc độ/ngữ cảnh qua SSH từ xa (#373).
-- Lọc động Bảng giá theo các mô hình hiện có và ẩn các nút khuyến mãi đã hết hạn, đồng bộ kiểu ô tìm kiếm gốc và ẩn các tác nhân phụ chưa gán đã hoàn tất trong bảng Tổng quan.
-
 <details>
-<summary>Các bản Stable trước đó (v2.19.0 - v2.19.15)</summary>
+<summary>Các bản Stable trước đó (v2.19.0 - v2.19.16)</summary>
 
+- **v2.19.16**: Tắt mặc định báo cáo giai đoạn, tìm kiếm song song và giới hạn ngữ cảnh cho lần cài mới; thêm xuất Markdown (#282, PR #363) và sao chép đường dẫn (#361); bổ sung bản dịch 13 ngôn ngữ v2.37/v2.38 và sửa lỗi nâng cấp liên kết mềm (#336, PR #343, #367, #373).
 - **v2.19.15**: Thích ứng với thay đổi bố cục thanh bên Antigravity v2.38.0 (#338, #341, #360), thêm nút khôi phục Sidecar (#351), sửa lỗi thêm tài khoản trên Windows (#369), cắt ngắn nhật ký gọi công cụ (#325), chồng lấp dự đoán ý định (#366) và sửa tại chỗ khi đang xử lý (#326); bản địa hóa lời chào trang chủ 13 ngôn ngữ (PR #333), sửa lỗi chủ đề và tương thích GitLens (PR #328, #330, #339).
 - **v2.19.12 - v2.19.14**: Cải thiện cô lập tiến trình cập nhật nóng trên Windows kèm tự động hoàn tác (#319); chuyển truy vấn chứng thực Windows khỏi luồng chính (#318) và giảm lưu lượng đồng bộ SSH khi rảnh (#324); gia cố xác minh tài khoản đang hoạt động, trì hoãn chuyển tài khoản trên macOS và cảnh báo lệch chứng thực (PR #296, #300); thêm phát hiện đứt luồng chỉ đọc và thông báo im lặng 90 giây (#297); sửa lỗi cắt xén cửa sổ nổi trên Linux X11 (PR #236); thêm huy hiệu hạn mức Codex tùy chọn trong Tổng quan (#316) và menu chuột phải gốc cho nhóm theo dõi thanh bên (PR #302).
 - **v2.19.9 - v2.19.11**: Giữ nguyên mục lục hội thoại gốc trên cửa sổ hẹp (#280); thêm mức tốc độ Codex cho tác nhân phụ bên ngoài (PR #295); mở rộng cửa sổ bật lên ngữ cảnh và tốc độ ở khung nhập (#264), thêm lọc chéo và liên kết đi sâu ở Tổng quan (#275); cải thiện định tuyến proxy và kiểm tra tệp cập nhật (#283, #291).

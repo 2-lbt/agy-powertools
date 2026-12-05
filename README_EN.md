@@ -316,6 +316,12 @@ The extensions below are maintained and published independently by community aut
 
 ## Changelog
 
+### v2.19.19
+
+**Bug Fixes**
+- **proxy** Fixed Windows standalone no-TUN proxy failing after upgrading to Antigravity v2.38 (#399)
+- **ssh** Fixed sustained high SSH remote traffic during large streaming chats and incomplete remote quota lookback windows (#398, PR #407)
+
 ### v2.19.18
 
 **Localization & Menu Clarity**
@@ -337,22 +343,10 @@ The extensions below are maintained and published independently by community aut
 **Features & Improvements**
 - Added compact reset countdowns beneath each bar in the sidebar Quick Account Switcher and aligned offline timestamps to the email row (#393); added a **Hide Claude / GPT quota** toggle and quick icon button so multi-account views show Gemini 5-hour and weekly quotas side by side.
 
-### v2.19.16
-
-**Default Changes**
-- **Stage updates**, parallel search guidance, and context target overrides are now off by default for new installs and resets while keeping existing user configurations unchanged; removed the legacy bundled rules file.
-
-**New Features**
-- Added **Export as Markdown** (with optional tool summaries and thinking blocks, download or copy) and **Copy file path** to sidebar conversation context menus (#282, #361, PR #363).
-
-**Compatibility & Fixes**
-- Completed 13-language coverage for Antigravity v2.37 and v2.38 UI updates and fixed untranslated input placeholders and Settings lag (#349, #365, #384).
-- Added symlink-safe install/upgrade rollback (#336), fixed large-file paste/drop and dictation permissions (PR #343), added login-screen manual account recovery (#367), and fixed SSH remote speed/context stats (#373).
-- Filtered Pricing dynamically by available models and hid expired promo toggles, unified native search input styling, and hid finished unattributed subagents in Overview.
-
 <details>
-<summary>Earlier Stable releases (v2.19.0 - v2.19.15)</summary>
+<summary>Earlier Stable releases (v2.19.0 - v2.19.16)</summary>
 
+- **v2.19.16**: Turned off stage updates, parallel search guidance, and context target overrides by default for new installs; added sidebar Export as Markdown (#282, PR #363) and Copy file path (#361); completed Antigravity v2.37/v2.38 13-language coverage and fixed symlink upgrades, large-file paste, login-screen recovery, and SSH remote stats (#336, PR #343, #367, #373).
 - **v2.19.15**: Adapted to Antigravity v2.38.0 sidebar layout changes (#338, #341, #360), added a Sidecar recovery button (#351), fixed Windows account-add (#369), truncated tool logs (#325), intent overlap (#366), and busy-state inline edits (#326); localized 13-language home greetings (PR #333) and fixed theme and GitLens compatibility (PR #328, #330, #339).
 - **v2.19.12 - v2.19.14**: Improved Windows hot-update process isolation with automatic rollback (#319); moved Windows credential probes off the main thread (#318) and reduced idle SSH sync traffic (#324); hardened active-account verification, deferred macOS switching, and mismatch warnings (PR #296, #300); added read-only stream-stall detection and 90-second silence notices (#297); fixed Linux X11 popover clipping (PR #236); added optional Codex quota badges in Overview (#316) and native context menus in the sidebar monitoring group (PR #302).
 - **v2.19.9 - v2.19.11**: Preserved the native conversation outline on narrow windows (#280); added Codex speed tiers for external subagents (PR #295); expanded composer context and speed popovers (#264) and added Overview cross-filtering and drill-down links (#275); improved proxy routing and update asset checks (#283, #291).

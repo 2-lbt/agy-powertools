@@ -316,6 +316,12 @@ Die folgenden Erweiterungen werden unabhängig von Community-Autoren gepflegt un
 
 ## Changelog
 
+### v2.19.19
+
+**Fehlerbehebungen**
+- **proxy** Problem behoben, bei dem der eigenständige Proxy ohne TUN unter Windows nach dem Update auf Antigravity v2.38 ausfiel (#399)
+- **ssh** Anhaltend hohen SSH-Datenverkehr beim Streaming großer Chats sowie unvollständige Zeitfenster für Remote-Kontingente behoben (#398, PR #407)
+
 ### v2.19.18
 
 **Lokalisierung & Menüunterscheidung**
@@ -337,22 +343,10 @@ Die folgenden Erweiterungen werden unabhängig von Community-Autoren gepflegt un
 **Funktionen & Verbesserungen**
 - Kompakte Reset-Countdowns unter jedem Balken im Schnell-Kontowechsler der Seitenleiste ergänzt und Offline-Zeitstempel an der E-Mail-Zeile ausgerichtet (#393); Schalter **Claude-/GPT-Kontingent ausblenden** samt Schnell-Symbolschaltfläche hinzugefügt, damit Multi-Konto-Ansichten Gemini-5-Stunden- und Wochenkontingent nebeneinander anzeigen.
 
-### v2.19.16
-
-**Geänderte Standardwerte**
-- **Zwischenberichte**, Hinweise zur parallelen Suche und Kontextziel-Überschreibungen sind bei Neuinstallationen und Zurücksetzungen nun standardmäßig aus, während bestehende Benutzerkonfigurationen unverändert bleiben; die alte gebündelte Regeldatei wurde entfernt.
-
-**Neue Funktionen**
-- **Als Markdown exportieren** (optional mit Tool-Zusammenfassungen und Denkblöcken, zum Herunterladen oder Kopieren) und **Dateipfad kopieren** in den Kontextmenüs der Seitenleisten-Unterhaltungen ergänzt (#282, #361, PR #363).
-
-**Kompatibilität & Korrekturen**
-- 13-sprachige Abdeckung für UI-Änderungen in Antigravity v2.37 und v2.38 vervollständigt sowie unübersetzte Eingabe-Platzhalter und Verzögerungen in den Einstellungen behoben (#349, #365, #384).
-- Symlink-sicheres Install-/Upgrade-Rollback ergänzt (#336), Einfügen/Ziehen großer Dateien und Diktatberechtigungen korrigiert (PR #343), manuelle Kontowiederherstellung auf dem Anmeldebildschirm ergänzt (#367) und Geschwindigkeits-/Kontextstatistiken über Remote-SSH korrigiert (#373).
-- Preistabelle dynamisch nach verfügbaren Modellen gefiltert und abgelaufene Aktionsschalter ausgeblendet, Darstellung nativer Suchfelder vereinheitlicht sowie abgeschlossene nicht zugeordnete Subagenten in der Übersicht ausgeblendet.
-
 <details>
-<summary>Frühere stabile Versionen (v2.19.0 - v2.19.15)</summary>
+<summary>Frühere stabile Versionen (v2.19.0 - v2.19.16)</summary>
 
+- **v2.19.16**: Fortschrittsberichte, parallele Suche und Kontextlimits bei Neuinstallationen standardmäßig deaktiviert; Markdown-Export (#282, PR #363) und Dateipfad kopieren (#361) ergänzt sowie 13-Sprachen-Abdeckung für v2.37/v2.38 und Symlink-Upgrades behoben (#336, PR #343, #367, #373).
 - **v2.19.15**: An die geänderte Seitenleistenstruktur von Antigravity v2.38.0 angepasst (#338, #341, #360), Sidecar-Wiederherstellungsschaltfläche ergänzt (#351), Windows-Kontoanlage (#369), gekürzte Tool-Protokolle (#325), Überlappung der Absichtsvorhersage (#366) und direkte Bearbeitung während Aktivität (#326) behoben; Startseitenbegrüßung in 13 Sprachen lokalisiert (PR #333) sowie Theme- und GitLens-Kompatibilität korrigiert (PR #328, #330, #339).
 - **v2.19.12 - v2.19.14**: Prozessisolation beim Windows-Hot-Update mit automatischem Rollback verbessert (#319); Windows-Anmeldedatenprüfungen vom Hauptthread verlagert (#318) und Leerlauf-SSH-Sync-Verkehr reduziert (#324); Prüfung des aktiven Kontos gehärtet, macOS-Wechsel verzögert und Abweichungswarnungen ergänzt (PR #296, #300); schreibgeschützte Stream-Stillstandserkennung und 90-Sekunden-Stillehinweise ergänzt (#297); Abschneiden von Popovers unter Linux X11 behoben (PR #236); optionale Codex-Kontingent-Badges in der Übersicht (#316) und native Kontextmenüs in der Seitenleisten-Überwachungsgruppe ergänzt (PR #302).
 - **v2.19.9 - v2.19.11**: Native Gesprächsgliederung in schmalen Fenstern erhalten (#280); Codex-Geschwindigkeitsstufen für externe Subagenten ergänzt (PR #295); Kontext- und Geschwindigkeits-Popovers am Eingabefeld erweitert (#264) sowie Kreuzfilterung und Drilldown-Links in der Übersicht ergänzt (#275); Proxy-Routing und Prüfungen von Update-Paketen verbessert (#283, #291).

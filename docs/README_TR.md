@@ -316,6 +316,12 @@ Aşağıdaki uzantılar topluluk yazarları tarafından bağımsız olarak geli�
 
 ## Sürüm Notları
 
+### v2.19.19
+
+**Hata Düzeltmeleri**
+- **proxy** Windows'ta Antigravity v2.38 güncellemesinden sonra TUN gerektirmeyen bağımsız proxy'nin çalışmaması düzeltildi (#399)
+- **ssh** Büyük sohbetlerde akış sırasında yüksek SSH trafiği ve eksik uzak kota sorgu aralığı düzeltildi (#398, PR #407)
+
 ### v2.19.18
 
 **Yerelleştirme ve Menü Netliği**
@@ -337,22 +343,10 @@ Aşağıdaki uzantılar topluluk yazarları tarafından bağımsız olarak geli�
 **Özellikler ve İyileştirmeler**
 - Kenar çubuğu Hızlı Hesap Değiştirici'de her çubuğun altına kompakt sıfırlama geri sayımları eklendi ve çevrimdışı zaman damgaları e-posta satırıyla hizalandı (#393); çoklu hesap görünümlerinin Gemini 5 saatlik ve haftalık kotalarını yan yana gösterebilmesi için **Claude / GPT kotasını gizle** anahtarı ve hızlı simge düğmesi eklendi.
 
-### v2.19.16
-
-**Varsayılan Değişiklikleri**
-- **Aşama güncellemeleri**, paralel arama yönlendirmesi ve bağlam hedefi geçersiz kılmaları mevcut kullanıcı yapılandırmalarını bozmadan yeni kurulumlar ve sıfırlamalar için artık varsayılan olarak kapalıdır; eski yerleşik kurallar dosyası kaldırıldı.
-
-**Yeni Özellikler**
-- Kenar çubuğu sohbet bağlam menülerine **Markdown olarak dışa aktar** (isteğe bağlı araç özetleri ve düşünme blokları, indirme veya kopyalama ile) ve **Dosya yolunu kopyala** seçenekleri eklendi (#282, #361, PR #363).
-
-**Uyumluluk ve Düzeltmeler**
-- Antigravity v2.37 ve v2.38 arayüz güncellemeleri için 13 dil kapsamı tamamlandı; çevrilmemiş giriş yer tutucuları ve Ayarlar gecikmesi düzeltildi (#349, #365, #384).
-- Sembolik bağlantı güvenli kurulum/yükseltme geri alması eklendi (#336), büyük dosya yapıştırma/bırakma ve dikte izinleri düzeltildi (PR #343), giriş ekranında elle hesap kurtarma eklendi (#367) ve SSH uzak hız/bağlam istatistikleri düzeltildi (#373).
-- Fiyatlandırma bölümü kullanılabilir modellere göre dinamik olarak filtrelendi ve süresi dolan promosyon anahtarları gizlendi, yerel arama giriş stili birleştirildi ve Genel Bakış'ta bitmiş atanmamış alt ajanlar gizlendi.
-
 <details>
-<summary>Önceki Kararlı sürümler (v2.19.0 - v2.19.15)</summary>
+<summary>Önceki Kararlı sürümler (v2.19.0 - v2.19.16)</summary>
 
+- **v2.19.16**: Yeni kurulumlarda aşama bildirimleri, paralel arama ve bağlam sınırı varsayılan olarak kapatıldı; Markdown dışa aktarma (#282, PR #363), dosya yolunu kopyalama (#361), v2.37/v2.38 için 13 dil çevirisi ve sembolik bağlantı güncelleme düzeltmeleri eklendi (#336, PR #343, #367, #373).
 - **v2.19.15**: Antigravity v2.38.0 kenar çubuğu düzen değişikliklerine uyum sağlandı (#338, #341, #360), Sidecar kurtarma düğmesi eklendi (#351), Windows hesap ekleme (#369), kesilmiş araç günlükleri (#325), niyet tahmini çakışması (#366) ve meşgulken satır içi düzenleme korumaları (#326) düzeltildi; 13 dilde ana sayfa selamlaması yerelleştirildi (PR #333) ve tema ile GitLens uyumluluğu düzeltildi (PR #328, #330, #339).
 - **v2.19.12 - v2.19.14**: Otomatik geri almalı Windows canlı güncelleme süreç yalıtımı iyileştirildi (#319); Windows kimlik bilgisi yoklamaları ana iş parçacığı dışına alındı (#318) ve boşta SSH eşitleme trafiği azaltıldı (#324); etkin hesap doğrulaması, çıkışa ertelenen macOS geçişi ve uyuşmazlık uyarıları güçlendirildi (PR #296, #300); salt okunur akış durması algılaması ve 90 saniyelik sessizlik bildirimleri eklendi (#297); Linux X11 açılır pencere kırpılması düzeltildi (PR #236); Genel Bakış'a isteğe bağlı Codex kota rozetleri (#316) ve kenar çubuğu izleme grubuna yerel bağlam menüleri eklendi (PR #302).
 - **v2.19.9 - v2.19.11**: Dar pencerelerde yerel sohbet taslağı korundu (#280); harici alt ajanlar için Codex hız kademeleri eklendi (PR #295); yazım kutusu bağlam ve hız açılır panelleri genişletildi (#264) ve Genel Bakış çapraz filtreleme ile ayrıntı bağlantıları eklendi (#275); proxy yönlendirmesi ve güncelleme dosyası denetimleri iyileştirildi (#283, #291).
