@@ -862,3 +862,94 @@ test('auto-commit trajectories have no title eligible for translation', () => {
   assert.equal(extractConversationTitle({ conversation: { metadata: { trajectoryType: 23 }, annotations } }), '');
   assert.equal(extractConversationTitle({ trajectoryType: 22, annotations }), annotations.title);
 });
+
+test('Issue #388: title auto-renamer makes zero ListConversations RPC calls while idle and wakes on new conversation activity', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const dir = mkdtempSync(join(tmpdir(), 'agy-title-388-'));
+  const convsDir = join(dir, 'conversations');
+  try {
+    let curNow = Date.parse('2026-12-05T10:00:00Z');
+    const startNow = curNow;
+    const store = new Map([
+      ['old-1', { id: 'old-1', metadata: { createTime: '2026-12-04T09:00:00Z' }, annotations: { title: 'Old Conversation' } }]
+    ]);
+    let listCalls = 0;
+    const updates = [];
+    let watchCb = null;
+    const watcher = { closed: false, unref() {}, on() {}, close() { this.closed = true; } };
+    const tickMicro = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
+
+    const renamer = createConversationTitleAutoRenamer({
+      getSettings: () => ({ enabled: true, language: 'zh-CN', betaSidebarTitleTranslate: true, betaSidebarTitleTranslateSince: startNow, betaThinkingEngine: 'free' }),
+      translator: { async translate({ text }) { return { ok: true, text: `译:${text}` }; } },
+      env: { ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:42000', ANTIGRAVITY_CSRF_TOKEN: 'tok-388' },
+      dataDir: dir,
+      conversationsDir: dir,
+      watchDir: (_p, _opts, cb) => { watchCb = cb; return watcher; },
+      pollIntervalMs: 4000,
+      now: () => curNow,
+      fetcher: async (url, init) => {
+        const method = String(url).split('/').pop();
+        const body = JSON.parse(init?.body || '{}');
+        if (method === 'ListConversations') {
+          listCalls += 1;
+          return { ok: true, status: 200, async json() { return { conversations: [...store.values()] }; } };
+        }
+        if (method === 'GetConversation') return { ok: true, status: 200, async json() { return store.get(body.conversationId); } };
+        if (method === 'UpdateConversation') {
+          updates.push([body.conversationId, body.annotations.title]);
+          store.get(body.conversationId).annotations.title = body.annotations.title;
+          return { ok: true, status: 200, async json() { return store.get(body.conversationId); } };
+        }
+        throw new Error(`Unexpected ${method}`);
+      }
+    });
+
+    // 1. Initial sync performs exactly 1 check, then stays 100% silent over 5 minutes of idle time
+    renamer.sync();
+    await tickMicro();
+    assert.equal(renamer.isRunning(), true);
+    assert.equal(listCalls, 1);
+    curNow += 300_000;
+    t.mock.timers.tick(300_000);
+    await tickMicro();
+    assert.equal(listCalls, 1, 'Idle state must make zero ListConversations RPC calls');
+
+    // 2. Activity on historical conversation (already ignored) triggers zero RPC calls
+    assert.equal(renamer.notifyActivity('old-1'), false);
+    watchCb('change', 'old-1.db-wal');
+    curNow += 60_000;
+    t.mock.timers.tick(60_000);
+    await tickMicro();
+    assert.equal(listCalls, 1, 'Writes to historical conversations must not trigger ListConversations');
+
+    // 3. Brand new conversation with placeholder title polls with bounded retry until title arrives, then sleeps again
+    store.set('fresh-1', { id: 'fresh-1', metadata: { createTime: new Date(curNow).toISOString() }, annotations: { title: '' } });
+    watchCb('rename', 'fresh-1.pb');
+    curNow += 2000;
+    t.mock.timers.tick(2000);
+    await tickMicro();
+    assert.equal(listCalls, 2);
+
+    // Antigravity fills in auto-generated English title before retry fires
+    store.get('fresh-1').annotations.title = 'Investigate High CPU Usage';
+    curNow += 4500;
+    t.mock.timers.tick(4500);
+    await tickMicro();
+    assert.equal(listCalls, 3);
+    assert.deepEqual(updates, [['fresh-1', '译:Investigate High CPU Usage']]);
+
+    // 4. Subsequent writes to already-translated conversation & prolonged idle trigger zero RPC calls
+    assert.equal(renamer.notifyActivity('fresh-1'), false);
+    watchCb('change', 'fresh-1.db-wal');
+    curNow += 300_000;
+    t.mock.timers.tick(300_000);
+    await tickMicro();
+    assert.equal(listCalls, 3, 'Must return to zero idle polling after translating');
+
+    renamer.stop();
+    assert.equal(watcher.closed, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

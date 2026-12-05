@@ -15388,3 +15388,136 @@ test('auth route discovers a saved previous account without initiating a switch'
   assert.equal(mounted, null);
   p.context.__agyPowertools.dispose();
 });
+
+test('Issue #390: keepTurnOutline attaches native-only hover tips when Antigravity disables navigator triggers (.invisible / data-fits=false) and clears them when native recovers', async () => {
+  const p = page(true);
+  p.context.location.pathname = '/c/conv-outline-390';
+  const timers = [];
+  p.context.setTimeout = (fn, ms) => { const entry = { fn, ms, cleared: false }; timers.push(entry); return timers.length; };
+  p.context.clearTimeout = id => { if (timers[id - 1]) timers[id - 1].cleared = true; };
+  const flushTimers = () => {
+    for (let i = 0; i < 4; i++) {
+      for (const entry of timers) {
+        if (!entry.cleared && entry.ms <= 200) { entry.cleared = true; entry.fn(); }
+      }
+    }
+  };
+
+  const makeBtn = (attrs = {}) => {
+    const map = new Map(Object.entries(attrs));
+    return {
+      isConnected: true,
+      getAttribute: k => (map.has(k) ? map.get(k) : null),
+      setAttribute: (k, v) => map.set(k, String(v)),
+      removeAttribute: k => map.delete(k),
+      hasAttribute: k => map.has(k)
+    };
+  };
+
+  const turnBtn1 = makeBtn({ 'aria-label': 'Turn 1', 'data-step-index': '0', 'data-trigger-disabled': '' });
+  const turnBtn2 = makeBtn({ 'aria-label': 'Turn 2', 'data-step-index': '3', 'data-trigger-disabled': '' });
+  const chapterBtn = makeBtn({
+    'data-testid': 'conversation-navigator-group',
+    'data-group-key': 'chapter:3',
+    'aria-label': '11月17日周二, 5:36 – 22:49, 2 turns',
+    'data-trigger-disabled': ''
+  });
+  let navButtons = [turnBtn1, turnBtn2];
+  const navClasses = new Set(['invisible']);
+  const navAttrs = new Map([['data-testid', 'conversation-navigator'], ['data-fits', 'false']]);
+  const nativeNav = {
+    isConnected: true,
+    classList: { contains: c => navClasses.has(c) },
+    get className() { return [...navClasses].join(' '); },
+    getAttribute: k => (navAttrs.has(k) ? navAttrs.get(k) : null),
+    hasAttribute: k => navAttrs.has(k),
+    querySelectorAll: sel => (sel === 'button,[role="button"]' ? navButtons : []),
+    getBoundingClientRect: () => ({ width: 28, height: 180 })
+  };
+  p.context.getComputedStyle = el => (el === nativeNav ? { visibility: 'visible', display: 'flex', opacity: '1' } : {});
+  const view = {
+    isConnected: true,
+    children: [],
+    append(n) { n.isConnected = true; this.children.push(n); },
+    insertBefore(n) { n.isConnected = true; this.children.push(n); },
+    querySelector: sel => (sel === '[data-testid="conversation-navigator"]' ? nativeNav : null)
+  };
+  const origQuery = p.document.querySelector.bind(p.document);
+  p.document.querySelector = sel => (sel === '[data-testid="conversation-view"]' ? view : origQuery(sel));
+
+  let outlineMounts = 0;
+  p.context.__agyNativeAdapter.installPage = () => true;
+  p.context.__agyNativeAdapter.wrap = el => el;
+  const origCreateRoot = p.context.ReactDOM.createRoot;
+  p.context.ReactDOM.createRoot = mount => {
+    const r = origCreateRoot(mount);
+    return {
+      render(tree) { if (mount?.dataset?.agyPowertoolsRoot === 'outline') outlineMounts++; return r.render(tree); },
+      unmount() { return r.unmount(); }
+    };
+  };
+  const attrObservers = [];
+  const OrigMO = p.context.MutationObserver;
+  p.context.MutationObserver = class extends OrigMO {
+    constructor(cb) { super(cb); this._cb = cb; this._targets = []; }
+    observe(target, opts) { this._targets.push(target); if (target === nativeNav) attrObservers.push(this); return super.observe?.(target, opts); }
+    trigger() { this._cb([]); }
+  };
+  p.context.__agyPanels = () => ({ Page: () => null, Outline: () => null, dispose() {} });
+  const settings = { enabled: true, keepTurnOutline: true, language: 'zh-CN' };
+  p.context.__agyInitialSettings = { ...settings };
+  p.context.__agyPowertoolsHost = raw => {
+    const req = JSON.parse(raw);
+    const result = req.method === 'state'
+      ? {
+          conversationId: 'conv-outline-390',
+          turns: [
+            { turnNumber: 1, stepIndex: 0, promptTitle: '修复大纲悬停提示' },
+            { turnNumber: 2, stepIndex: 3, promptTitle: '补充单元测试' }
+          ],
+          requests: [], totals: { costUsd: 0 }, context: { currentTokens: 0, limit: 1000000, ratio: 0 }, settings
+        }
+      : settings;
+    queueMicrotask(() => p.context.__agyPowertoolsReceive(req.id, result));
+  };
+
+  vm.runInContext(source, p.context);
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  flushTimers();
+
+  // 1. Zero fallback redraw; pointer-events CSS restored; native turn buttons get right-placed tips
+  assert.equal(outlineMounts, 0, 'Must reuse native conversation-navigator without redrawing fallback Outline');
+  assert.ok(
+    p.nodes.some(n => String(n?.textContent || '').includes('html[data-agy-keep-outline] [data-testid="conversation-navigator"].invisible :is(ol,button,[role="button"]){pointer-events:auto!important}')),
+    'CSS must restore pointer-events on native invisible navigator buttons'
+  );
+  assert.equal(turnBtn1.getAttribute('data-pt-tip'), '1. 修复大纲悬停提示');
+  assert.equal(turnBtn1.getAttribute('data-pt-tip-place'), 'right');
+  assert.equal(turnBtn2.getAttribute('data-pt-tip'), '2. 补充单元测试');
+
+  // 2. Chapter mode combines native aria-label with the chapter's first turn preview
+  navButtons = [chapterBtn];
+  attrObservers.at(-1).trigger();
+  flushTimers();
+  assert.equal(chapterBtn.getAttribute('data-pt-tip'), '11月17日周二, 5:36 – 22:49, 2 turns\n补充单元测试');
+  assert.equal(turnBtn1.getAttribute('data-pt-tip'), null, 'Removed button tips must be cleaned up');
+
+  // 3. When wide window restores native tooltips (not invisible, data-fits=true, no data-trigger-disabled), tips are stripped so no double tooltip occurs
+  navClasses.delete('invisible');
+  navAttrs.set('data-fits', 'true');
+  chapterBtn.removeAttribute('data-trigger-disabled');
+  attrObservers.at(-1).trigger();
+  flushTimers();
+  assert.equal(chapterBtn.getAttribute('data-pt-tip'), null, 'Must remove plugin tip once native Base UI hover card is active');
+
+  // 4. Re-enter invisible mode, then dispose() must cleanly strip attributes
+  navClasses.add('invisible');
+  navAttrs.set('data-fits', 'false');
+  attrObservers.at(-1).trigger();
+  flushTimers();
+  assert.ok(chapterBtn.getAttribute('data-pt-tip'));
+  p.context.__agyPowertools.dispose();
+  assert.equal(chapterBtn.getAttribute('data-pt-tip'), null);
+  assert.equal(chapterBtn.getAttribute('data-agy-native-outline-tip'), null);
+});
