@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import {
@@ -156,12 +156,15 @@ test('parseTasklistPids excludes self/parent PIDs, buildCleanTargetEnv scrubs ru
     PATH: 'C:\\Windows',
     ELECTRON_RUN_AS_NODE: '1',
     AGY_RELAUNCH_FROM_CMD: '1',
+    AGY_RELAUNCH_DETACH_SELF: '1',
     NODE_OPTIONS: '--inspect',
     ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:1234',
     ANTIGRAVITY_CSRF_TOKEN: 'tok',
     ANTIGRAVITY_AGENTAPI_EXE: 'C:\\ls.exe',
     ANTIGRAVITY_SIDECAR_TOKEN: 'secret',
+    Http_Proxy: 'http://stale-mixed:9999',
     HTTP_PROXY: 'http://corp:8080',
+    Godebug: 'http2client=0',
     GODEBUG: 'http2client=0'
   };
   const withProxy = buildCleanTargetEnv(dirtyBase, {
@@ -171,10 +174,13 @@ test('parseTasklistPids excludes self/parent PIDs, buildCleanTargetEnv scrubs ru
   });
   assert.equal(withProxy.ELECTRON_RUN_AS_NODE, undefined);
   assert.equal(withProxy.AGY_RELAUNCH_FROM_CMD, undefined);
+  assert.equal(withProxy.AGY_RELAUNCH_DETACH_SELF, undefined);
   assert.equal(withProxy.NODE_OPTIONS, undefined);
   assert.equal(withProxy.ANTIGRAVITY_LS_ADDRESS, undefined);
   assert.equal(withProxy.ANTIGRAVITY_SIDECAR_TOKEN, undefined);
+  assert.equal(withProxy.Http_Proxy, undefined);
   assert.equal(withProxy.HTTP_PROXY, 'http://127.0.0.1:7897');
+  assert.equal(withProxy.Godebug, undefined);
   assert.equal(withProxy.GODEBUG, undefined);
 
   // Disabled proxy clears plugin-managed proxy vars when AGY_POWERTOOLS_PROXY_SPEC is present
@@ -317,6 +323,86 @@ test('Windows relaunch CLI falls back inline when the detached spawn throws or r
   assert.equal(failedChild.emit('error', new Error('spawn ENOENT')), true);
   assert.deepEqual(runJob.mock.calls.map(call => call.arguments), [[jobPath], [jobPath]]);
   assert.equal(exitProcess.mock.callCount(), 0);
+});
+
+test('Windows relaunch CLI with AGY_RELAUNCH_DETACH_SELF double-forks to survive Antigravity 2.38+ taskkill /T /F (Issue #399)', async t => {
+  const scriptPath = resolve('scripts/relaunch-worker.mjs');
+  const jobPath = resolve('relaunch-job.json');
+  const env = { AGY_RELAUNCH_DETACH_SELF: '1', ELECTRON_RUN_AS_NODE: '1' };
+  const unref = t.mock.fn();
+  const spawnProcess = t.mock.fn(() => ({ pid: 5678, unref }));
+  const runJob = t.mock.fn();
+  const exitProcess = t.mock.fn();
+
+  await runRelaunchWorkerCli(scriptPath, {
+    jobPath, platform: 'win32', env, execPath: process.execPath, spawnProcess, runJob, exitProcess
+  });
+
+  assert.deepEqual(spawnProcess.mock.calls.map(call => call.arguments), [
+    [process.execPath, [scriptPath, jobPath], {
+      detached: true, stdio: 'ignore', windowsHide: true, env: { ELECTRON_RUN_AS_NODE: '1' }
+    }]
+  ]);
+  assert.equal(unref.mock.callCount(), 1);
+  assert.deepEqual(exitProcess.mock.calls.map(call => call.arguments), [[0]]);
+  assert.equal(runJob.mock.callCount(), 0);
+});
+
+test('live Windows double-forked relaunch grandchild survives ancestor taskkill /T /F (Issue #399)', { skip: process.platform !== 'win32' }, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-win-399-'));
+  let grandchildPid = 0;
+  try {
+    const pidFile = join(root, 'grandchild.pid');
+    const doneFile = join(root, 'grandchild.done');
+    const workerStub = join(root, 'worker-stub.mjs');
+    const workerUrl = new URL('../lib/relaunch-worker.mjs', import.meta.url).href;
+    writeFileSync(workerStub, `
+      import { writeFileSync } from 'node:fs';
+      import { fileURLToPath } from 'node:url';
+      import { runRelaunchWorkerCli } from ${JSON.stringify(workerUrl)};
+      await runRelaunchWorkerCli(fileURLToPath(import.meta.url), {
+        jobPath: ${JSON.stringify(pidFile)},
+        runJob: async () => {
+          writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+          await new Promise(r => setTimeout(r, 900));
+          writeFileSync(${JSON.stringify(doneFile)}, 'survived');
+          return { ok: true };
+        }
+      });
+    `);
+    const ancestor = spawn(process.execPath, ['-e', `
+      const { spawn } = require('node:child_process');
+      const child = spawn(process.execPath, [${JSON.stringify(workerStub)}, ${JSON.stringify(pidFile)}], {
+        detached: true, stdio: 'ignore', windowsHide: true,
+        env: { ...process.env, AGY_RELAUNCH_DETACH_SELF: '1' }
+      });
+      child.unref();
+      setInterval(() => {}, 1000);
+    `], { stdio: 'ignore', windowsHide: true });
+    try {
+      const deadline = Date.now() + 6000;
+      while (!existsSync(pidFile) && Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 40));
+      }
+      assert.equal(existsSync(pidFile), true, 'grandchild should start and write its pid');
+      grandchildPid = Number(readFileSync(pidFile, 'utf8').trim());
+      assert.ok(Number.isInteger(grandchildPid) && grandchildPid > 0);
+      // Wait briefly so intermediate child finishes exiting, then kill ancestor tree exactly like Antigravity 2.38.0
+      await new Promise(r => setTimeout(r, 150));
+      spawnSync('taskkill', ['/PID', String(ancestor.pid), '/T', '/F'], { windowsHide: true });
+      const doneDeadline = Date.now() + 6000;
+      while (!existsSync(doneFile) && Date.now() < doneDeadline) {
+        await new Promise(r => setTimeout(r, 50));
+      }
+      assert.equal(existsSync(doneFile), true, 'double-forked grandchild must survive ancestor taskkill /T /F');
+      assert.equal(readFileSync(doneFile, 'utf8'), 'survived');
+    } finally {
+      try { process.kill(ancestor.pid); } catch {}
+      if (grandchildPid) try { process.kill(grandchildPid); } catch {}
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test('the relaunch batch file sets the cmd marker before selecting a worker runtime', () => {
