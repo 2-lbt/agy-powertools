@@ -864,3 +864,358 @@ test('createRemoteTelemetryBridge drops session cleanly when stdout exceeds maxS
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Issue #398: remote worker stabilizes streaming state knownRev, caches unchanged files, and serves windowed minimal quotaRequests', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-ssh-398-'));
+  const userDataDir = join(dir, 'userdata');
+  const appDataDir = join(dir, 'remote-appdata');
+  mkdirSync(userDataDir, { recursive: true });
+  seedConversationFixture(appDataDir, 'conv-stream', 'Long streaming conversation');
+  const seedTimedConv = (id, epochSec) => {
+    const logsDir = join(appDataDir, 'brain', id, '.system_generated', 'logs');
+    mkdirSync(logsDir, { recursive: true });
+    writeFileSync(join(logsDir, 'transcript.jsonl'),
+      JSON.stringify({ step_index: 0, type: 'USER_INPUT', created_at: new Date(epochSec * 1000).toISOString(), content: `<USER_REQUEST>Prompt ${id}</USER_REQUEST>` }) + '\n' +
+      JSON.stringify({ step_index: 1, type: 'PLANNER_RESPONSE', created_at: new Date((epochSec + 1) * 1000).toISOString(), input_tokens: 1000, cache_read_tokens: 500, output_tokens: 250, content: `Reply ${id}` }) + '\n'
+    );
+    const db = new DatabaseSync(join(appDataDir, 'conversations', `${id}.db`));
+    try {
+      db.exec('CREATE TABLE gen_metadata(idx INTEGER PRIMARY KEY, data BLOB); CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB);');
+      const context = concat(integer(1, 1500), integer(4, 200000), bytesField(3, bytesField(1, concat(bytesField(1, 'Chat Messages'), integer(4, 1500)))));
+      const generation = bytesField(1, concat(
+        bytesField(4, concat(integer(2, 1000), integer(3, 250), integer(5, 500))),
+        bytesField(9, bytesField(10, context)),
+        bytesField(11, duration(1)),
+        bytesField(12, duration(3)),
+        bytesField(19, 'gemini-4-neon')
+      ));
+      const genWithSteps = concat(generation, integer(2, 1), bytesField(4, `req-${id}`));
+      db.prepare('INSERT INTO gen_metadata(idx, data) VALUES (?, ?)').run(0, genWithSteps);
+      const t0 = concat(bytesField(1, timestamp(epochSec)), bytesField(8, timestamp(epochSec)));
+      const t1 = concat(bytesField(1, timestamp(epochSec + 1)), bytesField(6, timestamp(epochSec + 2)), bytesField(7, timestamp(epochSec + 4)), bytesField(8, timestamp(epochSec + 4)));
+      db.prepare('INSERT INTO steps(idx, step_type, metadata) VALUES (?, ?, ?)').run(0, 1, t0);
+      db.prepare('INSERT INTO steps(idx, step_type, metadata) VALUES (?, ?, ?)').run(1, 2, t1);
+    } finally {
+      db.close();
+    }
+  };
+  const nowSec = Math.floor(Date.now() / 1000);
+  seedTimedConv('conv-old', nowSec - 30 * 86400);
+  seedTimedConv('conv-recent', nowSec - 7200);
+
+  const cfgPath = join(userDataDir, 'custom.ssh');
+  writeFileSync(cfgPath, 'Host homelab\n');
+  writeFileSync(join(userDataDir, 'ssh_windows.json'), JSON.stringify({
+    version: 1,
+    windows: [{ host: 'homelab', configFile: cfgPath }]
+  }));
+
+  const harnessScript = `
+    let buf = "";
+    process.stdin.setEncoding("utf8");
+    const onBoot = chunk => {
+      buf += chunk;
+      const idx = buf.indexOf("\\n");
+      if (idx < 0) return;
+      process.stdin.removeListener("data", onBoot);
+      process.stdin.pause();
+      const line = buf.slice(0, idx);
+      const m = line.match(/exec "\\$NODE" --no-warnings -e '([^']+)'/);
+      if (!m) process.exit(2);
+      new Function("require", m[1])(require);
+    };
+    process.stdin.on("data", onBoot);
+    process.stdin.resume();
+  `;
+
+  const bridge = createRemoteTelemetryBridge({
+    userDataDir,
+    connectTimeoutMs: 5000,
+    requestTimeoutMs: 5000,
+    spawnProcess: (_cmd, _args, opts) => spawn(process.execPath, ['--no-warnings', '-e', harnessScript], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...opts.env, ANTIGRAVITY_APP_DATA_DIR: appDataDir }
+    })
+  });
+
+  try {
+    const t0 = Date.now() - 4000;
+    const baseExec = {
+      conversationId: 'conv-stream',
+      status: 2,
+      turnStartStepIndex: 0,
+      userTurnStartStepIndex: 0,
+      isSystemTurn: false,
+      notFullyIdle: false,
+      activeSubagents: [],
+      live: { waiting: false, lastCase: 'plannerResponse', lastStatus: 2, hasThinking: false, hasResponse: true, toolCallCount: 0, toolName: '', lastActivityAtMs: t0 }
+    };
+    const r1 = await bridge.state('homelab', { conversationId: 'conv-stream', execution: baseExec });
+    assert.ok(r1.rev);
+    assert.equal(r1.progress.status, 'running');
+    assert.equal(r1.progress.phase, 'streaming');
+
+    const r2 = await bridge.state('homelab', {
+      conversationId: 'conv-stream',
+      execution: { ...baseExec, live: { ...baseExec.live, lastActivityAtMs: t0 + 2000 } },
+      knownRev: r1.rev
+    });
+    assert.deepEqual(r2, { unchanged: true, rev: r1.rev });
+
+    const r3 = await bridge.state('homelab', {
+      conversationId: 'conv-stream',
+      execution: { ...baseExec, live: { ...baseExec.live, lastActivityAtMs: t0 + 60000 } },
+      knownRev: r1.rev
+    });
+    assert.deepEqual(r3, { unchanged: true, rev: r1.rev });
+
+    const { lastActivityAtMs: _drop, ...liveNoAct } = baseExec.live;
+    const rNoAct = await bridge.state('homelab', {
+      conversationId: 'conv-stream',
+      execution: { ...baseExec, live: liveNoAct },
+      knownRev: r1.rev
+    });
+    assert.equal(rNoAct.unchanged, undefined);
+    assert.notEqual(rNoAct.rev, r1.rev);
+
+    const rThink = await bridge.state('homelab', {
+      conversationId: 'conv-stream',
+      execution: { ...baseExec, live: { ...baseExec.live, hasResponse: false, hasThinking: true } },
+      knownRev: r1.rev
+    });
+    assert.equal(rThink.unchanged, undefined);
+    assert.equal(rThink.progress.phase, 'thinking');
+
+    writeFileSync(join(appDataDir, 'brain', 'conv-stream', 'task.md'), '- [x] Step 1\n- [ ] Step 2\n');
+    const rDisk = await bridge.state('homelab', {
+      conversationId: 'conv-stream',
+      execution: baseExec,
+      knownRev: r1.rev
+    });
+    assert.equal(rDisk.unchanged, undefined);
+    assert.equal(rDisk.progress.total, 2);
+    assert.equal(rDisk.progress.completed, 1);
+
+    const sinceMs = Date.now() - 6 * 3600_000;
+    const q1 = await bridge.quotaRequests('homelab', { force: true, sinceMs });
+    assert.equal(q1.errors, undefined);
+    assert.equal(q1.days, undefined);
+    assert.ok(Array.isArray(q1.requests));
+    const ids = q1.requests.map(r => r.id);
+    assert.ok(ids.some(id => id.includes('conv-recent')), `recent request within window must be included; got ${JSON.stringify(ids)}`);
+    assert.equal(ids.some(id => id.includes('conv-old')), false, '30d old request must be excluded by sinceMs');
+    const recentRow = q1.requests.find(r => r.id.includes('conv-recent'));
+    assert.equal(recentRow.projectPath, undefined);
+    assert.equal(recentRow.retryErrors, undefined);
+    assert.equal(recentRow.inputTokens, 1000);
+    assert.equal(recentRow.outputTokens, 250);
+
+    const q2 = await bridge.quotaRequests('homelab', { sinceMs });
+    assert.deepEqual(q2.requests, q1.requests);
+  } finally {
+    await bridge.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Issue #398: host anchors SSH silentSinceMs in local clock, keeps local/SSH streaming unchanged, and routes quota.observe to quotaRequests', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-host-398-'));
+  const portFile = join(dir, 'DevToolsActivePort');
+  writeFileSync(portFile, '19222\n/devtools/browser/test\n');
+  const originalFetch = globalThis.fetch;
+  const originalAppData = process.env.ANTIGRAVITY_APP_DATA_DIR;
+  process.env.ANTIGRAVITY_APP_DATA_DIR = dir;
+  seedConversationFixture(dir, 'local-stream', 'Local streaming test');
+
+  const clientsByEndpoint = new Map();
+  let sshQuotaCalls = [];
+  let sshDashboardCalls = 0;
+  const remoteTelemetry = {
+    resolveConnection: () => ({ host: 'homelab', configFile: '' }),
+    state: async (_host, params) => {
+      if (params.knownRev === 'rev-ssh-1') return { unchanged: true, rev: 'rev-ssh-1' };
+      return {
+        rev: 'rev-ssh-1',
+        conversationId: params.conversationId,
+        modelName: 'Gemini 4 Neon',
+        requests: [],
+        turns: [],
+        telemetry: {},
+        contextWindow: {},
+        progress: {
+          status: 'running',
+          phase: 'streaming',
+          elapsedMs: 12000,
+          phaseElapsedMs: 8000,
+          silentMs: 180000,
+          silentSinceMs: Date.now() - 180000
+        }
+      };
+    },
+    quotaRequests: async (_host, params) => {
+      sshQuotaCalls.push(params);
+      return { requests: [] };
+    },
+    dashboard: async () => {
+      sshDashboardCalls++;
+      return { requests: [], errors: [], days: [] };
+    },
+    close: async () => {}
+  };
+
+  let stop;
+  try {
+    globalThis.fetch = async () => ({
+      json: async () => [
+        { id: 'ssh-page', type: 'page', title: 'app - Antigravity (SSH: homelab)', url: 'https://127.0.0.1:4200/c/ssh-1', webSocketDebuggerUrl: 'ws://127.0.0.1:19222/devtools/page/ssh-1' },
+        { id: 'local-page', type: 'page', title: 'app - Antigravity', url: 'https://127.0.0.1:4200/c/local-1', webSocketDebuggerUrl: 'ws://127.0.0.1:19222/devtools/page/local-1' }
+      ]
+    });
+    stop = startNativeIntegration({
+      portFile,
+      dataDir: join(dir, 'plugin-data'),
+      home: dir,
+      wsl: false,
+      parseSessionData,
+      remoteTelemetry,
+      onStatus: () => {},
+      discover: async () => ['sampleNativeName'],
+      connect: async endpoint => {
+        const isSsh = endpoint.endsWith('/ssh-1');
+        const listeners = new Set();
+        const replies = new Map();
+        const waiters = new Map();
+        const client = {
+          endpoint,
+          onEvent(fn) { listeners.add(fn); },
+          emit(event) { return Promise.all([...listeners].map(fn => fn(event))); },
+          socket: { addEventListener() {}, close() {} },
+          waitReply(id) {
+            if (replies.has(id)) return Promise.resolve(replies.get(id));
+            return new Promise((res, rej) => {
+              const t = setTimeout(() => rej(new Error(`RPC ${id} timed out`)), 4000);
+              waiters.set(id, payload => { clearTimeout(t); res(payload); });
+            });
+          },
+          async send(method, params = {}) {
+            if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main-frame' } } };
+            if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script-1' };
+            if (method === 'Runtime.evaluate') {
+              const expr = String(params.expression || '');
+              if (expr.includes('compatibilityError')) {
+                return {
+                  result: {
+                    value: {
+                      version: JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version,
+                      bundleHash: nativeBundleHash(),
+                      healthy: true,
+                      mounted: 1,
+                      conversationId: isSsh ? 'ssh-conv' : 'local-stream',
+                      compatibilityError: '',
+                      clientVersion: '2.38.0'
+                    }
+                  }
+                };
+              }
+              if (expr.includes('navigator.userAgent')) {
+                return {
+                  result: {
+                    value: {
+                      ua: 'Mozilla/5.0 Antigravity/2.38.0', isHub: true,
+                      sshKind: isSsh ? 'ssh' : '',
+                      sshHost: isSsh ? 'homelab' : '',
+                      title: isSsh ? 'app - Antigravity (SSH: homelab)' : 'app - Antigravity'
+                    }
+                  }
+                };
+              }
+              if (expr.includes('globalThis.__agyPowertoolsReceive')) {
+                const match = expr.match(/globalThis\.__agyPowertoolsReceive\?\.\((\d+),([\s\S]+)\)$/);
+                if (match) {
+                  const id = Number(match[1]);
+                  const payload = JSON.parse(match[2]);
+                  replies.set(id, payload);
+                  const w = waiters.get(id);
+                  if (w) { waiters.delete(id); w(payload); }
+                }
+                return { result: { value: true } };
+              }
+              return { result: { value: false } };
+            }
+            return {};
+          }
+        };
+        clientsByEndpoint.set(endpoint, client);
+        return client;
+      }
+    });
+    await stop.ready;
+    const sshClient = clientsByEndpoint.get('ws://127.0.0.1:19222/devtools/page/ssh-1');
+    const localClient = clientsByEndpoint.get('ws://127.0.0.1:19222/devtools/page/local-1');
+    assert.ok(sshClient && localClient, 'both SSH and local CDP clients must connect');
+    for (const c of [sshClient, localClient]) {
+      await c.emit({ method: 'Runtime.executionContextCreated', params: { context: { id: 10, origin: 'https://127.0.0.1:4200', auxData: { isDefault: true, frameId: 'main-frame' } } } });
+    }
+    const rpc = async (client, id, payload) => {
+      const p = client.waitReply(id);
+      await client.emit({
+        method: 'Runtime.bindingCalled',
+        params: { name: '__agyPowertoolsHost', executionContextId: 10, payload: JSON.stringify({ id, ...payload }) }
+      });
+      return await p;
+    };
+
+    const act1 = Date.now() - 1000;
+    const sshExec1 = { status: 2, live: { hasResponse: true, hasThinking: false, waiting: false, lastActivityAtMs: act1 } };
+    const sr1 = await rpc(sshClient, 1, { method: 'state', conversationId: 'ssh-conv', execution: sshExec1 });
+    assert.equal(sr1.progress.silentSinceMs, act1);
+    assert.ok(sr1.progress.silentMs < 5000);
+
+    const act2 = Date.now();
+    const sr2 = await rpc(sshClient, 2, {
+      method: 'state', conversationId: 'ssh-conv',
+      execution: { ...sshExec1, live: { ...sshExec1.live, lastActivityAtMs: act2 } },
+      knownRev: sr1.stateRev
+    });
+    assert.deepEqual(sr2, { unchanged: true, conversationId: 'ssh-conv', stateRev: sr1.stateRev });
+
+    const srFresh = await rpc(sshClient, 3, {
+      method: 'state', conversationId: 'ssh-conv',
+      execution: { ...sshExec1, live: { ...sshExec1.live, lastActivityAtMs: act2 } }
+    });
+    assert.equal(srFresh.progress.silentSinceMs, act2);
+
+    const locExec1 = { conversationId: 'local-stream', status: 2, turnStartStepIndex: 0, userTurnStartStepIndex: 0, live: { hasResponse: true, hasThinking: false, waiting: false, lastActivityAtMs: act1 } };
+    const lr1 = await rpc(localClient, 4, { method: 'state', conversationId: 'local-stream', execution: locExec1 });
+    const lr2 = await rpc(localClient, 5, {
+      method: 'state', conversationId: 'local-stream',
+      execution: { ...locExec1, live: { ...locExec1.live, lastActivityAtMs: act2 } },
+      knownRev: lr1.stateRev
+    });
+    assert.deepEqual(lr2, { unchanged: true, conversationId: 'local-stream', stateRev: lr1.stateRev });
+
+    const now = Date.now();
+    await rpc(sshClient, 6, {
+      method: 'quota.observe',
+      accountKey: '',
+      groups: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.7, resetTimeMs: now + 3 * 3600_000 }]
+    });
+    assert.equal(sshDashboardCalls, 0);
+    assert.equal(sshQuotaCalls.length, 1);
+    assert.ok(sshQuotaCalls[0].sinceMs <= now - 2 * 3600_000 && sshQuotaCalls[0].sinceMs >= now - 8 * 3600_000);
+
+    await rpc(sshClient, 7, {
+      method: 'quota.observe',
+      accountKey: '',
+      groups: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.5, resetTimeMs: now + 4 * 86400_000 }]
+    });
+    assert.equal(sshQuotaCalls.length, 2);
+    assert.ok(sshQuotaCalls[1].sinceMs <= now - 3 * 86400_000 && sshQuotaCalls[1].sinceMs >= now - 8 * 86400_000);
+  } finally {
+    await stop?.();
+    globalThis.fetch = originalFetch;
+    if (originalAppData === undefined) delete process.env.ANTIGRAVITY_APP_DATA_DIR;
+    else process.env.ANTIGRAVITY_APP_DATA_DIR = originalAppData;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
