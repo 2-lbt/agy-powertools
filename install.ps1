@@ -22,6 +22,9 @@ foreach($agyCandidate in $agyCandidates){
 if(-not $agyRuntime){throw '未找到可用的 Node.js。请安装 Node.js 22.13 或更高版本，或先启动 Antigravity。'}
 $agyScript=if($Mode -eq 'Uninstall'){'scripts/uninstall.mjs'}else{'scripts/install.mjs'}
 $agyScriptPath=Join-Path $PSScriptRoot $agyScript
-if($Mode -eq 'Uninstall'){Set-Location ([System.IO.Path]::GetTempPath())}
+if($Mode -eq 'Uninstall'){
+  $agyTempDir=if($env:TEMP){$env:TEMP}elseif($env:TMP){$env:TMP}else{$env:USERPROFILE}
+  if($agyTempDir -and (Test-Path -LiteralPath $agyTempDir)){Set-Location -LiteralPath $agyTempDir}
+}
 & $agyRuntime $agyScriptPath @Arguments
 exit $LASTEXITCODE
