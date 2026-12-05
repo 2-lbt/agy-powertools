@@ -1185,6 +1185,15 @@ test('Issue #398: host anchors SSH silentSinceMs in local clock, keeps local/SSH
     });
     assert.equal(srFresh.progress.silentSinceMs, act2);
 
+    // Future bogus lastActivityAtMs must NOT overwrite silentSinceMs and mask #297 stall warnings
+    const srBogus = await rpc(sshClient, 10, {
+      method: 'state', conversationId: 'ssh-conv',
+      execution: { ...sshExec1, live: { ...sshExec1.live, lastActivityAtMs: Date.now() + 60_000 } }
+    });
+    assert.notEqual(srBogus.progress.silentSinceMs, Date.now() + 60_000);
+    assert.ok(srBogus.progress.silentSinceMs <= Date.now());
+
+    // Local streaming state also keeps unchanged:true as lastActivityAtMs advances
     const locExec1 = { conversationId: 'local-stream', status: 2, turnStartStepIndex: 0, userTurnStartStepIndex: 0, live: { hasResponse: true, hasThinking: false, waiting: false, lastActivityAtMs: act1 } };
     const lr1 = await rpc(localClient, 4, { method: 'state', conversationId: 'local-stream', execution: locExec1 });
     const lr2 = await rpc(localClient, 5, {
@@ -1194,23 +1203,31 @@ test('Issue #398: host anchors SSH silentSinceMs in local clock, keeps local/SSH
     });
     assert.deepEqual(lr2, { unchanged: true, conversationId: 'local-stream', stateRev: lr1.stateRev });
 
+    // SSH quota.observe uses remote.quotaRequests with windowed sinceMs for REAL nested group.buckets shape
     const now = Date.now();
     await rpc(sshClient, 6, {
       method: 'quota.observe',
       accountKey: '',
-      groups: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.7, resetTimeMs: now + 3 * 3600_000 }]
+      groups: [{
+        displayName: 'Gemini',
+        buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.7, resetTimeMs: now + 3 * 3600_000 }]
+      }]
     });
     assert.equal(sshDashboardCalls, 0);
     assert.equal(sshQuotaCalls.length, 1);
-    assert.ok(sshQuotaCalls[0].sinceMs <= now - 2 * 3600_000 && sshQuotaCalls[0].sinceMs >= now - 8 * 3600_000);
+    const fiveHExpected = now - 5 * 3600_000;
+    assert.ok(sshQuotaCalls[0].sinceMs <= fiveHExpected && sshQuotaCalls[0].sinceMs >= now - 36 * 3600_000, `unexpected 5h sinceMs: ${now - sshQuotaCalls[0].sinceMs}ms ago`);
 
     await rpc(sshClient, 7, {
       method: 'quota.observe',
       accountKey: '',
-      groups: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.5, resetTimeMs: now + 4 * 86400_000 }]
+      groups: [{
+        displayName: 'Gemini',
+        buckets: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.5, resetTimeMs: now + 4 * 86400_000 }]
+      }]
     });
     assert.equal(sshQuotaCalls.length, 2);
-    assert.ok(sshQuotaCalls[1].sinceMs <= now - 3 * 86400_000 && sshQuotaCalls[1].sinceMs >= now - 8 * 86400_000);
+    assert.ok(sshQuotaCalls[1].sinceMs <= now - 7 * 86400_000 && sshQuotaCalls[1].sinceMs >= now - 10 * 86400_000, `unexpected weekly sinceMs: ${now - sshQuotaCalls[1].sinceMs}ms ago`);
   } finally {
     await stop?.();
     globalThis.fetch = originalFetch;
