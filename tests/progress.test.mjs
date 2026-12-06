@@ -362,3 +362,25 @@ test('Issue #297: isStreamStallError, classifyRetryReason, and readProgress trac
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Issue #389: resolveTurnExecution clears stale disk running/canceling turns on cold restart idle state without flickering new turns', () => {
+  const runningTurn = { stepIndexStart: 10, status: 'running', completedAtMs: null };
+  const cancelingTurn = { stepIndexStart: 10, status: 'canceling', completedAtMs: null };
+  const errorTurn = { stepIndexStart: 10, status: 'error', completedAtMs: 2000 };
+
+  // Cold restart: Antigravity reports IDLE (1) or UNSPECIFIED (0) with turnStartStepIndex=null
+  assert.equal(resolveTurnExecution(runningTurn, { conversationId: 'c1', status: 1, turnStartStepIndex: null }, 'c1').status, 'stopped');
+  assert.equal(resolveTurnExecution(runningTurn, { conversationId: 'c1', status: 0, turnStartStepIndex: null }, 'c1').status, 'stopped');
+  assert.equal(resolveTurnExecution(cancelingTurn, { conversationId: 'c1', status: 1, turnStartStepIndex: null }, 'c1').status, 'stopped');
+  assert.equal(resolveTurnExecution(runningTurn, { conversationId: 'c1', status: 0, turnStartStepIndex: 10 }, 'c1').status, 'stopped');
+
+  // Virtualized slice reload where native turnStartStepIndex is ahead of the disk turn and conversation is IDLE
+  assert.equal(resolveTurnExecution(runningTurn, { conversationId: 'c1', status: 1, turnStartStepIndex: 42 }, 'c1').status, 'stopped');
+
+  // Must NOT downgrade terminal turns, active subagents/background tasks, waiting approvals, or lagging older native turnStartStepIndex
+  assert.equal(resolveTurnExecution(errorTurn, { conversationId: 'c1', status: 1, turnStartStepIndex: null }, 'c1'), errorTurn);
+  assert.equal(resolveTurnExecution(runningTurn, { conversationId: 'c1', status: 1, turnStartStepIndex: null, notFullyIdle: true }, 'c1'), runningTurn);
+  assert.equal(resolveTurnExecution(runningTurn, { conversationId: 'c1', status: 1, turnStartStepIndex: null, activeSubagents: [{ title: 'Worker', status: 'running' }] }, 'c1'), runningTurn);
+  assert.equal(resolveTurnExecution(runningTurn, { conversationId: 'c1', status: 1, turnStartStepIndex: null, live: { waiting: true } }, 'c1'), runningTurn);
+  assert.equal(resolveTurnExecution(runningTurn, { conversationId: 'c1', status: 1, turnStartStepIndex: 0 }, 'c1'), runningTurn);
+});

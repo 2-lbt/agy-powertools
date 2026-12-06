@@ -729,3 +729,35 @@ test('intent transcript tail supersedes stale virtualized turns and falls back s
   symlinkSync(root, linkedRoot, process.platform === 'win32' ? 'junction' : 'dir');
   assert.deepEqual((await resolveIntentTurns('intent', dom, linkedRoot)).at(-1), { user: 'Newest prompt', assistant: '', stepIndex: 5 });
 });
+
+test('Issue #389: completed blocking notify_user turns resolve to complete on disk while non-blocking notify_user stays running', t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-notify-complete-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (id, steps) => {
+    const logs = join(root, 'brain', id, '.system_generated', 'logs');
+    mkdirSync(logs, { recursive: true });
+    writeFileSync(join(logs, 'transcript.jsonl'), steps.map(s => JSON.stringify(s)).join('\n'));
+    return parseSessionData(id, { appDataDir: root, includeSessions: false });
+  };
+
+  const blocked = write('notify-done', [
+    { step_index: 0, type: 'USER_INPUT', content: 'Review my plan' },
+    { step_index: 1, type: 'PLANNER_RESPONSE', content: '', tool_calls: [{ name: 'notify_user', args: { BlockedOnUser: true, Message: 'Please review.' } }] },
+    { step_index: 2, type: 'GENERIC', content: 'Created At: 2026-06-01T10:00:00Z\nCompleted At: 2026-06-01T10:00:01Z\nDelivered' }
+  ]);
+  assert.equal(blocked.turns.at(-1).status, 'complete');
+
+  const prefixed = write('notify-prefixed', [
+    { step_index: 0, type: 'USER_INPUT', content: 'Status?' },
+    { step_index: 1, type: 'PLANNER_RESPONSE', content: '', tool_calls: [{ name: 'default_api:notify_user', args: { Message: 'All done.' } }] },
+    { step_index: 2, type: 'GENERIC', content: 'Delivered' }
+  ]);
+  assert.equal(prefixed.turns.at(-1).status, 'complete');
+
+  const nonBlocking = write('notify-nonblocking', [
+    { step_index: 0, type: 'USER_INPUT', content: 'Keep working' },
+    { step_index: 1, type: 'PLANNER_RESPONSE', content: '', tool_calls: [{ name: 'notify_user', args: { BlockedOnUser: false, Message: 'Checkpoint reached.' } }] },
+    { step_index: 2, type: 'GENERIC', content: 'Delivered' }
+  ]);
+  assert.equal(nonBlocking.turns.at(-1).status, 'running');
+});
