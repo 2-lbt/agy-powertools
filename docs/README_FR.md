@@ -316,6 +316,16 @@ Les extensions ci-dessous sont maintenues et publiées indépendamment par des a
 
 ## Historique des versions
 
+### v2.19.20
+
+**Corrections et renforcement**
+- **windows** Renforcement du module de mise à jour Windows : fermeture immédiate de la fenêtre `cmd.exe`, supervision détachée résistant à `taskkill /T` sur Antigravity 2.38+, vérification de Node >= 22.13 et bascule propre sur les candidats suivants (PR #418)
+- **subagents** Correction de la boucle d'éviction du cache de signatures et de la surcharge serveur dans les longues conversations Swarm (>400 sous-agents) (PR #411)
+- **accounts** Mise en quarantaine automatique des emplacements d'identifiants mélangés après un changement différé, rejet des conflits e-mail/JWT et renommage de l'action en **Utiliser le compte actuel** (#405)
+- **progress** Suppression des états `running` périmés après redémarrage et marquage sur disque des tours `notify_user` bloquants comme terminés (#389)
+- **i18n** Prise en charge du remplacement des traductions chinoises intégrées via `custom-i18n.json` et amélioration des termes Git (`Local Checkout`, `Worktree`, `Diff`) (#409)
+- **overview** Déplacement des hooks `useState` de `ProjectUsage` avant son retour anticipé pour éviter toute erreur d'ordre des hooks React (PR #419)
+
 ### v2.19.19
 
 **Correctifs**

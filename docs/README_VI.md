@@ -316,6 +316,16 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 
 ## Lịch sử phiên bản
 
+### v2.19.20
+
+**Sửa lỗi và gia cố ổn định**
+- **windows** Gia cố trình cập nhật trên Windows: tách tiến trình nền để đóng ngay cửa sổ `cmd.exe` đen, tránh bị Antigravity 2.38+ `taskkill /T` ngắt nhầm bằng cơ chế double-fork, kiểm tra sớm Node >= 22.13 và tự lùi sang phương án kế tiếp khi lỗi (PR #418)
+- **subagents** Sửa vòng lặp tự đẩy bộ đệm chữ ký và quá tải bộ đệm máy chủ trong hội thoại Swarm dài (>400 tác nhân phụ) (PR #411)
+- **accounts** Tự động cách ly khe thông tin đăng nhập bị lẫn tài khoản sau khi chuyển trễ, chặn xung đột email/JWT và làm rõ nút **Dùng tài khoản hiện tại** (#405)
+- **progress** Xóa trạng thái đang chạy còn sót sau khi khởi động lại và đánh dấu hoàn tất trên đĩa cho các lượt `notify_user` chặn chờ người dùng (#389)
+- **i18n** Cho phép `custom-i18n.json` ghi đè từ điển tiếng Trung tích hợp và tinh chỉnh thuật ngữ Git (`Local Checkout`, `Worktree`, `Diff`) (#409)
+- **overview** Di chuyển các hook `useState` trong `ProjectUsage` lên trước lệnh return sớm để tránh lỗi thứ tự React Hooks (PR #419)
+
 ### v2.19.19
 
 **Sửa lỗi**

@@ -316,6 +316,16 @@ Aşağıdaki uzantılar topluluk yazarları tarafından bağımsız olarak geli�
 
 ## Sürüm Notları
 
+### v2.19.20
+
+**Hata Düzeltmeleri ve Güçlendirme**
+- **windows** Windows uygulama içi güncelleyici güçlendirildi: siyah `cmd.exe` penceresi anında kapanır, çift çatallı gözetim ile Antigravity 2.38+ `taskkill /T` kesintisine dayanır, Node >= 22.13 denetimi yapar ve başarısız adaylardan sonraki seçeneğe temiz geçiş sağlar (PR #418)
+- **subagents** 400 üzeri alt ajan içeren uzun Swarm sohbetlerindeki imza önbelleği kendini silme döngüsü ve önbellek yükü giderildi (PR #411)
+- **accounts** Gecikmeli hesap geçişinden sonra farklı hesaba giren kimlik yuvaları otomatik karantinaya alınır, e-posta/JWT çakışmaları reddedilir ve eylem **Mevcut hesabı kullan** olarak netleştirilir (#405)
+- **progress** Yeniden başlatma sonrası takılı kalan `running` durumları temizlendi ve engelleyici `notify_user` turları diskte tamamlandı olarak işaretlendi (#389)
+- **i18n** `custom-i18n.json` dosyasının yerleşik Çince girdileri geçersiz kılması sağlandı ve Git terimleri (`Local Checkout`, `Worktree`, `Diff`) iyileştirildi (#409)
+- **overview** Koşullu React Hooks sıra hatalarını önlemek için `ProjectUsage` `useState` kancaları erken dönüşten önceye taşındı (PR #419)
+
 ### v2.19.19
 
 **Hata Düzeltmeleri**

@@ -316,6 +316,16 @@ Die folgenden Erweiterungen werden unabhängig von Community-Autoren gepflegt un
 
 ## Changelog
 
+### v2.19.20
+
+**Fehlerbehebungen und Härtung**
+- **windows** Windows-In-App-Updater gehärtet: schließt das schwarze `cmd.exe`-Fenster sofort durch Entkopplung, übersteht Antigravity-2.38+ `taskkill /T` per Double-Fork-Supervision, prüft Node >= 22.13 und fällt bei fehlgeschlagenen Kandidaten sauber zurück (PR #418)
+- **subagents** Endlosschleife durch Selbstverdrängung des Signatur-Caches und Cache-Überlastung in langen Swarm-Gesprächen (>400 Subagents) behoben (PR #411)
+- **accounts** Vermischte Anmeldedaten-Slots nach verzögertem Wechsel werden automatisch isoliert, E-Mail/JWT-Konflikte abgelehnt und die Aktion klar als **Aktuelles Konto verwenden** bezeichnet (#405)
+- **progress** Veraltete `running`-Zustände nach einem Neustart bereinigt und abgeschlossene blockierende `notify_user`-Schritte auf der Festplatte als abgeschlossen markiert (#389)
+- **i18n** `custom-i18n.json` überschreibt nun auch eingebaute chinesische Einträge; Git-Begriffe (`Local Checkout`, `Worktree`, `Diff`) wurden verfeinert (#409)
+- **overview** `useState`-Hooks in `ProjectUsage` vor das frühe Return verschoben, um React-Hooks-Reihenfolgefehler zu verhindern (PR #419)
+
 ### v2.19.19
 
 **Fehlerbehebungen**

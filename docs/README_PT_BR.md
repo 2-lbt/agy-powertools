@@ -316,6 +316,16 @@ As extensões abaixo são mantidas e publicadas de forma independente por autore
 
 ## Registro de alterações
 
+### v2.19.20
+
+**Correções e estabilidade**
+- **windows** Reforçado o atualizador no Windows para fechar imediatamente a janela `cmd.exe`, resistir ao `taskkill /T` do Antigravity 2.38+ via supervisão double-fork, validar Node >= 22.13 e seguir para candidatos alternativos em caso de falha (PR #418)
+- **subagents** Corrigido o loop de autodespejo de cache de assinaturas e a sobrecarga de cache em conversas Swarm longas (>400 subagentes) (PR #411)
+- **accounts** Isolamento automático de slots com credenciais trocadas após alternância adiada, bloqueio de conflitos entre e-mail e JWT e clareza no botão **Usar conta atual** (#405)
+- **progress** Limpeza de estados `running` obsoletos após reinício e marcação em disco de turnos `notify_user` bloqueantes como concluídos (#389)
+- **i18n** Permitiu que `custom-i18n.json` sobrescreva entradas chinesas integradas e refinou termos Git (`Local Checkout`, `Worktree`, `Diff`) (#409)
+- **overview** Movidos os hooks `useState` de `ProjectUsage` antes do retorno antecipado para evitar erros de ordem de React Hooks (PR #419)
+
 ### v2.19.19
 
 **Correções**

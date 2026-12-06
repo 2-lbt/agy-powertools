@@ -316,6 +316,16 @@ The extensions below are maintained and published independently by community aut
 
 ## Changelog
 
+### v2.19.20
+
+**Bug Fixes & Hardening**
+- **windows** Hardened the Windows in-app updater to detach cleanly so the black `cmd.exe` window closes immediately, survive Antigravity 2.38+ `taskkill /T` via double-fork supervision, guard Node >= 22.13, and fall through failed candidates safely (PR #418)
+- **subagents** Fixed >400-subagent signature cache self-eviction loop and server cache thrashing in long Swarm conversations (PR #411)
+- **accounts** Automatically quarantine chimera credential slots after deferred switches, reject outer-email vs JWT identity conflicts, and clarify the re-apply control as **Use current account** (#405)
+- **progress** Cleared stale `running` states after restart and marked completed blocking `notify_user` turns as `complete` on disk (#389)
+- **i18n** Allowed `custom-i18n.json` to override built-in Chinese entries and refined Git terminology (`Local Checkout`, `Worktree`, `Diff`) (#409)
+- **overview** Moved `ProjectUsage` `useState` hooks ahead of its early return to prevent conditional React Hooks order errors (PR #419)
+
 ### v2.19.19
 
 **Bug Fixes**
