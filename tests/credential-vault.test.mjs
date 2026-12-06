@@ -222,6 +222,17 @@ test('Windows Credential Manager writes and copies nonzero bytes between isolate
     assert.equal(copied.status, 0, copied.stderr);
     assert.equal(JSON.parse(copied.stdout).ok, true, copied.stdout);
     assert.equal(vault.readSecret(to).value, value);
+
+    const conflicting = JSON.stringify({ id_token_email: 'vault-test@example.com', id_token: jwtFor('other@example.com') });
+    assert.equal(vault.writeSecret(from, conflicting).ok, true);
+    const inspection = vault.inspect(secretTargetFor(from));
+    assert.equal(inspection.exists, true);
+    assert.equal(inspection.emailConflict, true);
+    assert.equal(inspection.email, undefined);
+    const rejected = vault.copy(secretTargetFor(from), secretTargetFor(to));
+    assert.equal(rejected.mismatch, true);
+    assert.equal(rejected.actualEmail, '');
+    assert.equal(vault.readSecret(to).value, value);
   } finally {
     vault.deleteSecret(from);
     vault.deleteSecret(to);
@@ -276,12 +287,13 @@ test('Windows PowerShell WIN32_SCRIPT compiles Add-Type and extracts id_token_em
   const expectedRfEscaped = createHash('sha256').update('rt-escaped-1').digest('hex').slice(0, 12);
   const verifyScript = [
     addTypeBlock,
-    '$cases = @($env:AGY_TEST_C1, $env:AGY_TEST_C2, $env:AGY_TEST_C3, $env:AGY_TEST_C4, $env:AGY_TEST_C5, $env:AGY_TEST_C6, $env:AGY_TEST_C7, $env:AGY_TEST_C8, $env:AGY_TEST_C9, $env:AGY_TEST_C10)',
+    '$cases = 1..13 | ForEach-Object { [Environment]::GetEnvironmentVariable("AGY_TEST_C$_") }',
     '$out = foreach ($c in $cases) {',
     '  $b = [System.Text.Encoding]::UTF8.GetBytes($c)',
     '  $unverified = $false',
-    '  $email = [AgyWinCred]::ExtractEmail($b, [ref]$unverified)',
-    '  $email + ":" + ([AgyWinCred]::ExtractRefreshHash($b)) + $(if ($unverified) { ":unverified" })',
+    '  $conflict = $false',
+    '  $email = [AgyWinCred]::ExtractEmail($b, [ref]$unverified, [ref]$conflict)',
+    '  $email + ":" + ([AgyWinCred]::ExtractRefreshHash($b)) + $(if ($conflict) { ":conflict" } elseif ($unverified) { ":unverified" })',
     '}',
     'Write-Output ($out -join "|")'
   ].join('\n');
@@ -303,7 +315,10 @@ test('Windows PowerShell WIN32_SCRIPT compiles Add-Type and extracts id_token_em
         AGY_TEST_C7: goKeyringTriple,
         AGY_TEST_C8: 'go-keyring-base64:!!!not-base64!!!',
         AGY_TEST_C9: escapedDecoyPayload,
-        AGY_TEST_C10: JSON.stringify({ id_token_email: ' ', token: { id_token: jwtFor('JWT@Example.com') } })
+        AGY_TEST_C10: JSON.stringify({ id_token_email: ' ', token: { id_token: jwtFor('JWT@Example.com') } }),
+        AGY_TEST_C11: JSON.stringify({ id_token_email: 'Saved@Example.com', id_token: jwtFor('Other@Example.com'), refresh_token: 'rt-a' }),
+        AGY_TEST_C12: JSON.stringify({ id_token_email: 'Saved@Example.com', token: { id_token: jwtFor('SAVED@example.com') } }),
+        AGY_TEST_C13: JSON.stringify({ id_token_email: 'Saved@Example.com', token: Buffer.from(JSON.stringify({ id_token: jwtFor('Other@Example.com') })).toString('base64') })
       }
     }
   );
@@ -311,7 +326,7 @@ test('Windows PowerShell WIN32_SCRIPT compiles Add-Type and extracts id_token_em
   const line = String(res.stdout || '').trim().split(/\r?\n/).filter(Boolean).at(-1) || '';
   assert.equal(
     line,
-    `alpha@example.com:${expectedRfA}|real@example.com:|beta@example.com:${expectedRfBeta}|:|mac@example.com:${expectedRfMac}|mac@example.com:${expectedRfMac}|:|:|escaped@example.com:${expectedRfEscaped}|jwt@example.com::unverified`
+    `alpha@example.com:${expectedRfA}|real@example.com:|beta@example.com:${expectedRfBeta}|:|mac@example.com:${expectedRfMac}|mac@example.com:${expectedRfMac}|:|:|escaped@example.com:${expectedRfEscaped}|jwt@example.com::unverified|:${expectedRfA}:conflict|saved@example.com:|::conflict`
   );
 });
 
@@ -1392,10 +1407,54 @@ test('JWT fallback is bounded, canonical and marked as unverified in local and S
     const fallback = extract(JSON.stringify({ id_token_email: ' ', token: { id_token: token } }));
     assert.equal(fallback.email, 'first.last+tag@example.com');
     assert.equal(fallback.emailSource, 'unverified-jwt');
-    const explicit = extract(JSON.stringify({ id_token_email: 'saved@example.com', id_token: token }));
-    assert.equal(explicit.email, 'saved@example.com');
+    const explicit = extract(JSON.stringify({ id_token_email: 'FIRST.LAST+tag@example.com', id_token: token }));
+    assert.equal(explicit.email, 'first.last+tag@example.com');
     assert.equal(explicit.emailSource, undefined);
     assert.equal(extract(JSON.stringify({ id_token_email: 'malformed', id_token: token })).email, '');
+  }
+});
+
+test('Issue #405: conflicting local JWT email cannot authorize credential backup or restore', () => {
+  const id_token_email = 'Saved@Example.com';
+  const id_token = jwtFor('Other@Example.com');
+  const refresh_token = 'fixture-refresh';
+  const refreshHash = createHash('sha256').update(refresh_token).digest('hex').slice(0, 12);
+  const conflict = { email: '', refreshHash, emailConflict: true };
+  const direct = JSON.stringify({ id_token_email, id_token, refresh_token });
+  const nested = JSON.stringify({ id_token_email, token: { id_token, refresh_token } });
+  const encoded = JSON.stringify({ id_token_email, refresh_token, token: Buffer.from(JSON.stringify({ id_token })).toString('base64') });
+  const wrapped = `go-keyring-base64:${Buffer.from(direct).toString('base64')}`;
+  for (const payload of [direct, nested, encoded, wrapped]) {
+    assert.deepEqual(extractCredentialMeta(payload), conflict);
+    assert.equal(extractCredentialEmail(payload), '');
+  }
+  for (const token of [jwtFor('SAVED@example.com'), 'malformed-jwt']) {
+    assert.deepEqual(extractCredentialMeta(JSON.stringify({ id_token_email, id_token: token, refresh_token })),
+      { email: 'saved@example.com', refreshHash });
+  }
+
+  const vault = createCredentialVault({
+    platform: 'darwin',
+    runSpawn(cmd, args) {
+      if (cmd === '/usr/bin/osascript') return { status: 1 };
+      if (args.includes('-w')) return { status: 0, stdout: Buffer.from(wrapped) };
+      assert.fail('Conflicting credential must not be written');
+    }
+  });
+  const info = vault.inspectActive();
+  assert.equal(info.exists, true);
+  assert.equal(info.emailConflict, true);
+  assert.equal(info.email, undefined);
+  assert.equal(info.refreshHash, refreshHash);
+  for (const expectedEmail of ['', id_token_email, 'other@example.com']) {
+    for (const op of ['saveActiveTo', 'restoreToActive']) {
+      const result = vault[op]('acct-test', { expectedEmail });
+      assert.equal(result.ok, false);
+      assert.equal(result.mismatch, true);
+      assert.equal(result.actualEmail, '');
+      assert.ok(!JSON.stringify(result).includes(id_token));
+      assert.ok(!JSON.stringify(result).includes(refresh_token));
+    }
   }
 });
 

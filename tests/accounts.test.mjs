@@ -5481,6 +5481,7 @@ test('Windows switch distinguishes worker readiness, reload drift, temporary vau
     assert.equal(store.syncActive({ email: b.email, lsAddress: 'different' }).pendingSwitchIgnored, true);
     writeFileSync(ackPath, JSON.stringify({ state: 'launched', ok: true, appliedSwitchId: pendingId, at: clock }));
     assert.equal(store.syncActive({ email: a.email, lsAddress: 'different' }).pendingSwitchIgnored, true);
+    active = a; // An external writer overwrote the restored credential.
     clock += 21_000;
     const cached = store.syncActive({ email: a.email, lsAddress: 'different' });
     assert.equal(cached.switchMismatch.reason, 'desktop-account-mismatch');
@@ -5514,6 +5515,93 @@ test('Windows switch distinguishes worker readiness, reload drift, temporary vau
     assert.equal(store.list().activeId, b.id);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Issue #405: native deferred switches quarantine the restored slot only when its owner and fingerprint still match', async t => {
+  for (const [platform, backend] of [['win32', 'win32-credman'], ['darwin', 'darwin-keychain']]) {
+    for (const scenario of ['chimera', 'external-owner', 'external-fingerprint', 'no-restart']) {
+      await t.test(`${platform}: ${scenario}`, async t => {
+        const dir = mkdtempSync(join(tmpdir(), 'agy-deferred-quarantine-'));
+        t.after(() => rmSync(dir, { recursive: true, force: true }));
+        const path = join(dir, 'accounts.json');
+        const a = { id: 'acct-a', email: 'alpha@example.com', hash: 'aaaaaaaaaaaa', refreshHash: '111111111111', exists: true };
+        const b = { id: 'acct-b', email: 'beta@example.com', hash: 'bbbbbbbbbbbb', refreshHash: '222222222222', exists: true };
+        const c = { id: 'acct-c', email: 'gamma@example.com', hash: 'cccccccccccc', refreshHash: '333333333333', exists: true };
+        const slots = new Map([a, b, c].map(info => [info.id, info]));
+        writeFileSync(path, JSON.stringify({ activeId: a.id, accounts: [a, b, c].map(info => ({
+          id: info.id, email: info.email, credHash: info.hash, refreshHash: info.refreshHash, hasCredential: true
+        })) }));
+        let clock = 1_796_000_000_000;
+        let active = a;
+        let launch;
+        let backups = 0;
+        const activeTarget = 'gemini:antigravity';
+        const vault = {
+          supported: true,
+          backend,
+          targetFor: id => id,
+          inspectSaved: id => slots.get(id),
+          inspectActive: () => active,
+          async inspectManyAsync(targets) {
+            return new Map(targets.map(id => [id, id === activeTarget ? active : slots.get(id)]));
+          },
+          saveActiveTo(id) { backups++; slots.set(id, { ...active }); return { ok: true, ...active }; },
+          restoreToActive() { assert.fail('Host must defer restoration to the relaunch worker'); }
+        };
+        const store = createAccountsStore(dir, {
+          vault, platform, userDataDir: dir, now: () => clock, lsAddress: 'old-session',
+          relaunch(opts) { launch = opts; return { scheduled: true }; }
+        });
+        assert.equal(store.switchAccount(b.id).switchPending, true);
+        const backupsBefore = backups;
+        const receipt = { state: 'launched', ok: true, appliedSwitchId: launch.credentialSwitch.switchId };
+        if (platform === 'darwin' && scenario !== 'no-restart') receipt.at = clock;
+        writeFileSync(join(dir, 'relaunch-ack.json'), JSON.stringify(receipt));
+        active = scenario === 'external-owner' ? c
+          : scenario === 'external-fingerprint' ? { ...b, hash: 'dddddddddddd', refreshHash: '444444444444' }
+          : platform === 'darwin' ? { ...b, hash: 'eeeeeeeeeeee' } : b;
+
+        const snapshot = { email: c.email, lsAddress: scenario === 'no-restart' || platform === 'darwin' ? 'old-session' : 'new-session' };
+        clock += 19_999;
+        assert.equal((await store.syncActiveAsync(snapshot)).pendingSwitchIgnored, true);
+        clock++;
+        const result = await store.syncActiveAsync(snapshot);
+        assert.equal(result.switchPending, undefined);
+        assert.equal(result.canRecordQuota, false);
+        assert.equal(backups, backupsBefore);
+        assert.equal(slots.get(b.id), b);
+        const stored = JSON.parse(readFileSync(path, 'utf8')).accounts.find(account => account.id === b.id);
+        const target = result.accounts.find(account => account.id === b.id);
+        if (scenario !== 'chimera') {
+          assert.equal(result.switchMismatch.reason, 'desktop-account-mismatch');
+          assert.equal(target.hasCredential, true);
+          assert.equal(stored.quarantined, false);
+          assert.equal(stored.invalidCredHash, '');
+          assert.equal(stored.invalidRefreshHash, '');
+          return;
+        }
+        assert.deepEqual(result.switchMismatch, {
+          reason: 'desktop-chimera-credential', expectedEmail: b.email, actualEmail: c.email, restoreFailed: false
+        });
+        assert.equal(result.credentialMismatch.quarantined, true);
+        assert.equal(result.activeId, c.id);
+        assert.equal(target.hasCredential, false);
+        assert.equal(stored.quarantined, true);
+        assert.equal(stored.invalidCredHash, b.hash);
+        assert.equal(stored.invalidRefreshHash, b.refreshHash);
+        assert.throws(() => store.switchAccount(b.id), /已隔离/);
+        assert.equal(store.refreshCredentials({ accountId: b.id }).account.hasCredential, false);
+        assert.equal((await store.syncActiveAsync({ email: b.email })).canRecordQuota, false);
+        active = { ...b, hash: 'ffffffffffff' };
+        assert.throws(() => store.completeAdd({ email: b.email }), /重新登录/);
+        assert.equal(backups, backupsBefore);
+
+        active = { ...active, refreshHash: '555555555555' };
+        assert.equal(store.completeAdd({ email: b.email }).account.hasCredential, true);
+        assert.equal(store.syncActive({ email: b.email }).canRecordQuota, true);
+      });
+    }
   }
 });
 
@@ -7196,7 +7284,7 @@ test('PR #300: macOS deferred switch confirms only on receipt + keychain + deskt
   assert.equal(failed.accounts.find(a => a.id === betaId).hasCredential, true);
 });
 
-test('PR #300: missing saved identity or unregistered live account cannot select a saved account by position, and mismatch allows Reapply', t => {
+test('A mismatch offers to restore the current window account and shows exactly which account will be used', t => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-account-identity-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const accounts = [{ id: 'acct-a', email: 'a@example.com' }];
@@ -7226,7 +7314,7 @@ test('PR #300: missing saved identity or unregistered live account cannot select
     }
   }
 
-  // Confirmed mismatch warns in both panels, pauses QuickPopover alerts, and allows one-click Reapply
+  // The mismatch actions in both panels restore the account currently shown in the window.
   const pair = [
     { id: 'live', email: 'live@example.com', name: 'Live User', hasCredential: true, groups: [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h', window: '5h', remainingFraction: 0.04 }] }] },
     { id: 'other', email: 'other@example.com', name: 'Other User', hasCredential: true }
@@ -7235,21 +7323,57 @@ test('PR #300: missing saved identity or unregistered live account cannot select
     accounts: pair, activeId: 'other', canRecordQuota: false,
     credentialMismatch: { uiEmail: pair[0].email, credentialEmail: pair[1].email }
   };
-  const mui = createPanelHarness(mismatchStore, {}, { capabilities: pair[0] });
+  const targets = [];
+  const mui = createPanelHarness(mismatchStore, { language: 'en' }, {
+    capabilities: pair[0],
+    switchAccountImpl(id) { targets.push(id); return Promise.resolve({ ok: true }); }
+  });
+  const label = 'Use current account';
+  const tooltip = 'Write the current window account’s saved credentials to the system';
+  const confirm = 'This replaces the system credential with the saved credentials for the current window account.';
   mui.find(mui.renderSwitcher(), 'agy-account-switcher-trigger').props.onClick();
   const popover = mui.renderSwitcher();
   assert.ok(mui.find(popover, 'agy-popover-credential-mismatch'));
-  mui.find(popover, 'agy-account-row-live').props.onClick();
-  assert.ok(mui.find(mui.renderSwitcher(), 'agy-account-switch-dialog'));
+  const currentRow = mui.find(popover, 'agy-account-row-live');
+  assert.ok(mui.collectText(currentRow).includes(label));
+  assert.equal(currentRow.props['data-pt-tip'], tooltip);
+  currentRow.props.onClick();
+  const popDialog = mui.find(mui.renderSwitcher(), 'agy-account-switch-dialog');
+  assert.match(mui.collectText(popDialog), /live@example\.com/);
+  assert.ok(mui.collectText(popDialog).includes(confirm));
+  const popConfirm = mui.find(popDialog, 'agy-switch-confirm');
+  assert.equal(mui.collectText(popConfirm), label);
+  popConfirm.props.onClick();
 
   const quotas = mui.renderQuotas();
   assert.ok(mui.find(quotas, 'agy-credential-mismatch'));
   assert.equal(mui.find(quotas, 'agy-account-row-live').props['data-active'], 'true');
-  mui.find(quotas, 'agy-switch-account-live').props.onClick();
-  assert.ok(mui.find(mui.renderQuotas(), 'agy-account-switch-dialog'));
+  const currentButton = mui.find(quotas, 'agy-switch-account-live');
+  assert.equal(currentButton.props['aria-label'], label);
+  assert.equal(currentButton.props.tooltip, tooltip);
+  currentButton.props.onClick();
+  const quotaDialog = mui.find(mui.renderQuotas(), 'agy-account-switch-dialog');
+  assert.ok(mui.collectText(quotaDialog).includes(confirm));
+  const quotaConfirm = mui.find(quotaDialog, 'agy-switch-confirm');
+  assert.equal(mui.collectText(quotaConfirm), label);
+  quotaConfirm.props.onClick();
+  assert.deepEqual(targets, ['live', 'live']);
 
   const qpTree = mui.renderQuickPopover();
   assert.equal(mui.find(qpTree, 'agy-quick-trigger-tooltip'), null, 'QuickPopover must pause low-quota alerts while credentialMismatch is active');
+
+  const quarantinedStore = {
+    ...mismatchStore,
+    accounts: [pair[0], { ...pair[1], hasCredential: false }],
+    activeId: pair[0].id,
+    credentialMismatch: { uiEmail: pair[0].email, targetEmail: pair[1].email, afterSwitch: true, quarantined: true }
+  };
+  const qui = createPanelHarness(quarantinedStore, { language: 'en' }, { capabilities: pair[0] });
+  const quarantinePanel = qui.renderQuotas();
+  const banner = qui.collectText(qui.find(quarantinePanel, 'agy-credential-mismatch'));
+  assert.match(banner, /quarantined automatically.*sign in again.*other@example\.com/);
+  qui.find(quarantinePanel, 'agy-switch-account-other').props.onClick();
+  assert.ok(qui.find(qui.renderQuotas(), 'agy-add-account-dialog'));
 });
 
 test('async credential prefetch discards stale active slot and pending-switch state before backing up', async () => {

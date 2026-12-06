@@ -5186,6 +5186,19 @@ test('PR #102: refreshAccount skips quota.observe on pendingSwitchIgnored/syncSk
   assert.ok(mismatchToast);
   assert.doesNotMatch(mismatchToast.message, /[\u00b7\u2022\u2027\u30fb]/);
 
+  toasts.length = 0;
+  syncReply = {
+    ...syncReply,
+    canRecordQuota: false,
+    switchMismatch: { reason: 'desktop-chimera-credential', expectedEmail: 'beta@example.com', actualEmail: 'alpha@example.com' },
+    credentialMismatch: { ...syncReply.credentialMismatch, quarantined: true }
+  };
+  await capturedEnv.refreshAccountQuotas('acct-a');
+  assert.equal(calls.filter(c => c.method === 'quota.observe').length, obsBefore);
+  const quarantineToast = toasts.find(t => t.tag === 'agy-account-switch-mismatch');
+  assert.match(quarantineToast?.message, /已自动隔离.*添加账号.*重新登录/);
+  assert.doesNotMatch(quarantineToast.message, /[\u00b7\u2022\u2027\u30fb]/);
+
   p.context.__agyPowertools.dispose();
 });
 

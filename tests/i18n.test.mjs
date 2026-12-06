@@ -652,6 +652,34 @@ import { nativeSource, swarmI18nSource } from '../lib/native-host.mjs';
 
 const packLanguages = SUPPORTED_LANGUAGES.filter(language => getLocalePack(language));
 
+test('Issue #405: current-account recovery copy and quarantine guidance render in all 13 languages without middle dots', () => {
+  const messages = [
+    ['恢复当前账号', 'Use current account'],
+    ['将当前窗口账号的已保存凭据写回系统', 'Write the current window account’s saved credentials to the system'],
+    ['此操作会用当前窗口账号的已保存凭据替换系统里的凭据。', 'This replaces the system credential with the saved credentials for the current window account.'],
+    ['目标账号的凭据登录到了其他账号，已自动隔离。请移除目标账号，或通过“添加账号”重新登录。', 'The target credentials signed in to a different account and were quarantined automatically. Remove the target account or sign in again with “Add account”.']
+  ];
+  const document = { nodeType: 9, createTreeWalker: () => ({ nextNode: () => null }), querySelectorAll: () => [] };
+  const context = vm.createContext({
+    document, NodeFilter: { SHOW_TEXT: 4 }, __agyToZhTw: toZhTw,
+    MutationObserver: class { observe() {} disconnect() {} }
+  });
+  vm.runInContext(readFileSync('lib/native-i18n.js', 'utf8'), context);
+  assert.equal(SUPPORTED_LANGUAGES.length, 13);
+  for (const language of SUPPORTED_LANGUAGES) {
+    const pack = getLocalePack(language);
+    context.__agyLocalePack = pack;
+    for (const [zh, en] of messages) {
+      const translated = context.__agyI18n.uiText(zh, en, language);
+      assert.ok(translated.trim(), `${language}: ${en}`);
+      assert.doesNotMatch(translated, /[\u00b7\u2022\u2027\u30fb]/u, `${language}: ${en}`);
+      if (pack) assert.equal(translated, pack.uiEntries[en]);
+      if (language !== 'en') assert.notEqual(translated, en);
+      if (language === 'zh-TW') assert.notEqual(translated, zh);
+    }
+  }
+});
+
 test('paused recovery label is localized across all supported languages', () => {
   for (const language of SUPPORTED_LANGUAGES) {
     const pack = getLocalePack(language);
