@@ -346,6 +346,301 @@ test('web fallback enforces origin, tag, checksum, and transient-error guards', 
   assert.equal(transientAsset.status, 'rate-limited');
 });
 
+test('beta channel falls back to releases.atom on 403/429, picks highest semver tag, and verifies .sha256 + bundle', async () => {
+  const options = { currentVersion: '2.20.0-beta.10', channel: 'beta', project: { githubUrl: 'https://github.com/owner/repo' } };
+  const digest = 'd'.repeat(64);
+  const betaPkg = 'agy-powertools-v2.20.0-beta.20.bundle.gz';
+  const atomXml = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<feed xmlns="http://www.w3.org/2005/Atom">',
+    '  <link rel="self" href="https://github.com/owner/repo/releases.atom"/>',
+    '  <link rel="alternate" href="https://github.com/owner/repo/releases"/>',
+    '  <entry><link rel="alternate" type="text/html" href="https://github.com/owner/repo/releases/tag/nightly"/></entry>',
+    '  <entry><link rel="alternate" type="text/html" href="https://github.com/owner/repo/releases/tag/v9.0.0-beta.01"/></entry>',
+    '  <entry><link rel="alternate" type="text/html" href="https://github.com/owner/repo/releases/tag/v2.20.0-beta.9"/></entry>',
+    '  <entry>',
+    '    <link rel="alternate" type="text/html" href="https://github.com/OWNER/Repo/releases/tag/v2.20.0-beta.20"/>',
+    '    <content type="html">&lt;script&gt;alert(1)&lt;/script&gt;</content>',
+    '  </entry>',
+    '  <entry><link rel="alternate" type="text/html" href="https://github.com/owner/repo/releases/tag/v2.19.5"/></entry>',
+    '</feed>'
+  ].join('\n');
+
+  for (const status of [403, 429]) {
+    const calls = [];
+    const res = await checkForUpdates({
+      ...options,
+      language: 'vi',
+      fetcher: async (url, init = {}) => {
+        assert.equal(init.headers?.Authorization, undefined);
+        calls.push(url);
+        if (url === 'https://api.github.com/repos/owner/repo/releases?per_page=10') {
+          return new Response('', { status });
+        }
+        if (url === 'https://github.com/owner/repo/releases.atom') {
+          assert.equal(init.redirect, 'error');
+          assert.equal(init.headers?.Accept, 'application/atom+xml, application/xml;q=0.9, */*;q=0.8');
+          assert.equal(init.headers?.['User-Agent'], 'agy-powertools/2.20.0-beta.10');
+          assert.ok(init.signal);
+          assert.ok(init.timeoutMs > 0 && init.timeoutMs <= 18000);
+          return new Response(atomXml, { status: 200 });
+        }
+        if (url === `https://github.com/owner/repo/releases/download/v2.20.0-beta.20/${betaPkg}.sha256`) {
+          return new Response(null, { status: 302, headers: { location: 'https://release-assets.githubusercontent.com/beta-checksum' } });
+        }
+        if (url === 'https://release-assets.githubusercontent.com/beta-checksum') {
+          return new Response(`${digest}  ${betaPkg}\n`, { status: 200 });
+        }
+        if (url === `https://github.com/owner/repo/releases/download/v2.20.0-beta.20/${betaPkg}`) {
+          assert.equal(init.method, 'HEAD');
+          return new Response(null, { status: 302, headers: { location: 'https://release-assets.githubusercontent.com/beta-bundle' } });
+        }
+        if (url === 'https://raw.githubusercontent.com/owner/repo/v2.20.0-beta.20/docs/README_VI.md') {
+          return new Response('### v2.20.0-beta.20\n- Ban beta 20\n', { status: 200 });
+        }
+        throw new Error('Unexpected URL: ' + url);
+      }
+    });
+    assert.equal(res.status, 'available');
+    assert.equal(res.channel, 'beta');
+    assert.equal(res.version, '2.20.0-beta.20');
+    assert.equal(res.prerelease, true);
+    assert.equal(res.releaseUrl, 'https://github.com/owner/repo/releases/tag/v2.20.0-beta.20');
+    assert.equal(res.notes, '');
+    assert.equal(res.localizedNotes?.vi, '- Ban beta 20');
+    assert.equal(res.canInstall, true);
+    assert.deepEqual(res.asset, {
+      name: betaPkg,
+      url: `https://github.com/owner/repo/releases/download/v2.20.0-beta.20/${betaPkg}`,
+      sha256: digest,
+      checksumUrl: `https://github.com/owner/repo/releases/download/v2.20.0-beta.20/${betaPkg}.sha256`
+    });
+    assert.equal(calls.length, 6);
+  }
+
+  // Higher stable release in releases.atom outranks prereleases and clears prerelease flag
+  const stablePkg = 'agy-powertools-v2.20.0.bundle.gz';
+  const stableFeed = atomXml.replace('</feed>', '  <entry><link rel="alternate" href="https://github.com/owner/repo/releases/tag/v2.20.0"/></entry>\n</feed>');
+  const stableRes = await checkForUpdates({
+    ...options,
+    fetcher: async url => {
+      if (url.startsWith('https://api.github.com/')) return new Response('', { status: 403 });
+      if (url.endsWith('/releases.atom')) return new Response(stableFeed, { status: 200 });
+      if (url.endsWith(`${stablePkg}.sha256`)) return new Response(`${digest}  ${stablePkg}\n`, { status: 200 });
+      if (url.endsWith(stablePkg)) return new Response(null, { status: 200 });
+      throw new Error('Unexpected URL: ' + url);
+    }
+  });
+  assert.equal(stableRes.status, 'available');
+  assert.equal(stableRes.version, '2.20.0');
+  assert.equal(stableRes.prerelease, false);
+  assert.equal(stableRes.canInstall, true);
+});
+
+test('beta channel releases.atom returns current for equal/older tags and no-release for 404 or empty feeds', async () => {
+  const project = { githubUrl: 'https://github.com/owner/repo' };
+  const feed = '<feed xmlns="http://www.w3.org/2005/Atom"><entry><link rel="alternate" href="https://github.com/owner/repo/releases/tag/v2.20.0-beta.20"/></entry></feed>';
+
+  for (const currentVersion of ['2.20.0-beta.20', '2.20.0-beta.21', '2.20.0']) {
+    const calls = [];
+    const cur = await checkForUpdates({
+      currentVersion,
+      channel: 'beta',
+      project,
+      fetcher: async url => {
+        calls.push(url);
+        return url.startsWith('https://api.github.com/')
+          ? new Response('', { status: 429 })
+          : new Response(feed, { status: 200 });
+      }
+    });
+    assert.equal(cur.status, 'current');
+    assert.equal(cur.channel, 'beta');
+    assert.equal(cur.version, '2.20.0-beta.20');
+    assert.equal(cur.prerelease, true);
+    assert.equal(cur.releaseUrl, 'https://github.com/owner/repo/releases/tag/v2.20.0-beta.20');
+    assert.equal(cur.notes, '');
+    assert.equal(cur.canInstall, false);
+    assert.equal(cur.asset, undefined);
+    assert.equal(calls.length, 2, 'current release must skip checksum and asset probes');
+  }
+
+  for (const responseFactory of [
+    () => new Response('', { status: 404 }),
+    () => new Response('<feed xmlns="http://www.w3.org/2005/Atom"></feed>', { status: 200 }),
+    () => new Response('<feed xmlns="http://www.w3.org/2005/Atom"><entry><link href="https://github.com/owner/repo/releases/tag/nightly"/></entry></feed>', { status: 200 })
+  ]) {
+    const res = await checkForUpdates({
+      currentVersion: '2.20.0-beta.10',
+      channel: 'beta',
+      project,
+      fetcher: async url => url.startsWith('https://api.github.com/')
+        ? new Response('', { status: 403 })
+        : responseFactory()
+    });
+    assert.equal(res.status, 'no-release');
+    assert.equal(res.channel, 'beta');
+  }
+});
+
+test('beta channel releases.atom ignores foreign URLs, rejects redirects/oversized/transient errors, and handles missing checksums', async () => {
+  const options = { currentVersion: '2.20.0-beta.10', channel: 'beta', project: { githubUrl: 'https://github.com/owner/repo' } };
+  const digest = 'e'.repeat(64);
+  const pkg = 'agy-powertools-v2.20.0-beta.20.bundle.gz';
+
+  // 1. Foreign repo, untrusted host, port/credentials, query/hash, traversal, and CDATA-wrapped links are ignored
+  const foreignOnlyFeed = [
+    '<feed xmlns="http://www.w3.org/2005/Atom">',
+    '  <entry><link href="https://github.com/other/repo/releases/tag/v9.9.9"/></entry>',
+    '  <entry><link href="https://github.com/owner/other/releases/tag/v9.9.9"/></entry>',
+    '  <entry><link href="https://evil.example/owner/repo/releases/tag/v9.9.9"/></entry>',
+    '  <entry><link href="http://github.com/owner/repo/releases/tag/v9.9.9"/></entry>',
+    '  <entry><link href="https://github.com:8443/owner/repo/releases/tag/v9.9.9"/></entry>',
+    '  <entry><link href="https://user@github.com/owner/repo/releases/tag/v9.9.9"/></entry>',
+    '  <entry><link href="https://github.com/owner/repo/releases/tag/v9.9.9?q=1"/></entry>',
+    '  <entry><link href="https://github.com/owner/repo/releases/tag/v9.9.9#frag"/></entry>',
+    '  <entry><link href="https://github.com/owner/repo/releases/tag/%2e%2e"/></entry>',
+    '  <entry><link href="https://github.com/owner/repo/releases/tag/v9.9.9%2Fevil"/></entry>',
+    '  <entry><link href="https://github.com/owner/repo/releases/tag/v9.9.9%5Cevil"/></entry>',
+    '  <entry><link href="https://github.com/owner/repo/releases/tag/%E0%A4%A"/></entry>',
+    '  <entry><content><![CDATA[<link href="https://github.com/owner/repo/releases/tag/v9.9.9"/>]]></content></entry>',
+    '</feed>'
+  ].join('\n');
+
+  const onlyForeignRes = await checkForUpdates({
+    ...options,
+    fetcher: async url => url.startsWith('https://api.github.com/')
+      ? new Response('', { status: 403 })
+      : new Response(foreignOnlyFeed, { status: 200 })
+  });
+  assert.equal(onlyForeignRes.status, 'no-release');
+
+  const mixedFeed = foreignOnlyFeed.replace('</feed>', '  <entry><link title="x href=\'bad\'" href="https://github.com/owner/repo/releases/tag/v2.20.0-beta.20"/></entry>\n</feed>');
+  const mixedRes = await checkForUpdates({
+    ...options,
+    fetcher: async url => {
+      if (url.startsWith('https://api.github.com/')) return new Response('', { status: 403 });
+      if (url.endsWith('/releases.atom')) return new Response(mixedFeed, { status: 200 });
+      if (url.endsWith(`${pkg}.sha256`)) return new Response(`${digest}  ${pkg}\n`, { status: 200 });
+      if (url.endsWith(pkg)) return new Response(null, { status: 200 });
+      throw new Error('Unexpected URL: ' + url);
+    }
+  });
+  assert.equal(mixedRes.status, 'available');
+  assert.equal(mixedRes.version, '2.20.0-beta.20');
+  assert.equal(mixedRes.canInstall, true);
+
+  // 2. Redirects and mismatched final res.url fail closed to rate-limited and drain bodies
+  for (const badResponse of [
+    () => { throw new TypeError('redirect error'); },
+    () => new Response(null, { status: 302, headers: { location: 'https://github.com/owner/repo/releases.atom' } }),
+    () => ({ ok: true, status: 200, redirected: true, url: 'https://github.com/owner/repo/releases.atom', body: { cancel: async () => {} } }),
+    () => ({ ok: true, status: 200, url: 'https://evil.example/owner/repo/releases.atom', body: { cancel: async () => {} } }),
+    () => ({ ok: true, status: 200, url: 'https://github.com:8443/owner/repo/releases.atom', body: { cancel: async () => {} } }),
+    () => ({ ok: true, status: 200, url: 'https://user@github.com/owner/repo/releases.atom', body: { cancel: async () => {} } }),
+    () => ({ ok: true, status: 200, url: 'https://github.com/other/repo/releases.atom', body: { cancel: async () => {} } }),
+    () => ({ ok: true, status: 200, url: 'https://github.com/owner/repo/releases.atom?x=1', body: { cancel: async () => {} } })
+  ]) {
+    let drained = false;
+    const res = await checkForUpdates({
+      ...options,
+      fetcher: async url => {
+        if (url.startsWith('https://api.github.com/')) return new Response('', { status: 403 });
+        const mock = badResponse();
+        if (mock?.body && typeof mock.body.cancel === 'function') {
+          const origCancel = mock.body.cancel;
+          mock.body.cancel = async () => { drained = true; return origCancel(); };
+        }
+        return mock;
+      }
+    });
+    assert.equal(res.status, 'rate-limited');
+    if (badResponse.toString().includes('body:')) {
+      assert.equal(drained, true, 'must drain body when Atom response URL/redirect validation fails');
+    }
+  }
+
+  // 3. Oversized feeds (content-length header and streaming > 512 KiB) and non-Atom HTML fall back to rate-limited
+  const oversizedHeaderRes = await checkForUpdates({
+    ...options,
+    fetcher: async url => url.startsWith('https://api.github.com/')
+      ? new Response('', { status: 403 })
+      : new Response(mixedFeed, { status: 200, headers: { 'content-length': String(512 * 1024 + 1) } })
+  });
+  assert.equal(oversizedHeaderRes.status, 'rate-limited');
+
+  const oversizedBodyRes = await checkForUpdates({
+    ...options,
+    fetcher: async url => url.startsWith('https://api.github.com/')
+      ? new Response('', { status: 403 })
+      : new Response('<feed>' + 'a'.repeat(512 * 1024) + '</feed>', { status: 200 })
+  });
+  assert.equal(oversizedBodyRes.status, 'rate-limited');
+
+  const htmlErrorRes = await checkForUpdates({
+    ...options,
+    fetcher: async url => url.startsWith('https://api.github.com/')
+      ? new Response('', { status: 403 })
+      : new Response('<html><body>Temporary error</body></html>', { status: 200 })
+  });
+  assert.equal(htmlErrorRes.status, 'rate-limited');
+
+  // 4. Transient HTTP errors on Atom feed, checksum, or asset probe fall back to rate-limited
+  for (const code of [403, 408, 429, 500, 503]) {
+    const res = await checkForUpdates({
+      ...options,
+      fetcher: async url => url.startsWith('https://api.github.com/')
+        ? new Response('', { status: 403 })
+        : new Response('', { status: code })
+    });
+    assert.equal(res.status, 'rate-limited');
+  }
+
+  const withBetaFeed = fn => checkForUpdates({
+    ...options,
+    fetcher: async (url, init) => {
+      if (url.startsWith('https://api.github.com/')) return new Response('', { status: 403 });
+      if (url.endsWith('/releases.atom')) return new Response('<feed><entry><link href="https://github.com/owner/repo/releases/tag/v2.20.0-beta.20"/></entry></feed>', { status: 200 });
+      return fn(url, init);
+    }
+  });
+
+  assert.equal((await withBetaFeed(() => new Response('', { status: 503 }))).status, 'rate-limited');
+  assert.equal((await withBetaFeed(url => url.endsWith('.sha256')
+    ? new Response(`${digest}  ${pkg}\n`, { status: 200 })
+    : new Response('', { status: 503 }))).status, 'rate-limited');
+
+  // 5. Missing/invalid checksum or missing bundle yields available with canInstall: false
+  for (const fn of [
+    () => new Response('', { status: 404 }),
+    () => new Response(`${digest}  wrong-name.bundle.gz\n`, { status: 200 }),
+    url => url.endsWith('.sha256') ? new Response(`${digest}  ${pkg}\n`, { status: 200 }) : new Response('', { status: 404 })
+  ]) {
+    const res = await withBetaFeed(fn);
+    assert.equal(res.status, 'available');
+    assert.equal(res.version, '2.20.0-beta.20');
+    assert.equal(res.prerelease, true);
+    assert.equal(res.canInstall, false);
+    assert.equal(res.asset, undefined);
+  }
+
+  // 6. Build metadata tag (+build) is not a valid package version -> available with canInstall: false and no asset probes
+  const buildCalls = [];
+  const buildRes = await checkForUpdates({
+    ...options,
+    fetcher: async url => {
+      buildCalls.push(url);
+      if (url.startsWith('https://api.github.com/')) return new Response('', { status: 403 });
+      return new Response('<feed><entry><link href="https://github.com/owner/repo/releases/tag/v2.20.0-beta.20%2Bbuild.1"/></entry></feed>', { status: 200 });
+    }
+  });
+  assert.equal(buildRes.status, 'available');
+  assert.equal(buildRes.version, '2.20.0-beta.20+build.1');
+  assert.equal(buildRes.canInstall, false);
+  assert.equal(buildRes.asset, undefined);
+  assert.equal(buildCalls.length, 2);
+});
+
 test('createUpdateCheckStore preserves cached release notes when web fallback returns empty notes for the same version', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-update-notes-preserve-'));
   try {
