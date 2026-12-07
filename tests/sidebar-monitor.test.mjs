@@ -2632,12 +2632,19 @@ test('side question rows preserve hierarchy and badges, reopen parent, and retai
   await sideRows()[0].props.onClick(monitorClick);
   assert.deepEqual(state.opened, [['parent', 'proj']]);
   assert.deepEqual(state.focused, [['parent', 'btw-a']]);
-  assert.deepEqual(rowIds(), ['btw-b']);
+  // Issue #442: with keepRead enabled, clicked /btw transitions to read while remaining unread /btw stays first
+  assert.deepEqual(rowIds(), ['btw-b', 'btw-a']);
+  assert.deepEqual(sideRows().map(row => row.props['data-status']), ['unread', 'read']);
   await sideRows()[0].props.onClick(monitorClick);
-  assert.deepEqual(rowIds(), []);
+  assert.deepEqual(rowIds(), ['btw-a', 'btw-b']);
+  assert.deepEqual(sideRows().map(row => row.props['data-status']), ['read', 'read']);
   assert.equal(monitor.getGroupItems()[0].status, 'read');
+  // Dismissing both retained read /btw rows removes the carrier parent cleanly
+  nodes('agy-running-dismiss-side-btw-b')[0].props.onClick(monitorClick);
+  assert.deepEqual(rowIds(), ['btw-a']);
   state.running = [{ ...parent, sideQuestions: [children[0]] }];
   assert.deepEqual(rowIds(), ['btw-a']);
+  assert.deepEqual(sideRows().map(row => row.props['data-status']), ['running']);
   state.running = [];
   assert.deepEqual(rowIds(), [], 'a question completing in the focused parent is not added as unread');
   monitor.dispose();
@@ -2649,5 +2656,76 @@ test('side question completion fades normally with both retention settings off',
   assert.equal(nodes('agy-sidebar-running-side-question').length, 1);
   state.running = [];
   assert.equal(monitor.RunningGroup(), null);
+  monitor.dispose();
+});
+
+test('Issue #442: keep-read retains viewed /btw sub-rows, preserves /btw on parent click, and supports single-row dismiss and clear-read', async () => {
+  const { state, monitor, nodes } = createRetentionTestMonitor({ sidebarRunningGroupKeepRead: true });
+  const parent = { id: 'p1', title: 'Parent Chat', projectId: 'proj', status: 'running', activeSubagents: 2 };
+  const sideRows = () => nodes('agy-sidebar-running-side-question');
+  const rowIds = () => sideRows().map(r => r.props['data-side-question-id']);
+
+  // 1. Two /btw sub-rows complete in background while parent is still running -> both become unread
+  state.running = [{ ...parent, sideQuestions: [{ id: 'sq-1', title: 'First BTW', status: 'running' }, { id: 'sq-2', title: 'Second BTW', status: 'running' }] }];
+  assert.deepEqual(rowIds(), ['sq-1', 'sq-2']);
+  state.running = [{ ...parent, sideQuestions: [] }];
+  assert.deepEqual(rowIds(), ['sq-1', 'sq-2']);
+  assert.deepEqual(sideRows().map(r => r.props['data-status']), ['unread', 'unread']);
+
+  // 2. Clicking sq-1 transitions it to read (retained even after navigating away) and shows Clear read even while parent is running
+  await sideRows()[0].props.onClick(monitorClick);
+  assert.deepEqual(rowIds(), ['sq-2', 'sq-1']);
+  assert.deepEqual(sideRows().map(r => r.props['data-status']), ['unread', 'read']);
+  assert.equal(nodes('agy-running-dismiss-side-sq-1').length, 1);
+  assert.equal(nodes('agy-sidebar-running-clear-read').length, 1, 'Clear read button should appear when read /btw rows exist under a running parent');
+
+  // Switch away to another conversation: read /btw must stay retained
+  state.active = 'other-conv';
+  assert.deepEqual(rowIds(), ['sq-2', 'sq-1']);
+  assert.deepEqual(sideRows().map(r => r.props['data-status']), ['unread', 'read']);
+
+  // 3. Parent becomes unread; clicking parent retains parent AND keeps both unread sq-2 and read sq-1 intact
+  state.running = [];
+  state.unread = [{ ...parent, status: 'unread', activeSubagents: 0 }];
+  const parentLink = collectNodes(monitor.RunningGroup()).find(n => n.props?.['data-conversation-id'] === 'p1');
+  assert.ok(parentLink);
+  parentLink.props.onClick(monitorClick);
+  state.unread = [];
+  state.active = 'other-conv-2';
+  assert.equal(monitor.getGroupItems()[0].status, 'read');
+  assert.deepEqual(rowIds(), ['sq-2', 'sq-1']);
+  assert.deepEqual(sideRows().map(r => r.props['data-status']), ['unread', 'read']);
+
+  // 4. Single-row × dismiss on sq-1 removes only sq-1 while keeping parent and unread sq-2
+  nodes('agy-running-dismiss-side-sq-1')[0].props.onClick(monitorClick);
+  assert.deepEqual(rowIds(), ['sq-2']);
+  assert.equal(monitor.getGroupItems()[0].id, 'p1');
+
+  // 5. Clicking sq-2 retains it as read, then Clear read removes both parent and read sq-2
+  await sideRows()[0].props.onClick(monitorClick);
+  assert.deepEqual(rowIds(), ['sq-2']);
+  assert.deepEqual(sideRows().map(r => r.props['data-status']), ['read']);
+  nodes('agy-sidebar-running-clear-read')[0].props.onClick(monitorClick);
+  assert.equal(monitor.RunningGroup(), null, 'Clear read must clear both retained parents and retained /btw rows');
+
+  // 6. Carrier-only parent disappears automatically when its sole retained /btw is dismissed, and turning keepRead off clears retained /btw
+  state.active = 'elsewhere';
+  state.running = [{ ...parent, sideQuestions: [{ id: 'sq-3', title: 'Solo BTW', status: 'running' }] }];
+  assert.deepEqual(rowIds(), ['sq-3']);
+  state.running = [];
+  await sideRows()[0].props.onClick(monitorClick);
+  assert.equal(monitor.getGroupItems()[0].carrierOnly, true);
+  assert.deepEqual(rowIds(), ['sq-3']);
+  nodes('agy-running-dismiss-side-sq-3')[0].props.onClick(monitorClick);
+  assert.equal(monitor.RunningGroup(), null, 'Carrier-only parent must disappear once its last retained /btw is dismissed');
+
+  state.active = 'elsewhere';
+  state.running = [{ ...parent, sideQuestions: [{ id: 'sq-4', title: 'Toggle Off BTW', status: 'running' }] }];
+  assert.deepEqual(rowIds(), ['sq-4']);
+  state.running = [];
+  await sideRows()[0].props.onClick(monitorClick);
+  assert.deepEqual(rowIds(), ['sq-4']);
+  state.options.sidebarRunningGroupKeepRead = false;
+  assert.equal(monitor.RunningGroup(), null, 'Disabling keepRead must release retained /btw sub-rows');
   monitor.dispose();
 });
