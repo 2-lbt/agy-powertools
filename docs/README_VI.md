@@ -316,6 +316,16 @@ Các tiện ích dưới đây do tác giả cộng đồng duy trì và phát h
 
 ## Lịch sử phiên bản
 
+### v2.19.21
+
+**Sửa lỗi và gia cố ổn định**
+- **macos** Sửa lỗi chuyển nhiều tài khoản và tự khởi động lại trên macOS 15.2 arm64 bằng BSD `ps -axww` và cơ chế double-fork (#432)
+- **ui** Sửa lỗi React #310 do gọi `useId` sau nhánh trả về sớm trong `GeminiSparkleIcon` (#436), tách biểu ngữ nổi khỏi vùng kéo `/onboarding` (#441) và củng cố điểm neo thanh bên để cùng tồn tại với `antigravity-pulse` (#434)
+- **conversations** Sửa tham số vị trí RPC cho `updateConversationAnnotations` và xóa hội thoại (#440), đồng thời trì hoãn chốt bỏ qua tóm tắt tạm để tránh vòng lặp dịch lại (#438 / PR #439)
+- **sidebar** Đồng bộ các dòng phụ `/btw` với chế độ giữ mục đã đọc, xóa từng mục và nút xóa mục đã đọc (#442)
+- **updates** Tự động chuyển sang `releases.atom` không cần token khi kiểm tra cập nhật Beta gặp giới hạn `403 / 429` của GitHub API (#430)
+- **subagents** Giữ nguyên ký tự xuống dòng CRLF / LF cho `edit_file` Direct API trên Windows (#435)
+
 ### v2.19.20
 
 **Sửa lỗi và gia cố ổn định**

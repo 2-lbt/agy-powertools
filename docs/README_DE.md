@@ -316,6 +316,16 @@ Die folgenden Erweiterungen werden unabhängig von Community-Autoren gepflegt un
 
 ## Changelog
 
+### v2.19.21
+
+**Fehlerbehebungen und Härtung**
+- **macos** Kontowechsel und Neustart unter macOS 15.2 arm64 mit portablen BSD-`ps -axww`-Aufrufen und Double-Fork-Relaunch behoben (#432)
+- **ui** React-Fehler #310 durch `useId` nach frühem Return in `GeminiSparkleIcon` behoben (#436), schwebende Banner aus dem `/onboarding`-Drag-Bereich herausgenommen (#441) und Seitenleisten-Anker für Koexistenz mit Drittanbieter-Erweiterungen wie `antigravity-pulse` gehärtet (#434)
+- **conversations** Positionale RPC-Parameter für `updateConversationAnnotations` und Gesprächslöschung korrigiert (#440) sowie vorläufiges Überspringen und Summary-zu-Titel-Wettläufe bei der Titelübersetzung behoben (#438 / PR #439)
+- **sidebar** `/btw`-Unterzeilen an die Einstellung zum Behalten gelesener Einträge, Einzelentfernung und „Gelesene leeren“ angebunden (#442)
+- **updates** Tokenfreier Fallback auf `releases.atom`, wenn Beta-Updateprüfungen auf GitHub-API-Limits (`403 / 429`) treffen (#430)
+- **subagents** CRLF/LF-Zeilenenden bei Direct-API-`edit_file` unter Windows erhalten (#435)
+
 ### v2.19.20
 
 **Fehlerbehebungen und Härtung**

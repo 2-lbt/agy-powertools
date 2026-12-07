@@ -316,6 +316,16 @@ Les extensions ci-dessous sont maintenues et publiées indépendamment par des a
 
 ## Historique des versions
 
+### v2.19.21
+
+**Corrections et renforcement**
+- **macos** Correction du changement multicompte et du relancement sous macOS 15.2 arm64 via `ps -axww` BSD portable et double fork (#432)
+- **ui** Correction de React Error #310 lié à `useId` après retour anticipé dans `GeminiSparkleIcon` (#436), exclusion des bannières flottantes de la zone de glissement `/onboarding` (#441) et ancrage latéral renforcé pour coexister avec `antigravity-pulse` (#434)
+- **conversations** Correction des paramètres positionnels RPC pour `updateConversationAnnotations` et la suppression de conversations (#440), et suppression des retraductions en boucle sur résumés provisoires (#438 / PR #439)
+- **sidebar** Intégration des sous-lignes `/btw` à la conservation des éléments lus, suppression individuelle et bouton « Effacer les lus » (#442)
+- **updates** Ajout d’un repli sans jeton sur `releases.atom` lorsque la vérification Beta atteint la limite `403 / 429` de l’API GitHub (#430)
+- **subagents** Préservation des fins de ligne CRLF / LF dans `edit_file` API directe sous Windows (#435)
+
 ### v2.19.20
 
 **Corrections et renforcement**

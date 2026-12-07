@@ -316,6 +316,16 @@ Las extensiones siguientes son mantenidas y publicadas de forma independiente po
 
 ## Registro de cambios
 
+### v2.19.21
+
+**Correcciones y endurecimiento**
+- **macos** Se corrigieron el cambio multicuenta y el reinicio en macOS 15.2 arm64 mediante `ps -axww` BSD portable y relanzamiento con doble fork (#432)
+- **ui** Se corrigió React Error #310 por llamar a `useId` tras un retorno anticipado en `GeminiSparkleIcon` (#436), se excluyeron los banners flotantes de la zona de arrastre en `/onboarding` (#441) y se endureció el anclaje lateral para convivir con `antigravity-pulse` (#434)
+- **conversations** Se corrigieron los argumentos posicionales RPC de `updateConversationAnnotations` y eliminación de conversaciones (#440), y se evitaron retraducciones repetidas ante resúmenes provisionales (#438 / PR #439)
+- **sidebar** Las subfilas `/btw` ahora respetan la retención de leídos, permiten descarte individual y se limpian con «Limpiar leídos» (#442)
+- **updates** Se añadió respaldo sin token a `releases.atom` cuando las comprobaciones Beta alcanzan límites `403 / 429` de la API de GitHub (#430)
+- **subagents** Se conservaron saltos CRLF / LF en `edit_file` de API directa en Windows (#435)
+
 ### v2.19.20
 
 **Correcciones y endurecimiento**

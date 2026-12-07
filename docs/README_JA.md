@@ -316,6 +316,16 @@ sh ./install.sh
 
 ## 変更履歴
 
+### v2.19.21
+
+**不具合修正と堅牢化**
+- **macos** macOS 15.2 arm64 でのマルチアカウント切替および自動再起動の失敗を、可搬な BSD `ps -axww` とダブルフォーク再起動で修正しました（#432）
+- **ui** `GeminiSparkleIcon` の早期リターン後 `useId` による React Error #310（#436）、`/onboarding` ドラッグ領域によるフローティングバナーのクリック阻害（#441）、`antigravity-pulse` 等とのサイドバー共存アンカー（#434）を修正しました
+- **conversations** `updateConversationAnnotations` と会話削除 RPC の引数形式を修正し（#440）、暫定サマリーのスキップ確定遅延とタイトル競合対策で不要な再翻訳ループを防止しました（#438 / PR #439）
+- **sidebar** `/btw` サブ行を既読保持設定、個別削除、「既読をクリア」に対応させ、親会話クリック時に `/btw` 項目が消えないよう修正しました（#442）
+- **updates** Beta 更新確認が GitHub API の `403 / 429` レート制限に達した際、トークン不要で公開 `releases.atom` へ自動フォールバックするようにしました（#430）
+- **subagents** Windows での Direct API `edit_file` における CRLF / LF 改行保持を修正しました（#435）
+
 ### v2.19.20
 
 **不具合修正と堅牢化**

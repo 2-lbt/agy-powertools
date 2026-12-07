@@ -316,6 +316,16 @@ sh ./install.sh
 
 ## 변경 이력
 
+### v2.19.21
+
+**버그 수정 및 안정화**
+- **macos** macOS 15.2 arm64 다중 계정 전환 및 재실행 실패를 호환 BSD `ps -axww`와 이중 포크 재실행으로 해결했습니다 (#432)
+- **ui** `GeminiSparkleIcon` 조기 반환 뒤 `useId` 호출로 발생하는 React Error #310 (#436), `/onboarding` 드래그 영역의 플로팅 배너 클릭 차단 (#441), `antigravity-pulse` 등 확장과의 사이드바 공존 앵커 (#434)를 수정했습니다
+- **conversations** `updateConversationAnnotations` 및 대화 삭제 RPC 위치 인자 불일치를 수정하고 (#440), 임시 요약 건너뛰기 확정 지연과 요약-제목 경합 처리로 유휴 재번역 루프를 방지했습니다 (#438 / PR #439)
+- **sidebar** `/btw` 하위 행이 읽음 유지 설정, 개별 삭제, 읽은 항목 지우기와 연동되도록 수정해 부모 대화 클릭 시 `/btw` 항목이 사라지지 않게 했습니다 (#442)
+- **updates** Beta 업데이트 확인 시 GitHub API `403 / 429` 제한에 걸리면 토큰 없이 공개 `releases.atom`으로 자동 폴백하도록 개선했습니다 (#430)
+- **subagents** Windows Direct API `edit_file`의 CRLF / LF 줄바꿈 유지를 수정했습니다 (#435)
+
 ### v2.19.20
 
 **버그 수정 및 안정화**

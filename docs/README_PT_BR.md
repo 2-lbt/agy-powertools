@@ -316,6 +316,16 @@ As extensões abaixo são mantidas e publicadas de forma independente por autore
 
 ## Registro de alterações
 
+### v2.19.21
+
+**Correções e estabilidade**
+- **macos** Corrigidas falhas de troca de conta e reinício no macOS 15.2 arm64 usando `ps -axww` BSD portável e relançamento com double-fork (#432)
+- **ui** Corrigido React Error #310 por chamar `useId` após retorno antecipado em `GeminiSparkleIcon` (#436), banners flutuantes liberados da área de arraste em `/onboarding` (#441) e âncora lateral endurecida para conviver com `antigravity-pulse` (#434)
+- **conversations** Corrigidos argumentos posicionais de RPC em `updateConversationAnnotations` e exclusão de conversas (#440), além de evitar retraduções repetidas em resumos provisórios (#438 / PR #439)
+- **sidebar** Sublinhas `/btw` integradas à retenção de lidos, descarte individual e ação «Limpar lidos» (#442)
+- **updates** Adicionado fallback sem token para `releases.atom` quando a checagem Beta atinge limite `403 / 429` da API do GitHub (#430)
+- **subagents** Preservadas quebras CRLF / LF no `edit_file` de API direta no Windows (#435)
+
 ### v2.19.20
 
 **Correções e estabilidade**

@@ -316,6 +316,16 @@ sh ./install.sh
 
 ## 更新日志
 
+### v2.19.21
+
+**问题修复与加固**
+- **macos** 修复 macOS 15.2 arm64 多账号切号失败与客户端未自动拉起的问题，改用便携 BSD `ps -axww` 与双层派生重启（#432）
+- **ui** 修复 `GeminiSparkleIcon` 在条件返回后调用 `useId` 的 React Error #310（#436）、新手指引页浮动横幅被 Electron 拖拽区拦截（#441），以及侧边栏注入锚点与 `antigravity-pulse` 等第三方插件的共存（#434）
+- **conversations** 修复 `updateConversationAnnotations` 与删除会话等 RPC 传参格式不匹配（#440），延迟锁定临时摘要跳过状态并处理摘要转标题竞态（#438 / PR #439）
+- **sidebar** `/btw` 侧边子行接入「已读保留」设置，支持单条清除与「清除已读」统一清理，点击父会话时不再丢失 `/btw` 记录（#442）
+- **updates** Beta 通道检查更新遭遇 GitHub API `403 / 429` 限流时自动回退至公开的 `releases.atom`（免 GitHub Token），校验资产后再提示更新（#430）
+- **subagents** 修复直连 API `edit_file` 在 Windows 上保持 CRLF / LF 行尾一致（#435）
+
 ### v2.19.20
 
 **问题修复与加固**
