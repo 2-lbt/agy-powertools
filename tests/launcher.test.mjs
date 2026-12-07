@@ -376,7 +376,12 @@ if (phase === 'restore') process.exitCode = Number(process.env.RESTORE_STATUS ||
   assert.equal(captured.env.AGY_SWITCH_EMAIL, options.credentialSwitch.expectedEmail);
   assert.equal(captured.env.AGY_ONBOARDING_EMAIL, options.credentialSwitch.expectedEmail);
   assert.equal(captured.env.AGY_SWITCH_FAILURE_REASON, undefined);
+  assert.equal(captured.command, '/bin/sh');
   const script = captured.args[1];
+  assert.ok(script.includes('/bin/ps -axww -o pid=,comm='));
+  assert.ok(!script.includes('/bin/ps -axo'));
+  assert.ok(!script.includes('pid=,args='));
+  assert.match(script, /\(\n[\s\S]+\n\) <\/dev\/null >\/dev\/null 2>&1 &$/);
   assert.ok(script.indexOf('kill -TERM $main_pids') < script.indexOf('switch_worker restore'));
   assert.ok(!script.includes('agy.onboarding.lastLoginUsername'));
   assert.ok(!script.includes(options.credentialSwitch.expectedEmail));
@@ -401,9 +406,13 @@ if (phase === 'restore') process.exitCode = Number(process.env.RESTORE_STATUS ||
   }).reason, 'account-switch-pending');
 
   if (process.platform !== 'win32') {
+    const syntax = spawnSync('/bin/sh', ['-n', '-c', script], { encoding: 'utf8' });
+    assert.equal(syntax.status, 0, syntax.stderr);
     const openStub = join(root, 'open');
     writeFileSync(openStub, '#!/bin/sh\nif [ -n "$AGY_SWITCH_EMAIL$AGY_SWITCH_HASH$AGY_ONBOARDING_EMAIL$AGY_RELAUNCH_TARGET" ]; then exit 3; fi\necho open >> "$TRACE_FILE"\ntest -z "$FAIL_OPEN"\n', { mode: 0o700 });
-    const harness = script.replaceAll('/bin/ps ', '/usr/bin/true ').replaceAll('/usr/bin/open ', '"$OPEN_STUB" ').replace('sleep 1.0', ':');
+    const syncScript = script.replace(/\)\s*<\/dev\/null >\/dev\/null 2>&1 &$/, ')');
+    assert.notEqual(syncScript, script);
+    const harness = syncScript.replaceAll('/bin/ps ', '/usr/bin/true ').replaceAll('/usr/bin/open ', '"$OPEN_STUB" ').replace('sleep 1.0', ':');
     const cases = [
       [{}, 0, ['restore', 'open', 'launched']],
       [{ RESTORE_STATUS: '1' }, 1, ['restore', 'open']],
@@ -465,7 +474,11 @@ test('macOS relaunch script uses staged graceful shutdown, monitors full Content
 
     const script = spawned[0].args[1];
     assert.ok(script.includes("trap '' HUP TERM"));
-    assert.ok(script.includes('/bin/ps -axo pid=,args='));
+    assert.ok(script.includes('/bin/ps -axww -o pid=,comm='));
+    assert.ok(!script.includes('/bin/ps -axo'));
+    assert.ok(!script.includes('pid=,args='));
+    assert.ok(script.includes('tolower('));
+    assert.match(script, /\(\n[\s\S]+\n\) <\/dev\/null >\/dev\/null 2>&1 &$/);
     assert.ok(script.includes('-v self="$$"'));
     assert.ok(script.includes('pid != self'));
     assert.ok(script.includes('main_pids=$(bundle_pids "$AGY_RELAUNCH_TARGET/Contents/MacOS/")'));
@@ -490,6 +503,8 @@ test('macOS relaunch script uses staged graceful shutdown, monitors full Content
       spawnProcess(cmd, args, opts) { proxySpawned.push({ cmd, args, opts }); return { unref() {} }; }
     });
     const proxyScript = proxySpawned[0].args[1];
+    assert.ok(proxyScript.includes('/bin/ps -axww -o pid=,comm='));
+    assert.match(proxyScript, /\(\n[\s\S]+\n\) <\/dev\/null >\/dev\/null 2>&1 &$/);
     assert.ok(!proxyScript.includes('/usr/bin/open -n'));
     assert.ok(proxyScript.includes('/usr/bin/open -a "$target" "$@" --args --remote-debugging-port=0'));
     assert.ok(proxyScript.includes('|| /usr/bin/open -a "$target" --args --remote-debugging-port=0'));

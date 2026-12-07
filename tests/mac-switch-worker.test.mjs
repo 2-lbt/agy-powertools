@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runMacSwitch } from '../lib/mac-switch-worker.mjs';
+import {
+  MAC_PS_ARGS,
+  buildProcessListArgs,
+  defaultReadProcesses,
+  runMacSwitch
+} from '../lib/mac-switch-worker.mjs';
 
 function fixture(t) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'agy-mac-switch-')));
@@ -121,4 +126,73 @@ test('macOS refuses success or a launch receipt when standalone token cleanup fa
   assert.equal(f.receipt().failedSwitchId, f.id);
   assert.equal(f.receipt().appliedSwitchId, undefined);
   assert.throws(() => runMacSwitch('launched', f.deps), /unconfirmed-restore/);
+});
+
+test('macOS process listing uses BSD-safe -axww -o uid=,pid=,comm= and never passes -u (Issue #432)', () => {
+  assert.deepEqual(MAC_PS_ARGS, ['-axww', '-o', 'uid=,pid=,comm=']);
+  assert.deepEqual(buildProcessListArgs(), ['-axww', '-o', 'uid=,pid=,comm=']);
+  assert.equal(MAC_PS_ARGS.includes('-u'), false);
+  assert.equal(MAC_PS_ARGS.includes('-U'), false);
+  let called;
+  const output = defaultReadProcesses((command, args, options) => {
+    called = { command, args, options };
+    return '501 321 /Applications/Antigravity.app/Contents/MacOS/Antigravity\n';
+  });
+  assert.equal(called.command, '/bin/ps');
+  assert.deepEqual(called.args, ['-axww', '-o', 'uid=,pid=,comm=']);
+  assert.equal(called.options.encoding, 'utf8');
+  assert.equal(called.options.timeout, 5000);
+  assert.ok(output.includes('501 321'));
+});
+
+test('macOS assertNoWriters filters 3-column uid/pid/comm rows by ownUid and still catches same-UID writers (Issue #432)', async t => {
+  await t.test('ignores another UID running Antigravity and handles nobody (-2) and empty comm rows', t => {
+    const f = fixture(t);
+    f.deps.ownUid = 501;
+    f.deps.readProcesses = () => [
+      '  -2  100 /usr/libexec/nobody-daemon',
+      '   0    1 /sbin/launchd',
+      ' 502  888 /Applications/Antigravity.app/Contents/MacOS/Antigravity',
+      ' 501  321 /Applications/Antigravity.app/Contents/MacOS/Antigravity',
+      ' 501  400 /bin/sh',
+      ' 501  401 '
+    ].join('\n');
+    runMacSwitch('restore', f.deps);
+    assert.equal(f.receipt().state, 'restored');
+    assert.equal(f.receipt().ok, true);
+    assert.equal(f.desktop.email, f.email);
+  });
+
+  await t.test('fails closed when a same-UID writer survives (including case-insensitive APFS path)', t => {
+    for (const writerPath of [
+      '/Applications/Antigravity.app/Contents/Frameworks/Antigravity Helper (Renderer).app/Contents/MacOS/Antigravity Helper (Renderer)',
+      '/applications/antigravity.app/contents/Resources/bin/language_server'
+    ]) {
+      const f = fixture(t);
+      f.deps.ownUid = 501;
+      f.deps.readProcesses = () => [
+        '   0    1 /sbin/launchd',
+        ' 501  321 /Applications/Antigravity.app/Contents/MacOS/Antigravity',
+        ` 501  777 ${writerPath}`
+      ].join('\n');
+      assert.throws(() => runMacSwitch('restore', f.deps), /writers-still-running/);
+      assert.equal(f.receipt().reason, 'writers-still-running');
+      assert.equal(f.desktop.email, 'beta@example.com');
+    }
+  });
+
+  await t.test('fails closed when ownPid is missing under ownUid or ps output has a header/corrupt row', t => {
+    for (const raw of [
+      ' 502  321 /Applications/Antigravity.app/Contents/MacOS/Antigravity\n 501  400 /bin/sh\n',
+      ' 501  400 /bin/sh\n',
+      'UID PID COMM\n 501  321 /Applications/Antigravity.app/Contents/MacOS/Antigravity\n'
+    ]) {
+      const f = fixture(t);
+      f.deps.ownUid = 501;
+      f.deps.readProcesses = () => raw;
+      assert.throws(() => runMacSwitch('restore', f.deps), /process-list-unavailable/);
+      assert.equal(f.receipt().reason, 'process-list-unavailable');
+      assert.equal(f.desktop.email, 'beta@example.com');
+    }
+  });
 });
